@@ -23,14 +23,14 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 
+/** 打包後圖示在 resources\icons（electron-builder extraResources）；開發時在專案的 resources/icons。 */
+const iconsDir = app.isPackaged ? join(process.resourcesPath, 'icons') : join(app.getAppPath(), 'resources', 'icons');
+
 function createTrayIcon(): Electron.NativeImage {
-  // 16x16 單色 BGRA 圖示，避免額外的圖檔資源。
-  const size = 16;
-  const bitmap = Buffer.alloc(size * size * 4);
-  for (let i = 0; i < size * size; i += 1) {
-    bitmap.writeUInt32BE(0x55c706ff, i * 4); // B=0x55 G=0xC7 R=0x06 A=0xFF
-  }
-  return nativeImage.createFromBitmap(bitmap, { width: size, height: size });
+  // 16px 為基準，32px 給 200% 縮放。
+  const icon = nativeImage.createFromPath(join(iconsDir, 'tray-16.png'));
+  icon.addRepresentation({ scaleFactor: 2, buffer: nativeImage.createFromPath(join(iconsDir, 'tray-32.png')).toPNG() });
+  return icon;
 }
 
 function persistSettings(next: AppSettings): void {
@@ -66,6 +66,7 @@ function createWindow(locale: Locale): BrowserWindow {
     ...(bounds ? { x: bounds.x, y: bounds.y } : {}),
     show: false,
     title: t(locale, 'app.name'),
+    icon: join(iconsDir, 'icon.ico'),
     webPreferences: {
       preload: join(outDir, 'preload', 'index.cjs'),
       contextIsolation: true,

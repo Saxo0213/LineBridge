@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg-porcelain" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="62%" stop-color="#F7F5F0" />
+      <stop offset="100%" stop-color="#ECE8DF" />
+    </linearGradient>
+    <linearGradient id="win-steel" x1="112" y1="208" x2="328" y2="394" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B6891" />
+      <stop offset="100%" stop-color="#244666" />
+    </linearGradient>
+    <linearGradient id="win-terracotta" x1="184" y1="118" x2="400" y2="304" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E15833" />
+      <stop offset="100%" stop-color="#C23E1D" />
+    </linearGradient>
+    <linearGradient id="bridge-ink" x1="216" y1="242" x2="296" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#252B36" />
+      <stop offset="100%" stop-color="#141820" />
+    </linearGradient>
+  </defs>
+
+  <!-- Warm porcelain squircle base plate -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg-porcelain)" />
+  <rect x="25" y="25" width="462" height="462" rx="107" stroke="#C8C3B8" stroke-width="2" />
+  <rect x="27" y="27" width="458" height="458" rx="105" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2" />
+
+  <!-- Subtle tinted window surfaces & crisp bright bridge chamber -->
+  <rect x="112" y="208" width="216" height="186" rx="24" fill="#E6EEF5" fill-opacity="0.72" />
+  <rect x="184" y="118" width="216" height="186" rx="24" fill="#FBE8E0" fill-opacity="0.78" />
+  <path
+    d="M 184 208 H 304 A 24 24 0 0 1 328 232 V 304 H 208 A 24 24 0 0 1 184 280 Z"
+    fill="#FFFFFF"
+    fill-opacity="0.92"
+  />
+
+  <!-- Soft contact shadow -->
+  <g transform="translate(0, 4)" stroke="#181C24" stroke-opacity="0.11" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 230 208 H 304 A 24 24 0 0 1 328 232 V 370 A 24 24 0 0 1 304 394 H 136 A 24 24 0 0 1 112 370 V 232 A 24 24 0 0 1 136 208 H 138" />
+    <path d="M 282 304 H 208 A 24 24 0 0 1 184 280 V 142 A 24 24 0 0 1 208 118 H 376 A 24 24 0 0 1 400 142 V 280 A 24 24 0 0 1 376 304 H 374" />
+    <path d="M 230 256 H 282" />
+  </g>
+
+  <!-- Bottom-left desktop window frame (steel slate-blue) -->
+  <path
+    d="M 230 208 H 304 A 24 24 0 0 1 328 232 V 370 A 24 24 0 0 1 304 394 H 136 A 24 24 0 0 1 112 370 V 232 A 24 24 0 0 1 136 208 H 138"
+    stroke="url(#win-steel)"
+    stroke-width="28"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Top-right AI agent window frame (architectural terracotta) -->
+  <path
+    d="M 282 304 H 208 A 24 24 0 0 1 184 280 V 142 A 24 24 0 0 1 208 118 H 376 A 24 24 0 0 1 400 142 V 280 A 24 24 0 0 1 376 304 H 374"
+    stroke="url(#win-terracotta)"
+    stroke-width="28"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Center bridge bar (deep charcoal ink) -->
+  <path
+    d="M 230 256 H 282"
+    stroke="url(#bridge-ink)"
+    stroke-width="28"
+    stroke-linecap="round"
+  />
+</svg>

@@ -13,7 +13,15 @@ extraResources:
     to: bin
     filter:
       - '**/*'
+  # 視窗與系統匣圖示（執行時從 process.resourcesPath/icons 讀取）
+  - from: resources/icons
+    to: icons
+    filter:
+      - icon.ico
+      - tray-16.png
+      - tray-32.png
 win:
+  icon: resources/icons/icon.ico
   target:
     - target: zip
       arch:
