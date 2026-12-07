@@ -1,0 +1,34 @@
+import { DatabaseSync } from './sqlite.js';
+
+/**
+ * 開啟 LineBridge 的 SQLite 資料庫（F2〈型別轉換規則〉〈存取套件〉）。
+ * - readBigInts：INTEGER 一律讀成 BigInt，避免超過 2^53 的值失真。
+ * - foreign_keys=ON：沒開的話所有 FK 都不會生效。
+ * - journal_mode=WAL：檔案 DB 才有效，:memory: 會維持 memory。
+ */
+export function openDatabase(file: string): DatabaseSync {
+  const db = new DatabaseSync(file, { readBigInts: true });
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec('PRAGMA journal_mode = WAL');
+  return db;
+}
+
+export interface TransactionOptions {
+  /** 在這次 transaction 內延後 FK 檢查到 COMMIT（PRAGMA defer_foreign_keys，只在當次 transaction 有效）。 */
+  deferForeignKeys?: boolean;
+}
+
+/** 在一個 transaction 裡執行 fn；fn 拋錯時 rollback 並把錯誤往外丟。不支援巢狀。 */
+export function transaction<T>(db: DatabaseSync, fn: () => T, options: TransactionOptions = {}): T {
+  if (db.isTransaction) throw new Error('NESTED_TRANSACTION');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (options.deferForeignKeys) db.exec('PRAGMA defer_foreign_keys = ON');
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw err;
+  }
+}

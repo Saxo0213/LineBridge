@@ -5,6 +5,9 @@ import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
+import { openDatabase } from './db/connection.js';
+import { migrate } from './db/migrate.js';
+import type { DatabaseSync } from './db/sqlite.js';
 
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -15,6 +18,7 @@ app.setPath('userData', paths.electronDir);
 const logger = createLogger(paths.logsDir);
 let settings: AppSettings = readSettings(paths.settingsFile);
 
+let database: DatabaseSync | null = null;
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
@@ -128,6 +132,21 @@ function createTray(locale: Locale): Tray {
   return trayIcon;
 }
 
+/** 開啟 %LOCALAPPDATA%\LineBridge\linebridge.db 並執行尚未套用的 migration（F2）。失敗時只記錄錯誤碼，不記錄內容。 */
+function openAppDatabase(): DatabaseSync | null {
+  let db: DatabaseSync | null = null;
+  try {
+    db = openDatabase(paths.database);
+    const result = migrate(db);
+    logger.info('db', 'ready', { from: result.from, to: result.to, applied: result.applied.join(',') });
+    return db;
+  } catch (err) {
+    logger.error('db', 'open failed', { code: (err as NodeJS.ErrnoException).code ?? (err as Error).message.split(':')[0] ?? null });
+    db?.close();
+    return null;
+  }
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -138,8 +157,14 @@ if (!app.requestSingleInstanceLock()) {
   // 視窗都關閉時仍留在系統匣，只有從系統匣選單結束。
   app.on('window-all-closed', () => undefined);
 
+  app.on('will-quit', () => {
+    database?.close();
+    database = null;
+  });
+
   void app.whenReady().then(() => {
     logger.info('app', 'started', { version: app.getVersion() });
+    database = openAppDatabase();
     const locale = resolveLocale();
     mainWindow = createWindow(locale);
     tray = createTray(locale);
