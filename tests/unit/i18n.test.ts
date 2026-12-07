@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectLocale, formatText, resolveText, type Catalogs } from '../src/shared/i18n/index.js';
+import { detectLocale, formatText, resolveText, type Catalogs } from '../../src/shared/i18n/index.js';
 
 // F7〈語言〉：找不到文字時，依序改用 en、再改用 zh-TW。
 describe('resolveText fallback', () => {

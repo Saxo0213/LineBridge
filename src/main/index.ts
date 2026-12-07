@@ -58,7 +58,7 @@ function createWindow(locale: Locale): BrowserWindow {
     height: bounds?.height ?? 720,
     ...(bounds ? { x: bounds.x, y: bounds.y } : {}),
     show: false,
-    title: 'LineBridge',
+    title: t(locale, 'app.name'),
     webPreferences: {
       preload: join(outDir, 'preload', 'index.cjs'),
       contextIsolation: true,
@@ -98,7 +98,7 @@ function showWindow(): void {
 
 function createTray(locale: Locale): Tray {
   const trayIcon = new Tray(createTrayIcon());
-  trayIcon.setToolTip('LineBridge');
+  trayIcon.setToolTip(t(locale, 'app.name'));
   trayIcon.setContextMenu(
     Menu.buildFromTemplate([
       { label: t(locale, 'tray.open'), click: showWindow },
