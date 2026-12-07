@@ -1,0 +1,66 @@
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+
+/** settings.json 只存非敏感設定。 */
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface AppSettings {
+  window: WindowBounds | null;
+  mcpPort: number;
+}
+
+export const DEFAULT_MCP_PORT = 38471;
+
+export function defaultSettings(): AppSettings {
+  return { window: null, mcpPort: DEFAULT_MCP_PORT };
+}
+
+function isInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value);
+}
+
+function parseWindow(value: unknown): WindowBounds | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const { x, y, width, height } = v;
+  if (isInt(x) && isInt(y) && isInt(width) && isInt(height) && width > 0 && height > 0) {
+    return { x, y, width, height };
+  }
+  return null;
+}
+
+/** 解析 settings.json 的內容；無效或缺少的欄位改用預設值。 */
+export function parseSettings(text: string): AppSettings {
+  const defaults = defaultSettings();
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return defaults;
+  }
+  if (typeof raw !== 'object' || raw === null) return defaults;
+  const r = raw as Record<string, unknown>;
+  const port = r['mcpPort'];
+  return {
+    window: parseWindow(r['window']),
+    mcpPort: isInt(port) && port >= 1024 && port <= 65535 ? port : defaults.mcpPort,
+  };
+}
+
+export function readSettings(file: string): AppSettings {
+  try {
+    return parseSettings(readFileSync(file, 'utf8'));
+  } catch {
+    return defaultSettings();
+  }
+}
+
+export function writeSettings(file: string, settings: AppSettings): void {
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+  renameSync(tmp, file);
+}
