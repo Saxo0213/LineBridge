@@ -16,4 +16,10 @@ export default tseslint.config(
       globals: { ...globals.node },
     },
   },
+  {
+    files: ['src/renderer/**/*.{ts,tsx}'],
+    languageOptions: {
+      globals: { ...globals.browser },
+    },
+  },
 );
