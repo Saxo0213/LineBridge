@@ -38,7 +38,8 @@ export function parseSettings(text: string): AppSettings {
   const defaults = defaultSettings();
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    // 用 Windows 記事本或 PowerShell 5.1 存檔時，開頭可能有 UTF-8 BOM。
+    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   } catch {
     return defaults;
   }
