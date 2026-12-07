@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { readSettings, writeSettings, type AppSettings } from './app-settings.js';
+import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -28,8 +29,8 @@ function createTrayIcon(): Electron.NativeImage {
   return nativeImage.createFromBitmap(bitmap, { width: size, height: size });
 }
 
-function saveWindowBounds(win: BrowserWindow): void {
-  settings = { ...settings, window: win.getNormalBounds() };
+function persistSettings(next: AppSettings): void {
+  settings = next;
   try {
     writeSettings(paths.settingsFile, settings);
   } catch (err) {
@@ -37,7 +38,20 @@ function saveWindowBounds(win: BrowserWindow): void {
   }
 }
 
-function createWindow(): BrowserWindow {
+function saveWindowBounds(win: BrowserWindow): void {
+  persistSettings({ ...settings, window: win.getNormalBounds() });
+}
+
+/** 第一次啟動時依 Windows UI 語言決定介面語言，之後沿用 settings 的值（F7）。 */
+function resolveLocale(): Locale {
+  if (settings.locale) return settings.locale;
+  const locale = detectLocale(app.getPreferredSystemLanguages());
+  persistSettings({ ...settings, locale });
+  logger.info('i18n', 'locale detected', { locale });
+  return locale;
+}
+
+function createWindow(locale: Locale): BrowserWindow {
   const bounds = settings.window;
   const win = new BrowserWindow({
     width: bounds?.width ?? 1100,
@@ -66,9 +80,11 @@ function createWindow(): BrowserWindow {
 
   const devUrl = process.env['ELECTRON_RENDERER_URL'];
   if (devUrl) {
-    void win.loadURL(devUrl);
+    const url = new URL(devUrl);
+    url.searchParams.set('locale', locale);
+    void win.loadURL(url.toString());
   } else {
-    void win.loadFile(join(outDir, 'renderer', 'index.html'));
+    void win.loadFile(join(outDir, 'renderer', 'index.html'), { query: { locale } });
   }
   return win;
 }
@@ -80,15 +96,15 @@ function showWindow(): void {
   mainWindow.focus();
 }
 
-function createTray(): Tray {
-  const t = new Tray(createTrayIcon());
-  t.setToolTip('LineBridge');
-  t.setContextMenu(
+function createTray(locale: Locale): Tray {
+  const trayIcon = new Tray(createTrayIcon());
+  trayIcon.setToolTip('LineBridge');
+  trayIcon.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '開啟 LineBridge', click: showWindow },
+      { label: t(locale, 'tray.open'), click: showWindow },
       { type: 'separator' },
       {
-        label: '結束',
+        label: t(locale, 'tray.quit'),
         click: () => {
           quitting = true;
           app.quit();
@@ -96,8 +112,8 @@ function createTray(): Tray {
       },
     ]),
   );
-  t.on('click', showWindow);
-  return t;
+  trayIcon.on('click', showWindow);
+  return trayIcon;
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -112,8 +128,9 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     logger.info('app', 'started', { version: app.getVersion() });
-    mainWindow = createWindow();
-    tray = createTray();
+    const locale = resolveLocale();
+    mainWindow = createWindow(locale);
+    tray = createTray(locale);
   });
 }
 

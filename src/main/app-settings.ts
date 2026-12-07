@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { isLocale, type Locale } from '../shared/i18n/index.js';
 
 /** settings.json 只存非敏感設定。 */
 export interface WindowBounds {
@@ -11,12 +12,14 @@ export interface WindowBounds {
 export interface AppSettings {
   window: WindowBounds | null;
   mcpPort: number;
+  /** null 表示還沒決定，第一次啟動時依 Windows UI 語言決定（F7）。 */
+  locale: Locale | null;
 }
 
 export const DEFAULT_MCP_PORT = 38471;
 
 export function defaultSettings(): AppSettings {
-  return { window: null, mcpPort: DEFAULT_MCP_PORT };
+  return { window: null, mcpPort: DEFAULT_MCP_PORT, locale: null };
 }
 
 function isInt(value: unknown): value is number {
@@ -46,9 +49,11 @@ export function parseSettings(text: string): AppSettings {
   if (typeof raw !== 'object' || raw === null) return defaults;
   const r = raw as Record<string, unknown>;
   const port = r['mcpPort'];
+  const locale = r['locale'];
   return {
     window: parseWindow(r['window']),
     mcpPort: isInt(port) && port >= 1024 && port <= 65535 ? port : defaults.mcpPort,
+    locale: isLocale(locale) ? locale : null,
   };
 }
 
