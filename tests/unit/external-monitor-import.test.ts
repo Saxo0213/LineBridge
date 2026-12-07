@@ -107,6 +107,8 @@ describe('storeNativeCatalogPage', () => {
       records: [catalogRecord('fake-contact-1', 'Fake One'), catalogRecord('fake-contact-2', 'Fake Two Renamed')] }))
       .toEqual({ stored: 2, changed: 1, replayed: false });
     expect(count(db, 'native_source_catalog_records')).toBe(2);
+    // 聯絡人由 directory page 更新（F1〈同步規則〉），catalog 只存原始列。
+    expect(count(db, 'line_contacts')).toBe(0);
     expect(() => repo.storeNativeCatalogPage({ ...input, snapshotDigest: 'c'.repeat(64), batchId: 'catalog:3', records }))
       .toThrow('External predecessor checkpoint mismatch');
     expect(() => repo.storeNativeCatalogPage({ ...input, batchId: 'catalog:4', records: [record('fake-contact-3', 'x')] })).toThrow('Catalog envelope table must match tableName');
@@ -124,6 +126,7 @@ describe('storeNativeDirectoryPage 與 upsertLineContacts', () => {
         nativeMetadata: { midType: 2, parentChatId: null, communityId: null } },
     ] });
     expect(result).toEqual({ contacts: 1, contactsChanged: 1, conversationsChanged: 2 });
+    expect(db.prepare('SELECT mid, display_name FROM line_contacts').all()).toEqual([{ mid: FAKE_DIRECT_CHAT, display_name: 'Fake Friend' }]);
     expect(db.prepare('SELECT chat_id, title, picture_path FROM conversations ORDER BY chat_id').all()).toEqual([
       { chat_id: FAKE_GROUP_CHAT, title: 'Fake Group', picture_path: null },
       { chat_id: FAKE_DIRECT_CHAT, title: 'Fake Friend', picture_path: 'https://profile.line-scdn.net/fake/picture' },
