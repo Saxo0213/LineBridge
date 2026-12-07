@@ -1,4 +1,4 @@
-// 來源：D:\LINEJS\apps\desktop\src\main\services\js-external-reader\protocol.test.ts（照搬；新增：encode 端超過上限、sequence 不連續的 envelope 驗證）
+// 來源：D:\LINEJS\apps\desktop\src\main\services\js-external-reader\protocol.test.ts（照搬；新增：encode 端超過上限、sequence 不連續的 envelope 驗證；刪除：delayed 計時案例、取消等待案例，依 ASTRA_REVIEW §2.5 只留資料輸入輸出測試）
 import { Buffer } from 'node:buffer';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
@@ -81,7 +81,7 @@ describe('JS external reader private protocol', () => {
     frames.close();
   });
 
-  it.each(['coalesced', 'fragmented', 'delayed'] as const)('accepts the bounded three-frame inventory response when %s', async (mode) => {
+  it.each(['coalesced', 'fragmented'] as const)('accepts the bounded three-frame inventory response when %s', async (mode) => {
     const stream = new PassThrough();
     const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes, { maxQueuedFrames: 3, maxQueuedBytes: FRAME_LIMITS.controlBytes * 3 });
     const requestId = 'e'.repeat(32);
@@ -95,11 +95,7 @@ describe('JS external reader private protocol', () => {
       const all = Buffer.concat(response);
       for (let offset = 0; offset < all.length; offset += 3) stream.write(all.subarray(offset, offset + 3));
     }
-    const first = frames.next(Date.now() + 1_000);
-    if (mode === 'delayed') {
-      setTimeout(() => stream.write(Buffer.concat(response)), 10);
-    }
-    expect(await first).toMatchObject({ type: 'inventory' });
+    expect(await frames.next(Date.now() + 1_000)).toMatchObject({ type: 'inventory' });
     expect(await frames.next(Date.now() + 1_000)).toMatchObject({ type: 'result' });
     expect(await frames.next(Date.now() + 1_000)).toMatchObject({ type: 'closed' });
     frames.close();
@@ -127,16 +123,6 @@ describe('JS external reader private protocol', () => {
     stream.write(Buffer.from([0, 0]));
     stream.end();
     await expect(frames.expectCleanEnd(Date.now() + 1_000)).rejects.toThrow('reader_trailing_bytes');
-    frames.close();
-  });
-
-  it('cancels a clean-EOF wait and removes its pending wait state', async () => {
-    const stream = new PassThrough();
-    const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes);
-    const cancellation = new AbortController();
-    const waiting = frames.expectCleanEnd(Date.now() + 5_000, cancellation.signal);
-    cancellation.abort();
-    await expect(waiting).rejects.toThrow('reader_cancelled');
     frames.close();
   });
 });

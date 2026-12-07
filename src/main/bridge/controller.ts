@@ -1,4 +1,4 @@
-// 來源：D:\LINEJS\apps\desktop\src\main\services\js-external-reader\controller.ts（照搬；刪除：未使用的 NativeStickerMetadataSchema import）
+// 來源：D:\LINEJS\apps\desktop\src\main\services\js-external-reader\controller.ts（照搬；刪除：未使用的 NativeStickerMetadataSchema import；修改：parseDirectoryPage、parseTailWindow、parseUnreadCounts 加上 export 供資料測試，邏輯不變）
 /* eslint-disable @typescript-eslint/no-non-null-assertion, no-unsafe-finally, no-useless-assignment, no-useless-catch, no-control-regex -- 照搬 LINEJS 原文，保留其寫法 */
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1205,7 +1205,7 @@ function isSafeDiagnostic(value: unknown): value is string {
 }
 
 const DIRECTORY_FRAME_KEYS = ['pageNumber', 'batchDigest', 'rows', 'hasMore'];
-function parseDirectoryPage(frame: ProtocolFrame, requestId: string, expectedPageNumber: number): ImportDirectoryPage {
+export function parseDirectoryPage(frame: ProtocolFrame, requestId: string, expectedPageNumber: number): ImportDirectoryPage {
   if (frame.type !== 'directory_page' || frame.pageNumber !== expectedPageNumber || !isDigest(frame.batchDigest)
     || !Array.isArray(frame.rows) || frame.rows.length > 2000 || typeof frame.hasMore !== 'boolean'
     || (frame.rows.length === 0 && frame.hasMore)) throw new Error('reader_directory_page_invalid');
@@ -1234,7 +1234,7 @@ function parseTailCursor(value: unknown): ImportCursor {
     || typeof cursor.id !== 'string' || !cursor.id || cursor.id.length > 512) throw new Error('reader_page_invalid');
   return { createdTime: cursor.createdTime, id: cursor.id };
 }
-function parseTailWindow(value: unknown): DirectTailWindow {
+export function parseTailWindow(value: unknown): DirectTailWindow {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('reader_page_invalid');
   const window = value as Record<string, unknown>;
   const keys = Object.keys(window).sort().join(',');
@@ -1245,7 +1245,7 @@ function parseTailWindow(value: unknown): DirectTailWindow {
   return { upper: parseTailCursor(window.upper), lower: window.lower === null ? null : parseTailCursor(window.lower),
     complete: true, ids: window.ids as string[] };
 }
-function parseUnreadCounts(value: unknown): DirectUnreadCounts {
+export function parseUnreadCounts(value: unknown): DirectUnreadCounts {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('reader_page_invalid');
   const record = value as Record<string, unknown>;
   if (Object.keys(record).join(',') !== 'entries' || !Array.isArray(record.entries) || record.entries.length > 2000) {
