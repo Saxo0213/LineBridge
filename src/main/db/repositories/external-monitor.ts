@@ -1230,7 +1230,11 @@ function buildExternalMessageRaw(existing: Record<string, unknown>, observation:
   return { ...existing, message, ...(native === undefined ? {} : { native }), ...(recall === undefined ? {} : { recall }) };
 }
 
-type MessageRevisionRow = { message_id: string; text_content: string; raw: Record<string, unknown> | null; updated_ms: number | null };
+type RevisionReason = 'edit' | 'recall' | 'content_change' | 'reproject';
+type MessageRevisionRow = {
+  message_id: string; text_content: string | null; content: MessageContent | null; raw: Record<string, unknown> | null;
+  reason: RevisionReason; revised_ms: number | null;
+};
 
 /** Edit marker of the new observation: the native `_message` row. LineBridge：live raw 的 marker 隨 livePayload 切除。 */
 function observationEditMarker(observation: ExternalObservation): MessageEditMarker {
@@ -1238,28 +1242,37 @@ function observationEditMarker(observation: ExternalObservation): MessageEditMar
 }
 
 /**
- * The prior version to keep before an edit overwrites it: only when the new version carries an edit marker,
- * both texts exist and differ, and the new content is not a recall.
+ * 〔補強〕S1／S2（F2〈補強〉）：LINEJS 只在有編輯 marker、新舊文字都存在且不同時保存舊版本，其他變動直接覆蓋。
+ * LineBridge 改成：已存的訊息在 text_content、content、raw 任何一欄會被改掉時，先保存舊版本（舊的 raw.native 也一起保存）。
+ * 三欄都不變就不寫，同一份內容重複處理不會產生 revision。
+ * reason：收回 → recall；有編輯 marker 且文字不同 → edit；文字與 raw.native 都沒變、只有投影不同 → reproject；其他 → content_change。
  */
-function messageRevisionRow(prior: { text_content: string | null; raw: Record<string, unknown> | null } | null | undefined,
-  observation: ExternalObservation, projection: BridgeProjection): MessageRevisionRow | null {
-  if (!prior || !observation.canonicalMessageId || prior.text_content === null || observation.text === null
-    || prior.text_content === observation.text || projection.content?.type === 'unsent') return null;
+function messageRevisionRow(prior: StoredMessage | null | undefined, observation: ExternalObservation,
+  projection: BridgeProjection, raw: Record<string, unknown>): MessageRevisionRow | null {
+  if (!prior || !observation.canonicalMessageId) return null;
+  const recalled = projection.content?.type === 'unsent';
+  // 和 writeMessage 相同：收回時保留原本的 text_content。
+  const nextText = recalled ? prior.text_content : observation.text;
+  if (prior.text_content === nextText && stableJson(prior.content ?? null) === stableJson(projection.content)
+    && stableJson(prior.raw ?? {}) === stableJson(raw)) return null;
   const marker = observationEditMarker(observation);
-  if (!marker.edited) return null;
-  return { message_id: observation.canonicalMessageId, text_content: prior.text_content, raw: prior.raw ?? null, updated_ms: marker.updatedTime };
+  const textChanged = prior.text_content !== observation.text;
+  const reason: RevisionReason = recalled && prior.content?.type !== 'unsent' ? 'recall'
+    : marker.edited && !recalled && prior.text_content !== null && observation.text !== null && textChanged ? 'edit'
+      : !textChanged && stableJson(prior.raw?.native ?? null) === stableJson(raw.native ?? null) ? 'reproject'
+        : 'content_change';
+  return { message_id: observation.canonicalMessageId, text_content: prior.text_content, content: prior.content ?? null,
+    raw: prior.raw ?? null, reason, revised_ms: reason === 'edit' ? marker.updatedTime : null };
 }
 
-/**
- * LineBridge：001 的 message_revisions 多了 reason／digest 與 UNIQUE (message_id, digest)。
- * 編輯 marker 路徑固定寫 reason='edit'，digest = sha256(stableJson({ text_content, raw }))；同一份舊版本不重複寫入。
- */
+/** digest = sha256(stableJson({ text_content, content, raw }))；UNIQUE (message_id, digest) 讓同一份舊版本只存一次。 */
 function insertMessageRevisions(db: DatabaseSync, rows: readonly MessageRevisionRow[]): void {
   for (const row of rows) {
-    runSql(db, `INSERT INTO message_revisions(revision_id,message_id,text_content,raw,reason,digest,revised_at)
-      VALUES (?,?,?,?,'edit',?,COALESCE(?,${NOW_MS})) ON CONFLICT(message_id,digest) DO NOTHING`,
-    randomUUID(), row.message_id, row.text_content, row.raw === null ? null : JSON.stringify(row.raw),
-    digest(stableJson({ text_content: row.text_content, raw: row.raw })), row.updated_ms);
+    runSql(db, `INSERT INTO message_revisions(revision_id,message_id,text_content,content,raw,reason,digest,revised_at)
+      VALUES (?,?,?,?,?,?,?,COALESCE(?,${NOW_MS})) ON CONFLICT(message_id,digest) DO NOTHING`,
+    randomUUID(), row.message_id, row.text_content, row.content === null ? null : JSON.stringify(row.content),
+    row.raw === null ? null : JSON.stringify(row.raw), row.reason,
+    digest(stableJson({ text_content: row.text_content, content: row.content, raw: row.raw })), row.revised_ms);
   }
 }
 
@@ -1438,7 +1451,7 @@ function upsertExternalMessagePage(db: DatabaseSync, sourceId: string,
       || !projectionMatches(prior, projection)
       || prior.occurred_at !== new Date(observation.occurredAt).getTime()
       || stableJson(prior.raw ?? {}) !== stableJson(raw);
-    const revision = changed ? messageRevisionRow(prior, observation, projection) : null;
+    const revision = changed ? messageRevisionRow(prior, observation, projection, raw) : null;
     if (revision) revisions.push(revision);
     return changed ? [{ message_id: observation.canonicalMessageId!, observation_id: observation.observationId,
       chat_type: observation.chatType, chat_id: observation.chatId, sender_id: observation.senderId,
@@ -1584,7 +1597,7 @@ function upsertCanonicalLineMessage(db: DatabaseSync, sourceId: string, observat
   const existing = readStoredMessage(db, observation.canonicalMessageId);
   const raw = buildExternalMessageRaw(existing?.raw ?? {}, observation);
   const projection = bridgeProjection(observation, existing, chatEventNames(db, observation));
-  const revision = messageRevisionRow(existing, observation, projection);
+  const revision = messageRevisionRow(existing, observation, projection, raw);
   if (revision) insertMessageRevisions(db, [revision]);
   writeMessage(db, sourceId, { message_id: observation.canonicalMessageId, observation_id: observation.observationId,
     chat_type: observation.chatType, chat_id: observation.chatId, sender_id: observation.senderId, kind: projection.kind,

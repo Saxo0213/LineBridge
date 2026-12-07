@@ -125,14 +125,42 @@ describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
       .toEqual([{ text_content: 'fake original' }, { text_content: 'fake edited' }]);
   });
 
-  it('內容變動（沒有 marker）：沿用 LINEJS，直接覆蓋，不寫 revision', () => {
-    const { db, repo } = seed();
+  it('〔補強〕內容變動（沒有 marker）：先把舊的 text_content、content、raw 寫入 revision，reason=content_change', () => {
+    const { db, repo, original } = seed();
+    const before = message(db, fakeMessageId(1));
     const changed = nativeObservation({ n: 1, text: 'fake changed' });
     const result = stage(repo, 'batch-2', [changed], cursor(1), cursor(1));
     expect(result).toMatchObject({ projected: 1, conflicts: 0, changedMessages: [{ messageId: fakeMessageId(1) }] });
     expect(message(db, fakeMessageId(1))).toMatchObject({ text_content: 'fake changed' });
     expect(rawOf(message(db, fakeMessageId(1))).native).toEqual(changed.nativePayload);
-    expect(count(db, 'message_revisions')).toBe(0);
+
+    const revisions = db.prepare('SELECT text_content, content, raw, reason FROM message_revisions').all() as Row[];
+    expect(revisions).toEqual([{ text_content: 'fake original', content: before?.content ?? null, raw: before?.raw, reason: 'content_change' }]);
+    expect(rawOf(revisions[0]).native).toEqual(original.nativePayload);
+  });
+
+  it('〔補強〕同一份內容重複處理：不產生重複的 revision', () => {
+    const { db, repo } = seed();
+    const changed = nativeObservation({ n: 1, text: 'fake changed' });
+    stage(repo, 'batch-2', [changed], cursor(1), cursor(1));
+    stage(repo, 'batch-2', [changed], cursor(1), cursor(1));
+    stage(repo, 'batch-3', [changed], cursor(1), cursor(1));
+    repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: 1, expectedCheckpoint: cursor(1), batchId: 'poll-1',
+      cursor: cursor(1), forwardObservations: [changed], tailObservations: [] });
+    expect(db.prepare('SELECT text_content, reason FROM message_revisions').all())
+      .toEqual([{ text_content: 'fake original', reason: 'content_change' }]);
+  });
+
+  it('〔補強〕只有投影結果不同（文字與 raw.native 不變）：reason=reproject', () => {
+    const { db, repo, original } = seed();
+    // 模擬舊版投影規則留下的列：content 與 content_rule_version 和現在的 bridge 結果不同。
+    db.prepare(`UPDATE messages SET content = '{"format":1,"type":"text","text":"stale"}', content_rule_version = 0
+      WHERE message_id = ?`).run(fakeMessageId(1));
+    stage(repo, 'batch-2', [original], cursor(1), cursor(1));
+    expect(message(db, fakeMessageId(1))).toMatchObject({ content: null, content_rule_version: 2n });
+    const revisions = db.prepare('SELECT text_content, content, reason FROM message_revisions').all() as Row[];
+    expect(revisions).toMatchObject([{ text_content: 'fake original', reason: 'reproject' }]);
+    expect(JSON.parse(String(revisions[0]?.content))).toEqual({ format: 1, type: 'text', text: 'stale' });
   });
 
   it('收回：content.type=unsent，text_content 保留，raw.recall.original 只寫一次，recalled_at 由 trigger 設定', () => {
@@ -150,7 +178,11 @@ describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
     expect(recall.original).toEqual(original.nativePayload);
     expect(Number.isFinite(Date.parse(recall.recalledAt))).toBe(true);
     expect(raw.native).toEqual(recalled.nativePayload);
-    expect(count(db, 'message_revisions')).toBe(0);
+    // 〔補強〕收回前的版本也寫入 revision，reason=recall。
+    const recallRevision = db.prepare('SELECT text_content, raw, reason FROM message_revisions').all() as Row[];
+    expect(recallRevision).toHaveLength(1);
+    expect(recallRevision[0]).toMatchObject({ text_content: 'fake original', reason: 'recall' });
+    expect(rawOf(recallRevision[0]).native).toEqual(original.nativePayload);
 
     // 再收到一份不同的收回列：raw.recall 與 recalled_at 都不變。
     const recalledAgain = nativeObservation({ n: 1, text: null, metadata: { UNSENT: true } });
@@ -160,6 +192,9 @@ describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
     expect(after?.recalled_at).toBe(row?.recalled_at);
     expect(after?.text_content).toBe('fake original');
     expect(rawOf(after).native).toEqual(recalledAgain.nativePayload);
+    // 第二份收回列換掉 raw.native，被換掉的那份也保存下來（S2），reason=content_change。
+    expect(db.prepare('SELECT reason FROM message_revisions ORDER BY revised_at, reason').all().map((r) => (r as Row).reason).sort())
+      .toEqual(['content_change', 'recall']);
   });
 });
 
@@ -275,6 +310,9 @@ describe('commitDirectPoll', () => {
     expect(deleted.changedMessages).toEqual([{ chatType: 'group', chatId: FAKE_GROUP_CHAT, messageId: fakeMessageId(1) }]);
     const marked = rawOf(message(db, fakeMessageId(1)));
     expect(Number.isFinite(Date.parse((marked.sourceDeleted as { detectedAt: string }).detectedAt))).toBe(true);
+    // 刪除只做標記：原文與 raw.native 都還在。
+    expect(message(db, fakeMessageId(1))?.text_content).toBe('fake text one');
+    expect(marked.native).toEqual(a.nativePayload);
     expect(rawOf(message(db, fakeMessageId(2))).sourceDeleted).toBeUndefined();
     expect(count(db, 'messages')).toBe(2);
 
