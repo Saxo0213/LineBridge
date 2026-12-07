@@ -46,6 +46,22 @@ describe('001_init.sql', () => {
     expect(db.prepare('SELECT state FROM send_log').all()).toEqual([{ state: 'queued' }]);
   });
 
+  it('send_log 不能用 REPLACE 或 UPSERT 覆蓋既有紀錄，原列完整保留', () => {
+    const db = migrated();
+    db.exec(`INSERT INTO send_log (chat_type, chat_id, text, requested_at, state) VALUES ('group', 'c1', 'original', 1, 'queued')`);
+    expect(() => db.exec(`INSERT OR REPLACE INTO send_log (id, chat_type, chat_id, text, requested_at, state)
+      VALUES (1, 'group', 'c1', 'replacement', 2, 'sent')`)).toThrow(/append-only/);
+    expect(() => db.exec(`REPLACE INTO send_log (id, chat_type, chat_id, text, requested_at, state)
+      VALUES (1, 'group', 'c1', 'replacement', 2, 'sent')`)).toThrow(/append-only/);
+    expect(() => db.exec(`INSERT INTO send_log (id, chat_type, chat_id, text, requested_at, state)
+      VALUES (1, 'group', 'c1', 'replacement', 2, 'sent') ON CONFLICT (id) DO UPDATE SET state = 'sent'`)).toThrow(/append-only/);
+    db.exec(`INSERT INTO send_log (chat_type, chat_id, text, requested_at, state) VALUES ('group', 'c1', 'second', 3, 'queued')`);
+    expect(db.prepare('SELECT id, text, requested_at, state FROM send_log ORDER BY id').all()).toEqual([
+      { id: 1, text: 'original', requested_at: 1, state: 'queued' },
+      { id: 2, text: 'second', requested_at: 3, state: 'queued' },
+    ]);
+  });
+
   it('單欄 TEXT 主鍵拒絕 NULL', () => {
     const db = migrated();
     expect(() => db.exec(`INSERT INTO meta (key, value) VALUES (NULL, '1')`)).toThrow(/NOT NULL/);

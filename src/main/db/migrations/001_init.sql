@@ -324,3 +324,13 @@ BEFORE DELETE ON send_log
 BEGIN
   SELECT RAISE(ABORT, 'send_log is append-only');
 END;
+
+-- INSERT OR REPLACE 會先刪掉舊列；recursive_triggers 關閉時，這個隱含刪除不會觸發上面的 DELETE trigger，
+-- 所以另外擋下「新增已存在的 id」。不開 recursive_triggers，避免影響 messages_set_recalled_at。
+-- 一般新增不指定 id，由 AUTOINCREMENT 產生，不會命中這個條件。
+CREATE TRIGGER send_log_no_replace
+BEFORE INSERT ON send_log
+WHEN EXISTS (SELECT 1 FROM send_log WHERE id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'send_log is append-only');
+END;
