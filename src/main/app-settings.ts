@@ -36,6 +36,15 @@ function parseWindow(value: unknown): WindowBounds | null {
   return null;
 }
 
+/** 視窗至少有 100x50 像素落在某個螢幕的工作區內，才算看得到。 */
+export function isBoundsVisible(bounds: WindowBounds, workAreas: readonly WindowBounds[]): boolean {
+  return workAreas.some((area) => {
+    const w = Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x);
+    const h = Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y);
+    return w >= 100 && h >= 50;
+  });
+}
+
 /** 解析 settings.json 的內容；無效或缺少的欄位改用預設值。 */
 export function parseSettings(text: string): AppSettings {
   const defaults = defaultSettings();

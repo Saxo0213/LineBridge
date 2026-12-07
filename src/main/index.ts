@@ -1,9 +1,9 @@
-import { app, BrowserWindow, Menu, Tray, nativeImage } from 'electron';
+import { app, BrowserWindow, Menu, Tray, nativeImage, screen } from 'electron';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
-import { readSettings, writeSettings, type AppSettings } from './app-settings.js';
+import { isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 
 const outDir = fileURLToPath(new URL('..', import.meta.url));
@@ -52,7 +52,10 @@ function resolveLocale(): Locale {
 }
 
 function createWindow(locale: Locale): BrowserWindow {
-  const bounds = settings.window;
+  // 記錄的位置不在任何螢幕的工作區內（例如拔掉外接螢幕）時，改用預設位置。
+  const saved = settings.window;
+  const bounds =
+    saved && isBoundsVisible(saved, screen.getAllDisplays().map((d) => d.workArea)) ? saved : null;
   const win = new BrowserWindow({
     width: bounds?.width ?? 1100,
     height: bounds?.height ?? 720,
@@ -68,6 +71,15 @@ function createWindow(locale: Locale): BrowserWindow {
   });
 
   win.once('ready-to-show', () => win.show());
+
+  // 移動或縮放後就記錄位置，程式被強制結束時也不會遺失。
+  let saveTimer: NodeJS.Timeout | null = null;
+  const scheduleSave = (): void => {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => saveWindowBounds(win), 500);
+  };
+  win.on('move', scheduleSave);
+  win.on('resize', scheduleSave);
 
   // 關閉視窗時縮到系統匣，程式不結束（F6〈形式〉）。
   win.on('close', (event) => {
