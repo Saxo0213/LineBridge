@@ -151,6 +151,20 @@ describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
       .toEqual([{ text_content: 'fake original', reason: 'content_change' }]);
   });
 
+  it('〔補強〕有編輯 marker、其中一邊文字是 null：reason 仍是 edit（兩個方向）', () => {
+    const marker = { UPDATED_TIME: String(FAKE_BASE_TIME + 5000) };
+    // 原本有文字 → 編輯後為 null
+    const { db, repo } = seed();
+    stage(repo, 'batch-2', [nativeObservation({ n: 1, text: null, metadata: marker })], cursor(1), cursor(1));
+    expect(db.prepare('SELECT text_content, reason FROM message_revisions').all()).toEqual([{ text_content: 'fake original', reason: 'edit' }]);
+
+    // 原本是 null → 編輯後有文字
+    const other = setup();
+    stage(other.repo, 'batch-1', [nativeObservation({ n: 1, text: null })], null, cursor(1));
+    stage(other.repo, 'batch-2', [nativeObservation({ n: 1, text: 'fake edited', metadata: marker })], cursor(1), cursor(1));
+    expect(other.db.prepare('SELECT text_content, reason FROM message_revisions').all()).toEqual([{ text_content: null, reason: 'edit' }]);
+  });
+
   it('〔補強〕只有投影結果不同（文字與 raw.native 不變）：reason=reproject', () => {
     const { db, repo, original } = seed();
     // 模擬舊版投影規則留下的列：content 與 content_rule_version 和現在的 bridge 結果不同。

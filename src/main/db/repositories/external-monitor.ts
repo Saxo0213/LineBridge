@@ -1245,7 +1245,7 @@ function observationEditMarker(observation: ExternalObservation): MessageEditMar
  * 〔補強〕S1／S2（F2〈補強〉）：LINEJS 只在有編輯 marker、新舊文字都存在且不同時保存舊版本，其他變動直接覆蓋。
  * LineBridge 改成：已存的訊息在 text_content、content、raw 任何一欄會被改掉時，先保存舊版本（舊的 raw.native 也一起保存）。
  * 三欄都不變就不寫，同一份內容重複處理不會產生 revision。
- * reason：收回 → recall；有編輯 marker 且文字不同 → edit；文字與 raw.native 都沒變、只有投影不同 → reproject；其他 → content_change。
+ * reason：第一次轉成收回 → recall；有編輯 marker 且文字不同（含一邊是 null）→ edit；文字與 raw.native 都沒變、只有投影不同 → reproject；其他 → content_change。
  */
 function messageRevisionRow(prior: StoredMessage | null | undefined, observation: ExternalObservation,
   projection: BridgeProjection, raw: Record<string, unknown>): MessageRevisionRow | null {
@@ -1258,7 +1258,7 @@ function messageRevisionRow(prior: StoredMessage | null | undefined, observation
   const marker = observationEditMarker(observation);
   const textChanged = prior.text_content !== observation.text;
   const reason: RevisionReason = recalled && prior.content?.type !== 'unsent' ? 'recall'
-    : marker.edited && !recalled && prior.text_content !== null && observation.text !== null && textChanged ? 'edit'
+    : marker.edited && !recalled && textChanged ? 'edit'
       : !textChanged && stableJson(prior.raw?.native ?? null) === stableJson(raw.native ?? null) ? 'reproject'
         : 'content_change';
   return { message_id: observation.canonicalMessageId, text_content: prior.text_content, content: prior.content ?? null,
