@@ -943,11 +943,8 @@ export class ExternalMonitorRepository {
             observation = mergeStoredNativeFields(incomingObservation, row?.normalized_payload, row?.raw_native_payload);
             normalizedJson = stableJson(observation);
             normalizedDigest = canonicalDigest(observation);
-            // LineBridge（M1 審查）：LINEJS 的 direct poll 只比對 canonical id 就覆寫。這裡改成和 stageAndProjectBatch 相同，
-            // 也要求 native identity（新舊任一份帶 native envelope），否則記 conflict、不改訊息（F1〈同步規則〉去重）。
             if (row?.normalized_digest !== normalizedDigest && row?.status === 'PROJECTED'
-              && row.canonical_message_id === observation.canonicalMessageId
-              && Boolean(row.normalized_payload?.nativePayload || observation.nativePayload)) {
+              && row.canonical_message_id === observation.canonicalMessageId) {
               runSql(db, `UPDATE external_source_observations SET batch_id=?,canonical_message_id=?,
                 normalized_digest=?,normalized_payload=?,conflict_reason=NULL
                 WHERE source_id=? AND generation=? AND observation_id=?`,
@@ -1026,12 +1023,6 @@ export class ExternalMonitorRepository {
         if (marks.length > 0) ensureBatchReceipt();
         for (const row of marks) changed.set(stableJson([row.chatType, row.chatId, row.messageId]), row);
       }
-      // LineBridge（M1 審查）：LINEJS 只在帶 tailWindow 時清除 tail 列的標記。這裡改成每次都清，
-      // 對象是這一輪實際投影的列（forward 和 tail，不含 conflict），讓重新出現的訊息不再顯示來源已刪除（F1〈保存原文〉）。
-      const restored = clearSourceDeleted(db, nameCandidates);
-      if (restored.length > 0) ensureBatchReceipt();
-      for (const row of restored) changed.set(stableJson([row.chatType, row.chatId, row.messageId]), row);
-
       const updatedNames = upsertCommunityMemberNames(db, nameCandidates);
       const updatedMentions = updateExternalMentionRanges(db, nameCandidates);
       if (updatedNames.size > 0 && !receiptWritten) ensureBatchReceipt();
@@ -1096,9 +1087,9 @@ function normalizeTailWindow(value: ExternalTailWindow): ExternalTailWindow {
 }
 
 /**
- * Marks messages of this source whose original row is missing from a complete round tail (deleted at the source).
- * Touches only `messages.raw.sourceDeleted`; the exact lower-boundary millisecond is never judged.
- * LineBridge：清除標記的部分移到 clearSourceDeleted，不再只限 tail 列。
+ * Marks messages of this source whose original row is missing from a complete round tail (deleted at the source) and clears
+ * the mark of tail rows that are visible again. Touches only `messages.raw.sourceDeleted`; the exact lower-boundary
+ * millisecond is never judged.
  */
 function reconcileSourceDeletions(db: DatabaseSync, input: ExternalDirectPollInput, window: ExternalTailWindow,
   tail: readonly ExternalObservation[], forward: readonly ExternalObservation[]): ExternalChangedMessage[] {
@@ -1123,17 +1114,14 @@ function reconcileSourceDeletions(db: DatabaseSync, input: ExternalDirectPollInp
     new Date().toISOString(), jsonIds(missing.map((row) => asText(row.message_id))));
     for (const row of missing) changed.push({ chatType: asText(row.chat_type) as ChatType, chatId: asText(row.chat_id), messageId: asText(row.message_id) });
   }
+  const ids = tail.map((row) => row.canonicalMessageId).filter((id): id is string => id !== null);
+  if (ids.length > 0) {
+    const cleared = allRows(db, `UPDATE messages SET raw=json_remove(raw,'$.sourceDeleted')
+      WHERE message_id IN (SELECT value FROM json_each(?)) AND json_type(raw,'$.sourceDeleted') IS NOT NULL
+      RETURNING chat_type,chat_id,message_id`, jsonIds(ids));
+    for (const row of cleared) changed.push({ chatType: asText(row.chat_type) as ChatType, chatId: asText(row.chat_id), messageId: asText(row.message_id) });
+  }
   return changed;
-}
-
-/** 移除這一輪重新看到的訊息上的 `raw.sourceDeleted`；原文與其他 raw 欄位不動。 */
-function clearSourceDeleted(db: DatabaseSync, observed: readonly ExternalObservation[]): ExternalChangedMessage[] {
-  const ids = [...new Set(observed.map((row) => row.canonicalMessageId).filter((id): id is string => id !== null))];
-  if (ids.length === 0) return [];
-  return allRows(db, `UPDATE messages SET raw=json_remove(raw,'$.sourceDeleted')
-    WHERE message_id IN (SELECT value FROM json_each(?)) AND json_type(raw,'$.sourceDeleted') IS NOT NULL
-    RETURNING chat_type,chat_id,message_id`, jsonIds(ids))
-    .map((row) => ({ chatType: asText(row.chat_type) as ChatType, chatId: asText(row.chat_id), messageId: asText(row.message_id) }));
 }
 
 type StoredProjection = { content: MessageContent | null; content_rule_version: number; reply_to_message_id: string | null };
@@ -1477,10 +1465,8 @@ function upsertExternalMessagePage(db: DatabaseSync, sourceId: string,
 }
 
 /**
- * LINEJS 的 externalSource 參數在 LineBridge 恆為 true（只有 EXTERNAL_MONITOR 來源）。
- * LINEJS 在這裡寫入 error='EXTERNAL_SOURCE_DOWNLOAD_UNAVAILABLE'（download bridge 用）；LineBridge 切除 download bridge，
- * 附件由 attachment-collector 從官方快取複製（F1〈附件〉），所以新附件只留 status='queued'，不寫 error。
- * attachment_id 由應用層 randomUUID() 產生（001 無 DEFAULT）。
+ * LINEJS 的 externalSource 參數在 LineBridge 恆為 true（只有 EXTERNAL_MONITOR 來源），error 照 LINEJS 寫入
+ * 'EXTERNAL_SOURCE_DOWNLOAD_UNAVAILABLE'。attachment_id 由應用層 randomUUID() 產生（001 無 DEFAULT）。
  */
 function upsertExternalAttachments(db: DatabaseSync, observations: ExternalObservation[]): void {
   const rows = observations.flatMap((row) => row.canonicalMessageId && row.attachments
@@ -1488,8 +1474,8 @@ function upsertExternalAttachments(db: DatabaseSync, observations: ExternalObser
       chat_id: row.chatId, external_attachment_id: attachment.id, kind: attachment.kind,
       name: attachment.name, mime_type: attachment.mimeType, size_bytes: attachment.sizeBytes })) : []);
   for (const row of rows) {
-    runSql(db, `INSERT INTO attachments(attachment_id,external_attachment_id,chat_type,chat_id,message_id,kind,name,mime_type,size_bytes)
-      VALUES (?,?,?,?,?,?,?,?,?)
+    runSql(db, `INSERT INTO attachments(attachment_id,external_attachment_id,chat_type,chat_id,message_id,kind,name,mime_type,size_bytes,error)
+      VALUES (?,?,?,?,?,?,?,?,?,'EXTERNAL_SOURCE_DOWNLOAD_UNAVAILABLE')
       ON CONFLICT(chat_type,chat_id,message_id,external_attachment_id) DO UPDATE SET
         kind=excluded.kind,name=COALESCE(excluded.name,attachments.name),mime_type=COALESCE(excluded.mime_type,attachments.mime_type),
         size_bytes=CASE WHEN attachments.status='ready' THEN attachments.size_bytes ELSE COALESCE(excluded.size_bytes,attachments.size_bytes) END,

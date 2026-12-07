@@ -313,37 +313,6 @@ describe('commitDirectPoll', () => {
     expect(message(db, fakeMessageId(1))?.text_content).toBe('fake edited');
   });
 
-  it('沒有 native identity、同一個 id 內容改變：和 stage 相同，寫 conflict，訊息不變', () => {
-    const { db, repo } = setup();
-    poll(repo, 'poll-1', null, cursor(1), [legacyObservation(1, 'fake original')]);
-    const before = db.prepare('SELECT message_id, text_content FROM messages').all() as Row[];
-    const result = poll(repo, 'poll-2', cursor(1), cursor(1), [legacyObservation(1, 'fake changed')]);
-    expect(result).toMatchObject({ projected: 0, conflicts: 1 });
-    expect(db.prepare('SELECT message_id, text_content FROM messages').all()).toEqual(before);
-    expect(db.prepare('SELECT conflict_reason FROM external_source_conflicts').all())
-      .toEqual([{ conflict_reason: 'SOURCE_ID_REUSED_WITH_CHANGED_DIGEST' }]);
-  });
-
-  it('來源刪除後，訊息以 forward 列或不帶 tailWindow 的 tail 列重新出現：標記都會移除，原文保留', () => {
-    const window = { upper: cursor(2), lower: null, ids: [] as string[] };
-    for (const restore of ['forward', 'tail-without-window'] as const) {
-      const { db, repo } = setup();
-      const a = nativeObservation({ n: 1, text: 'fake text one' });
-      poll(repo, 'poll-1', null, cursor(1), [a]);
-      poll(repo, 'poll-2', cursor(1), cursor(1), [], { tailWindow: window });
-      expect(rawOf(message(db, fakeMessageId(1))).sourceDeleted).toBeDefined();
-
-      const result = restore === 'forward'
-        ? poll(repo, 'poll-3', cursor(1), cursor(1), [a], { tailWindow: { ...window, ids: [fakeMessageId(1)] } })
-        : poll(repo, 'poll-3', cursor(1), cursor(1), [], { tailObservations: [a] });
-      expect(result.changedMessages).toEqual([{ chatType: 'group', chatId: FAKE_GROUP_CHAT, messageId: fakeMessageId(1) }]);
-      const raw = rawOf(message(db, fakeMessageId(1)));
-      expect(raw.sourceDeleted).toBeUndefined();
-      expect(raw.native).toEqual(a.nativePayload);
-      expect(message(db, fakeMessageId(1))?.text_content).toBe('fake text one');
-    }
-  });
-
   it('來源刪除與恢復：tailWindow 缺少的訊息標記 raw.sourceDeleted，重新出現時移除', () => {
     const { db, repo } = setup();
     const a = nativeObservation({ n: 1, text: 'fake text one' });
@@ -401,7 +370,7 @@ describe('附件、提及、社群成員名稱', () => {
     stage(repo, 'batch-1', [image], null, cursor(1));
     expect(db.prepare('SELECT external_attachment_id, chat_type, chat_id, message_id, kind, name, mime_type, size_bytes, status, error FROM attachments').all())
       .toEqual([{ external_attachment_id: 'fake-attachment-1', chat_type: 'group', chat_id: FAKE_GROUP_CHAT, message_id: fakeMessageId(1),
-        kind: 'image', name: null, mime_type: 'image/jpeg', size_bytes: null, status: 'queued', error: null }]);
+        kind: 'image', name: null, mime_type: 'image/jpeg', size_bytes: null, status: 'queued', error: 'EXTERNAL_SOURCE_DOWNLOAD_UNAVAILABLE' }]);
     expect(message(db, fakeMessageId(1))).toMatchObject({ kind: 'image', text_content: null });
 
     const more = { ...image, attachments: [{ ...descriptor, name: 'fake-photo.jpg', sizeBytes: 1234 }] };
