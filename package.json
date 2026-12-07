@@ -17,7 +17,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "package": "electron-vite build && electron-builder --win zip --x64",
+    "build:native": "powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1",
+    "package": "npm run build:native && electron-vite build && electron-builder --win zip --x64",
     "verify:sqlite": "electron scripts/verify-sqlite.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

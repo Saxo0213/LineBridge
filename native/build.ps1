@@ -1,0 +1,54 @@
+# Builds the F1 native bridge (ExternalReaderBridge.exe) and stages the SQLite3MC DLL in resources\bin\.
+# Compiler arguments are copied from D:\LINEJS\apps\desktop\scripts\build-js-external-reader.mjs (csc part).
+# Build time only; the app never calls csc.exe at runtime (M2 T2.1).
+# ASCII only: Windows PowerShell 5.1 reads BOM-less files as ANSI.
+$ErrorActionPreference = 'Stop'
+
+if (-not [Environment]::Is64BitOperatingSystem) { throw 'The native bridge requires Windows x64.' }
+
+$nativeRoot = $PSScriptRoot
+$bridgeRoot = Join-Path $nativeRoot 'bridge'
+$outputRoot = Join-Path (Split-Path $nativeRoot -Parent) 'resources\bin'
+
+$systemRoot = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
+$frameworkRoot = Join-Path $systemRoot 'Microsoft.NET\Framework64\v4.0.30319'
+$compiler = Join-Path $frameworkRoot 'csc.exe'
+if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw "Windows .NET Framework x64 compiler not found: $compiler" }
+
+New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
+
+# Same source files and order as LINEJS.
+$sources = @(
+  'ExternalReaderBridge.cs',
+  'OfficialLineMainWindowCloser.cs',
+  'Sqlite3Mc.cs',
+  'NativeSourceArchive.cs',
+  'LineEncryptedPageValidator.cs',
+  'OfficialSourceInventory.cs',
+  'OfficialSourceKeyProbe.cs',
+  'LineEncryptedSnapshot.cs'
+) | ForEach-Object { Join-Path $bridgeRoot $_ }
+
+$bridgeOutput = Join-Path $outputRoot 'ExternalReaderBridge.exe'
+$arguments = @(
+  '/nologo', '/target:exe', '/platform:x64', '/optimize+',
+  "/out:$bridgeOutput",
+  "/reference:$(Join-Path $frameworkRoot 'System.Web.Extensions.dll')"
+) + $sources
+
+& $compiler @arguments
+if ($LASTEXITCODE -ne 0) { throw "csc failed (exit $LASTEXITCODE)" }
+
+# SQLite3MC 2.5.1: size and SHA-256 pinned to the LINEJS values.
+$sqliteSource = Join-Path $bridgeRoot 'sqlite3mc-2.5.1\sqlite3mc_x64.dll'
+$expectedBytes = 2442576
+$expectedSha256 = '5030decc6d914539e3b9b7e28aa4f6de1e7161dac6fd4b21eb02e6754d9b175e'
+$actualBytes = (Get-Item -LiteralPath $sqliteSource).Length
+$actualSha256 = (Get-FileHash -LiteralPath $sqliteSource -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualBytes -ne $expectedBytes -or $actualSha256 -ne $expectedSha256) { throw 'SQLite3MC DLL integrity check failed.' }
+Copy-Item -LiteralPath $sqliteSource -Destination (Join-Path $outputRoot 'sqlite3mc_x64.dll') -Force
+
+foreach ($file in @($bridgeOutput, (Join-Path $outputRoot 'sqlite3mc_x64.dll'))) {
+  $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+  Write-Output ("{0}  {1} bytes  sha256={2}" -f (Split-Path $file -Leaf), (Get-Item -LiteralPath $file).Length, $hash)
+}
