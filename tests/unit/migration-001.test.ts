@@ -62,6 +62,20 @@ describe('001_init.sql', () => {
     ]);
   });
 
+  it('send_log 的 id 必須 > 0；一般新增（省略 id 或 id 為 NULL）照常分配編號', () => {
+    const db = migrated();
+    for (const id of [-1, 0]) {
+      expect(() => db.prepare(`INSERT INTO send_log (id, chat_type, chat_id, requested_at, state)
+        VALUES (?, 'group', 'c1', 1, 'queued')`).run(id)).toThrow(/CHECK/);
+    }
+    db.exec(`INSERT INTO send_log (chat_type, chat_id, requested_at, state) VALUES ('group', 'c1', 2, 'queued')`);
+    db.exec(`INSERT INTO send_log (id, chat_type, chat_id, requested_at, state) VALUES (NULL, 'group', 'c1', 3, 'queued')`);
+    expect(db.prepare('SELECT id, requested_at FROM send_log ORDER BY id').all()).toEqual([
+      { id: 1, requested_at: 2 },
+      { id: 2, requested_at: 3 },
+    ]);
+  });
+
   it('單欄 TEXT 主鍵拒絕 NULL', () => {
     const db = migrated();
     expect(() => db.exec(`INSERT INTO meta (key, value) VALUES (NULL, '1')`)).toThrow(/NOT NULL/);

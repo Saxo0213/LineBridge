@@ -257,7 +257,8 @@ CREATE TABLE pending_sends (
 );
 
 CREATE TABLE send_log (
-  id integer PRIMARY KEY AUTOINCREMENT,
+  -- id > 0：BEFORE INSERT 裡尚未分配的自動編號是 -1，禁止 id ≤ 0 才不會讓 send_log_no_replace 誤判。
+  id integer PRIMARY KEY AUTOINCREMENT CHECK (id > 0),
   chat_type text NOT NULL,
   chat_id text NOT NULL,
   text text,
