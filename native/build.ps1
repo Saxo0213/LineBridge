@@ -76,7 +76,10 @@ $uiaArguments = @(
   "/reference:$(Join-Path $wpfRoot 'UIAutomationTypes.dll')",
   "/reference:$(Join-Path $wpfRoot 'WindowsBase.dll')",
   "/reference:$(Join-Path $frameworkRoot 'System.Drawing.dll')",
-  (Join-Path $uiaRoot 'LineUia.cs')
+  (Join-Path $uiaRoot 'LineUia.cs'),
+  (Join-Path $uiaRoot 'LineUia.Locate.cs'),
+  (Join-Path $uiaRoot 'LineUia.Act.cs'),
+  (Join-Path $uiaRoot 'LineUia.Check.cs')
 )
 & $compiler @uiaArguments
 if ($LASTEXITCODE -ne 0) { throw "csc failed for LineUia (exit $LASTEXITCODE)" }

@@ -5,7 +5,7 @@
 //   再觀察 settleMs，訊息清單沒有變化才算 failed。
 // - unknown：其他情況。不重試（F4〈送出規則〉）。
 // 只用 UIA 判斷，不回查 DB（docs/todo/M5.md T5.3）。只依賴 uia-client 的介面，不碰 db。
-import { uiaCauseOf, type UiaClient } from './uia-client.js';
+import { uiaCauseOf, type UiaClient } from '../uia-client.js';
 
 /**
  * 結果檢查的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。

@@ -14,10 +14,10 @@
 // LineBridge：
 // - 注入的 isVisible 回 false 的聊天室（系統用來拿掉 F5 的 hidden）的附件，和不存在的附件一樣回 `read_attachment_unavailable`。
 // - `reason` 是錯誤代碼（LINEJS 是英文短句）；`relativePath` 是附件存放目錄底下的路徑。
-import { readVerifiedFile, resolveReadyPath } from '../../attachment-file.js';
-import type { AttachmentStore } from '../../db/index.js';
-import { McpReadMessageAttachmentInputSchema, type McpReadMessageAttachmentOutput } from '../../../shared/mcp-schemas.js';
-import { McpDomainError, type McpTool } from '../contracts.js';
+import { readVerifiedFile, resolveReadyPath } from '../../../attachment-file.js';
+import type { AttachmentStore } from '../../../db/index.js';
+import { McpReadMessageAttachmentInputSchema, type McpReadMessageAttachmentOutput } from '../../../../shared/mcp-schemas.js';
+import { McpDomainError, type McpTool } from '../../contracts.js';
 import { parseArguments, type ReadToolErrorCode, type ReadToolQueryDeps } from './shared.js';
 
 export const READ_MESSAGE_ATTACHMENT_DEFINITION = {

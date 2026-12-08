@@ -3,9 +3,9 @@
 //   D:\LINEJS\apps\desktop\src\main\services\mcp\tools\archive-read.ts executeArchiveTool 最後的 by-time 分支（執行）。
 // 刪除：accountId（參數與說明）、token 範圍、ownLineNamesOnly。
 // LineBridge：結果只留注入的 isVisible 回 true 的聊天室的訊息（shared.ts queryMessagePage）。
-import { ChatTypeSchema } from '../../../shared/contracts/account.js';
-import { McpQueryTargetMessagesByTimeInputSchema, normalizeMcpTimeBound, type McpReadToolOutputUnion } from '../../../shared/mcp-schemas.js';
-import type { McpTool } from '../contracts.js';
+import { ChatTypeSchema } from '../../../../shared/contracts/account.js';
+import { McpQueryTargetMessagesByTimeInputSchema, normalizeMcpTimeBound, type McpReadToolOutputUnion } from '../../../../shared/mcp-schemas.js';
+import type { McpTool } from '../../contracts.js';
 import { EVENT_ROW_GUIDANCE, MESSAGE_FILTER_JSON_PROPERTIES, messageFilterArgs, parseArguments, pickMessageFilterShape, pickMessageShape,
   queryMessagePage, type ReadToolQueryDeps } from './shared.js';
 

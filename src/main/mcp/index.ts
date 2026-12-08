@@ -8,18 +8,18 @@ export type { McpErrorCode, McpTool, McpToolCallContext, McpToolDefinition } fro
 export { McpDispatcher, MCP_DISPATCHER_ERROR_CODES, createToolRegistry, mapErrorToJsonRpc, type McpErrorDescriber } from './dispatcher.js';
 export type { McpApprovalGate, McpDispatchResult, McpDispatcherConfig, McpDispatcherDeps, McpDispatcherErrorCode,
   McpToolCallDecision, McpToolCallGuard, McpToolRegistry } from './dispatcher.js';
-// T5.5 send_to_target（F4〈工具〉〈送出規則〉）。
+// 操作工具（tools/uia/）：T5.5 send_to_target（F4〈工具〉〈送出規則〉）。
 export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, SEND_ITEM_CODES, SEND_MAX_ITEMS, SEND_TO_TARGET_DEFINITION,
-  SEND_TO_TARGET_ERROR_CODES, logError, logTextOf, sendMedia, sendText } from './tools/index.js';
+  SEND_TO_TARGET_ERROR_CODES, logError, logTextOf, sendMedia, sendText } from './tools/uia/index.js';
 export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendItem, SendLogState, SendMediaPorts, SendTextPorts, SendToTargetDeps,
-  SendToTargetInput } from './tools/index.js';
-// T3.3 讀取工具（F4〈工具〉）。
+  SendToTargetInput } from './tools/uia/index.js';
+// 讀取工具（tools/read/）：T3.3（F4〈工具〉）。
 export { createListActiveChatsTool, createListTargetsTool, createQueryTargetMessagesByTimeTool, createQueryTargetMessagesTool,
-  createReadMessageAttachmentTool, createReadTools, READ_TOOL_ERROR_CODES } from './tools/index.js';
-export type { ChatVisibility, ReadMessageAttachmentDeps, ReadToolDeps, ReadToolErrorCode, ReadToolQueryDeps } from './tools/index.js';
-// T5.2 find_chat_window（F4〈工具〉）。
-export { createFindChatWindowTool, FIND_CHAT_WINDOW_DEFINITION, FIND_CHAT_WINDOW_ERROR_CODES } from './tools/index.js';
-export type { FindChatWindowDeps, FindChatWindowPort } from './tools/index.js';
+  createReadMessageAttachmentTool, createReadTools, READ_TOOL_ERROR_CODES } from './tools/read/index.js';
+export type { ChatVisibility, ReadMessageAttachmentDeps, ReadToolDeps, ReadToolErrorCode, ReadToolQueryDeps } from './tools/read/index.js';
+// 操作工具（tools/uia/）：T5.2 find_chat_window（F4〈工具〉）。
+export { createFindChatWindowTool, FIND_CHAT_WINDOW_DEFINITION, FIND_CHAT_WINDOW_ERROR_CODES } from './tools/uia/index.js';
+export type { FindChatWindowDeps, FindChatWindowPort } from './tools/uia/index.js';
 // T3.4 寫入 Claude（stdio）、Codex（HTTP）的 MCP 設定。F6〈變更確認〉：previewConnect 只回傳計畫，使用者確認後才呼叫 applyConnect。
 export { CLIENT_CONFIG_BACKUP_SUFFIX, CLIENT_CONFIG_ERROR_CODES, LOCAL_CLIENT_KINDS, MCP_CLIENT_SERVER_NAME, McpLocalClients,
   mcpEndpointUrl, resolveStdioBridgePath } from './client-config.js';

@@ -2,7 +2,7 @@
 // 呼叫 LineUia send_file：輸入框是空的 → Invoke「傳送檔案」→ 等這個視窗擁有的選檔視窗（#32770）→ 只用 Win32 核對開啟／取消鈕與
 // 檔名欄、寫入路徑並讀回 → 按「開啟」（LINE 立刻送出，沒有確認視窗，P5）。任何核對失敗都對選檔視窗送 WM_CLOSE，不按「開啟」。
 // 回傳按下前的訊息清單，交給結果檢查（result-check.ts checkMedia）。只依賴 uia-client 的介面，不碰 db。檔案路徑不寫 log。
-import { uiaCauseOf, type UiaClient, type UiaResponse } from './uia-client.js';
+import { uiaCauseOf, type UiaClient, type UiaResponse } from '../uia-client.js';
 
 /** uia-client 自己的失敗中，LineUia 程序可能已經按了「開啟」的那些（程序已啟動，但沒有拿到它的回應；同 send-action.ts）。 */
 const UNCERTAIN_CLIENT_CODES: ReadonlySet<string> = new Set(['uia_client_timeout', 'uia_client_aborted', 'uia_client_bad_response']);

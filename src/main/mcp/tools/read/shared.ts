@@ -10,9 +10,9 @@
 //   過濾後不足一頁時再往下查，讓頁面、hasMore、cursor 和「被濾掉的列不存在」時相同，cursor 也不會指向被濾掉的訊息。
 //   已知限制：補查沒有次數上限；被濾掉的列很多時會一直往下查到湊滿或沒有資料（不截斷，避免回報錯誤的 hasMore）。
 import { createHash } from 'node:crypto';
-import type { MessageQueryStore, TargetMessageQuery, TargetMessageRow } from '../../db/index.js';
-import { decodeMcpMessageCursor, encodeMcpMessageCursor, McpMessageKindSchema, type McpMessageRecord } from '../../../shared/mcp-schemas.js';
-import { McpDomainError } from '../contracts.js';
+import type { MessageQueryStore, TargetMessageQuery, TargetMessageRow } from '../../../db/index.js';
+import { decodeMcpMessageCursor, encodeMcpMessageCursor, McpMessageKindSchema, type McpMessageRecord } from '../../../../shared/mcp-schemas.js';
+import { McpDomainError } from '../../contracts.js';
 
 /**
  * 讀取工具的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。

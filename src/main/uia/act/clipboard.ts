@@ -3,7 +3,7 @@
 // Ctrl+V → 等輸入框變成圖片草稿（U+FFFC + \n）→ 還原剪貼簿（sequence 沒變才還原）。出現 LINE 提示視窗就關閉（不選格式）並失敗。
 // 貼上不會送出；送出由送出動作（send-action.ts pressImageEnter）做。只依賴 uia-client 的介面，不碰 db。
 // 檔案路徑只傳給 LineUia，不寫 log。
-import { uiaCauseOf, type UiaClient, type UiaResponse } from './uia-client.js';
+import { uiaCauseOf, type UiaClient, type UiaResponse } from '../uia-client.js';
 
 /**
  * 送圖片的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。這些失敗都沒有送出

@@ -4,10 +4,10 @@
 //   D:\LINEJS\packages\database\src\message-repository.ts listActiveChats 的 limit + 1 → truncated。
 // 刪除：accountId（參數與說明）、token 範圍、ownLineNamesOnly。
 // LineBridge：結果只留注入的 isVisible 回 true 的聊天室（系統用來拿掉 F5 的 hidden），過濾後補足 limit + 1 列再判斷 truncated。
-import { ChatTypeSchema } from '../../../shared/contracts/account.js';
+import { ChatTypeSchema } from '../../../../shared/contracts/account.js';
 import { MCP_ACTIVE_CHATS_DEFAULT_LIMIT, McpListActiveChatsInputSchema, normalizeMcpTimeBound,
-  type McpReadToolOutputUnion } from '../../../shared/mcp-schemas.js';
-import type { McpTool } from '../contracts.js';
+  type McpReadToolOutputUnion } from '../../../../shared/mcp-schemas.js';
+import type { McpTool } from '../../contracts.js';
 import { collectVisible, invalidInput, MESSAGE_FILTER_JSON_PROPERTIES, messageFilterArgs, parseArguments,
   type ReadToolQueryDeps } from './shared.js';
 

@@ -4,7 +4,7 @@
 //   回傳送鍵前訊息清單的項目數與最後一項 Name，交給結果檢查比對。
 // 兩個步驟各呼叫一次 LineUia，彼此不互相呼叫，由系統組合（F3〈元件拆分〉）。只依賴 uia-client 的介面，不碰 db。
 // 送鍵前訊息清單的最後一項 Name 是聊天內容：只在系統內部傳給結果檢查，不回傳給 agent、不寫 log。
-import { uiaCauseOf, type UiaClient, type UiaResponse } from './uia-client.js';
+import { uiaCauseOf, type UiaClient, type UiaResponse } from '../uia-client.js';
 
 /**
  * 文字輸入與送出動作的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。

@@ -1,0 +1,563 @@
+// F3 動作層指令（set_text、send_enter、paste_image、send_file）；LineUia 的 partial class。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Automation;
+
+internal static partial class LineUia {
+  // 文字輸入：再確認一次輸入框是空的（狀態檢查之後使用者可能又打字），SetValue，等 Value 等於 text。
+  // 不相等（或 SetValue 失敗）時，只有輸入框的內容剛好是這次填的 text 才清空（ClearOwnText）；是別的內容（使用者在這期間打的字、
+  // 或 LINE 改過的文字）就不動它（第 1 輪審查 P1-1）。這段文字不會被送出：送出動作要求 Value 完全等於 text。
+  static Dictionary<string, object> SetText(Profile profile, Scene scene, string title, string text, int timeoutMs, int pollMs, string version) {
+    InputTarget t = LocateInput(profile, scene, title);
+    if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
+    try {
+      t.Value.SetValue(text);
+    } catch (ElementNotAvailableException) {
+      throw;
+    } catch (Exception) {
+      throw new UiaFailure("uia_text_set_failed").With("cleared", ClearOwnText(t, text));
+    }
+    Stopwatch watch = Stopwatch.StartNew();
+    while (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) {
+      if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_text_mismatch").With("cleared", ClearOwnText(t, text));
+      Thread.Sleep(pollMs);
+    }
+    Dictionary<string, object> r = Ok();
+    r["version"] = version;
+    r["window"] = t.Chat.Window;
+    return r;
+  }
+
+  // 送出動作：輸入框 Value 等於 text、鍵盤焦點在輸入框（〈實測〉第 6 項：搜尋列開著時焦點在搜尋框），才把 Enter 用 PostMessage
+  // 送到這個聊天室所在視窗的頂層 hwnd（確認屬於 LINE 程序）。按鍵只進 LINE 的這個視窗，不經過全域輸入。
+  // 等焦點的期間使用者可能切換聊天室或焦點（第 1 輪審查 P1-5）：焦點到了之後重新取得畫面、重新定位（標題、分頁、輸入框），
+  // 要求還是同一個視窗、同一個輸入框元素（RuntimeId 相同），而且這個輸入框有焦點、Value 等於 text，才立刻送鍵；送鍵前的訊息清單也在這時讀。
+  // 剩下的空窗是「最後一次確認」到「LINE 處理 PostMessage 的按鍵」之間（同一個程序內連續的呼叫，毫秒級），F3 已寫明。
+  static Dictionary<string, object> SendEnter(Profile profile, Scene scene, LineProcess line, string title, string text) {
+    InputTarget t = LocateInput(profile, scene, title);
+    if (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
+    IntPtr window = TopWindowHandle(t, line);
+    AutomationElement input = t.Input.Element;
+    if (!input.Current.HasKeyboardFocus) {
+      try {
+        input.SetFocus();
+      } catch (InvalidOperationException) {
+        throw new UiaFailure("uia_send_focus_failed");
+      }
+      Stopwatch focusWatch = Stopwatch.StartNew();
+      while (!input.Current.HasKeyboardFocus) {
+        if (focusWatch.ElapsedMilliseconds >= FocusWaitMs) throw new UiaFailure("uia_send_focus_failed");
+        Thread.Sleep(FocusPollMs);
+      }
+    }
+    // 送鍵前重新定位並確認目標沒有變。
+    InputTarget now = LocateInput(profile, Observe(line, profile), title);
+    if (TopWindowHandle(now, line) != window || !Automation.Compare(now.Input.Element, input)) throw new UiaFailure("uia_send_target_changed");
+    if (!now.Input.Element.Current.HasKeyboardFocus) throw new UiaFailure("uia_send_focus_failed");
+    if (!String.Equals(InputValue(now), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
+    string beforePrev, beforeLast;
+    int beforeCount = MessageSnapshot(profile, now.Chat.Tree, out beforePrev, out beforeLast);
+    List<string> beforeTail = MessageTail(profile, now.Chat.Tree, MediaTailSize);
+    if (!PostMessageW(window, WmKeyDown, (IntPtr)VkReturn, (IntPtr)ReturnDownLParam)) throw new UiaFailure("uia_send_post_failed");
+    PostMessageW(window, WmKeyUp, (IntPtr)VkReturn, (IntPtr)ReturnUpLParam);
+    Dictionary<string, object> r = Ok();
+    r["version"] = line.Version;
+    r["window"] = now.Chat.Window;
+    r["beforeCount"] = beforeCount;
+    r["beforeLast"] = beforeLast;
+    r["beforeTail"] = beforeTail;
+    return r;
+  }
+
+  // 聊天室所在視窗的頂層 hwnd，並確認屬於 LINE 程序。
+  static IntPtr TopWindowHandle(InputTarget t, LineProcess line) {
+    IntPtr window = new IntPtr(t.Chat.Tree.Nodes[0].Element.Current.NativeWindowHandle);
+    uint pid;
+    if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0 || !line.ProcessIds.Contains((int)pid)) {
+      throw new UiaFailure("uia_send_window_invalid");
+    }
+    return window;
+  }
+
+  // ---------------- T6.3 送圖片、送檔案（F3〈送檔案〉） ----------------
+
+  [DllImport("user32.dll", SetLastError = true)] static extern bool OpenClipboard(IntPtr owner);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool CloseClipboard();
+  [DllImport("user32.dll", SetLastError = true)] static extern bool EmptyClipboard();
+  [DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint format);
+  [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
+  [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format, IntPtr data);
+  [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+  [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormatW(string name);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr memory);
+  [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr memory);
+  [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr memory);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr memory);
+  [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CopyEnhMetaFileW(IntPtr source, string file);
+  [DllImport("gdi32.dll")] static extern bool DeleteEnhMetaFile(IntPtr metafile);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
+  delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder name, int max);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string title);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wParam, string lParam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wParam, StringBuilder lParam);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+  const uint CfBitmap = 2, CfMetafilePict = 3, CfDib = 8, CfPalette = 9, CfEnhMetafile = 14;
+  const uint GmemMoveable = 0x0002;
+  const uint GwOwner = 4;
+  const uint WmSetText = 0x000C, WmGetText = 0x000D, WmGetTextLength = 0x000E, WmClose = 0x0010, BmClick = 0x00F5;
+  const uint InputKeyboard = 1, KeyEventFKeyUp = 0x0002;
+  const ushort VkControl = 0x11, VkV = 0x56;
+  const int ClipboardOpenWaitMs = 1000;
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct INPUT { public uint Type; public InputUnion U; }
+  [StructLayout(LayoutKind.Explicit)]
+  struct InputUnion { [FieldOffset(0)] public MOUSEINPUT Mouse; [FieldOffset(0)] public KEYBDINPUT Keyboard; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct MOUSEINPUT { public int Dx, Dy; public uint MouseData, Flags, Time; public IntPtr ExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct KEYBDINPUT { public ushort Vk, Scan; public uint Flags, Time; public IntPtr ExtraInfo; }
+
+  // 剪貼簿備份：HGLOBAL 的格式複製位元組，EMF 用 CopyEnhMetaFile。CF_BITMAP、CF_METAFILEPICT、CF_PALETTE 由 Windows 從 DIB／EMF 合成，
+  // 不另外備份；owner-display、GDI 物件、私有格式無法複製，記在 Dropped（還原後少了這些格式）。
+  // Sequence：備份時（持有剪貼簿時取得）的版本；放圖片前核對，不同代表備份已過期，不動剪貼簿。
+  sealed class ClipboardBackup {
+    public readonly List<KeyValuePair<uint, byte[]>> Data = new List<KeyValuePair<uint, byte[]>>();
+    public IntPtr Emf = IntPtr.Zero;
+    public int Dropped;
+    public uint Sequence;
+  }
+
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int width, int height,
+    IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+  [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr window);
+  static readonly IntPtr HwndMessage = new IntPtr(-3);
+  const int FileDialogSettleMs = 300;   // 選檔視窗切換資料夾後，再等一下才寫入完整路徑
+
+  // 剪貼簿的 owner：自己建立的 message-only 視窗。OpenClipboard(NULL) 後 EmptyClipboard 會讓 owner 變成 NULL，SetClipboardData 依文件會失敗
+  // （T6.3 第 1 輪審查 P1）；用自己的 hwnd 當 owner，之後也用「owner 還是這個 hwnd」確認剪貼簿還是自己寫的（別的程式寫入就會換 owner）。
+  static IntPtr CreateClipboardOwner() {
+    IntPtr window = CreateWindowExW(0, "STATIC", "LineUiaClipboard", 0, 0, 0, 0, 0, HwndMessage, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+    if (window == IntPtr.Zero) throw new UiaFailure("uia_clipboard_busy");
+    return window;
+  }
+
+  static void OpenClipboardWait(IntPtr owner) {
+    Stopwatch watch = Stopwatch.StartNew();
+    while (!OpenClipboard(owner)) {
+      if (watch.ElapsedMilliseconds >= ClipboardOpenWaitMs) throw new UiaFailure("uia_clipboard_busy");
+      Thread.Sleep(20);
+    }
+  }
+
+  static ClipboardBackup BackupClipboard(IntPtr owner) {
+    var backup = new ClipboardBackup();
+    OpenClipboardWait(owner);
+    try {
+      backup.Sequence = GetClipboardSequenceNumber();
+      uint format = 0;
+      while ((format = EnumClipboardFormats(format)) != 0) {
+        if (format == CfBitmap || format == CfMetafilePict || format == CfPalette) continue;
+        if (format == CfEnhMetafile) {
+          IntPtr source = GetClipboardData(format);
+          IntPtr copy = source == IntPtr.Zero ? IntPtr.Zero : CopyEnhMetaFileW(source, null);
+          if (copy == IntPtr.Zero) backup.Dropped++; else backup.Emf = copy;
+          continue;
+        }
+        if ((format >= 0x0080 && format <= 0x008F) || (format >= 0x0200 && format <= 0x03FF)) { backup.Dropped++; continue; }
+        IntPtr handle = GetClipboardData(format);
+        byte[] bytes = handle == IntPtr.Zero ? null : CopyGlobal(handle);
+        if (bytes == null) backup.Dropped++; else backup.Data.Add(new KeyValuePair<uint, byte[]>(format, bytes));
+      }
+    } finally {
+      CloseClipboard();
+    }
+    return backup;
+  }
+
+  static byte[] CopyGlobal(IntPtr handle) {
+    ulong size = GlobalSize(handle).ToUInt64();
+    if (size == 0 || size > int.MaxValue) return null;
+    IntPtr p = GlobalLock(handle);
+    if (p == IntPtr.Zero) return null;
+    try {
+      var bytes = new byte[(int)size];
+      Marshal.Copy(p, bytes, 0, bytes.Length);
+      return bytes;
+    } finally {
+      GlobalUnlock(handle);
+    }
+  }
+
+  static bool PutGlobal(uint format, byte[] bytes) {
+    IntPtr handle = GlobalAlloc(GmemMoveable, new UIntPtr((ulong)Math.Max(1, bytes.Length)));
+    if (handle == IntPtr.Zero) return false;
+    IntPtr p = GlobalLock(handle);
+    if (p == IntPtr.Zero) { GlobalFree(handle); return false; }
+    Marshal.Copy(bytes, 0, p, bytes.Length);
+    GlobalUnlock(handle);
+    if (SetClipboardData(format, handle) == IntPtr.Zero) { GlobalFree(handle); return false; }
+    return true;
+  }
+
+  // 已經持有剪貼簿、而且剛 EmptyClipboard 之後：把備份放回去。EMF 交給剪貼簿後就不再屬於自己。
+  static bool WriteBackup(ClipboardBackup backup) {
+    bool ok = true;
+    foreach (KeyValuePair<uint, byte[]> e in backup.Data) ok &= PutGlobal(e.Key, e.Value);
+    if (backup.Emf != IntPtr.Zero) {
+      if (SetClipboardData(CfEnhMetafile, backup.Emf) == IntPtr.Zero) { ok = false; DeleteEnhMetaFile(backup.Emf); }
+      backup.Emf = IntPtr.Zero;
+    }
+    return ok;
+  }
+
+  /// <summary>
+  /// 只放自己的圖片（CF_DIB 與 PNG），回傳放入後的 sequence number（自己是 owner 時才有意義）。
+  /// - 開啟後先核對 sequence 還是備份時的版本；不同（備份後別人寫過）就不動剪貼簿，丟 uia_clipboard_changed，modified 為 false。
+  /// - EmptyClipboard 之後放入失敗：在同一次持有中把備份放回去，丟 uia_clipboard_busy；modified 為 true、restoredInline 表示是否放回成功。
+  /// </summary>
+  static uint PutImage(IntPtr owner, ClipboardBackup backup, byte[] dib, byte[] png, out bool modified, out bool restoredInline) {
+    modified = false;
+    restoredInline = false;
+    OpenClipboardWait(owner);
+    try {
+      if (GetClipboardSequenceNumber() != backup.Sequence) throw new UiaFailure("uia_clipboard_changed");
+      if (!EmptyClipboard()) throw new UiaFailure("uia_clipboard_busy");
+      modified = true;
+      if (!PutGlobal(CfDib, dib) || !PutGlobal(RegisterClipboardFormatW("PNG"), png)) {
+        restoredInline = EmptyClipboard() && WriteBackup(backup);
+        throw new UiaFailure("uia_clipboard_busy").With("restored", restoredInline);
+      }
+    } finally {
+      CloseClipboard();
+    }
+    uint ours = GetClipboardSequenceNumber();
+    if (GetClipboardOwner() != owner) throw new UiaFailure("uia_clipboard_changed");
+    return ours;
+  }
+
+  // 剪貼簿還是自己放的：owner 是自己的視窗，而且 sequence 是放入後的值。
+  static bool StillOurs(IntPtr owner, uint ours) {
+    return GetClipboardOwner() == owner && GetClipboardSequenceNumber() == ours;
+  }
+
+  // 還原：剪貼簿還是自己放的才還原；否則已經是別人的新內容，不動。
+  static bool RestoreClipboard(IntPtr owner, ClipboardBackup backup, uint ours) {
+    if (!StillOurs(owner, ours)) { ReleaseBackup(backup); return false; }
+    try { OpenClipboardWait(owner); } catch (UiaFailure) { ReleaseBackup(backup); return false; }
+    try {
+      if (!StillOurs(owner, ours) || !EmptyClipboard()) { ReleaseBackup(backup); return false; }
+      return WriteBackup(backup);
+    } finally {
+      CloseClipboard();
+    }
+  }
+
+  static void ReleaseBackup(ClipboardBackup backup) {
+    if (backup.Emf != IntPtr.Zero) { DeleteEnhMetaFile(backup.Emf); backup.Emf = IntPtr.Zero; }
+  }
+
+  // 圖片檔 → CF_DIB（BMP 去掉 14 位元組的檔頭）與 PNG（.png 用原檔，其他轉成 PNG）。
+  static void EncodeImage(string path, out byte[] dib, out byte[] png) {
+    byte[] raw;
+    try {
+      var info = new FileInfo(path);
+      if (!info.Exists || info.Length < 1 || info.Length > MaxImageBytes) throw new UiaFailure("uia_file_unreadable");
+      raw = File.ReadAllBytes(path);
+    } catch (UiaFailure) { throw; } catch (Exception) { throw new UiaFailure("uia_file_unreadable"); }
+    try {
+      using (var input = new MemoryStream(raw))
+      using (System.Drawing.Image image = System.Drawing.Image.FromStream(input))
+      using (var bitmap = new System.Drawing.Bitmap(image)) {
+        using (var bmp = new MemoryStream()) {
+          bitmap.Save(bmp, System.Drawing.Imaging.ImageFormat.Bmp);
+          byte[] file = bmp.ToArray();
+          if (file.Length <= 14) throw new UiaFailure("uia_image_unreadable");
+          dib = new byte[file.Length - 14];
+          Array.Copy(file, 14, dib, 0, dib.Length);
+        }
+        if (String.Equals(Path.GetExtension(path), ".png", StringComparison.OrdinalIgnoreCase)) {
+          png = raw;
+        } else {
+          using (var pngStream = new MemoryStream()) {
+            bitmap.Save(pngStream, System.Drawing.Imaging.ImageFormat.Png);
+            png = pngStream.ToArray();
+          }
+        }
+      }
+    } catch (UiaFailure) { throw; } catch (Exception) { throw new UiaFailure("uia_image_unreadable"); }
+  }
+
+  static void PressCtrlV() {
+    var inputs = new INPUT[4];
+    ushort[] keys = new ushort[] { VkControl, VkV, VkV, VkControl };
+    for (int i = 0; i < 4; i++) {
+      inputs[i].Type = InputKeyboard;
+      inputs[i].U.Keyboard.Vk = keys[i];
+      inputs[i].U.Keyboard.Flags = i >= 2 ? KeyEventFKeyUp : 0;
+    }
+    if (SendInput(4, inputs, Marshal.SizeOf(typeof(INPUT))) != 4) throw new UiaFailure("uia_paste_focus_failed");
+  }
+
+  // 圖片 (a)：見檔頭。剪貼簿一定在 finally 還原（sequence 沒變才還原）。
+  // 送 Ctrl+V 用 SendInput（PostMessage 帶不了 Ctrl 的狀態），所以按之前確認前景視窗就是這個聊天室所在的視窗；
+  // 確認和 SendInput 之間的空窗（毫秒級）使用者剛好切走視窗時，Ctrl+V 會貼到別的程式（貼的是這張圖片），F3 寫明。
+  static Dictionary<string, object> PasteImage(Profile profile, Scene scene, LineProcess line, string title, string path, int timeoutMs, int pollMs) {
+    InputTarget t = LocateInput(profile, scene, title);
+    if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
+    if (Alerts(profile, scene).Count != 0) throw new UiaFailure("uia_alert_preexisting");
+    IntPtr window = TopWindowHandle(t, line);
+    byte[] dib, png;
+    EncodeImage(path, out dib, out png);
+    IntPtr owner = CreateClipboardOwner();
+    ClipboardBackup backup = null;
+    uint ours = 0;
+    bool placed = false;
+    bool restored = false;
+    try {
+      backup = BackupClipboard(owner);
+      bool modified, restoredInline;
+      try {
+        ours = PutImage(owner, backup, dib, png, out modified, out restoredInline);
+      } catch (UiaFailure) {
+        // 沒有改過剪貼簿，或已在同一次持有中放回備份：不要再認領目前的剪貼簿（第 1 輪審查 P1）。
+        ReleaseBackup(backup);
+        throw;
+      }
+      placed = true;
+      AutomationElement input = t.Input.Element;
+      if (!input.Current.HasKeyboardFocus) {
+        try { input.SetFocus(); } catch (InvalidOperationException) { throw new UiaFailure("uia_paste_focus_failed"); }
+        Stopwatch focusWatch = Stopwatch.StartNew();
+        while (!input.Current.HasKeyboardFocus) {
+          if (focusWatch.ElapsedMilliseconds >= FocusWaitMs) throw new UiaFailure("uia_paste_focus_failed");
+          Thread.Sleep(FocusPollMs);
+        }
+      }
+      InputTarget now = LocateInput(profile, Observe(line, profile), title);
+      if (TopWindowHandle(now, line) != window || !Automation.Compare(now.Input.Element, input)) throw new UiaFailure("uia_send_target_changed");
+      if (InputValue(now).Length != 0) throw new UiaFailure("uia_state_draft_present");
+      if (!now.Input.Element.Current.HasKeyboardFocus || GetForegroundWindow() != window) throw new UiaFailure("uia_paste_focus_failed");
+      if (!StillOurs(owner, ours)) throw new UiaFailure("uia_clipboard_changed");
+      PressCtrlV();
+      Stopwatch watch = Stopwatch.StartNew();
+      while (true) {
+        Scene seen = Observe(line, profile);
+        List<Node> alerts = Alerts(profile, seen);
+        if (alerts.Count > 0) {
+          if (!CloseAlerts(profile, line, alerts)) throw new UiaFailure("uia_alert_close_failed");
+          throw new UiaFailure("uia_paste_alert").With("cleared", ClearOwnText(LocateInput(profile, Observe(line, profile), title), profile.ImageDraftValue));
+        }
+        InputTarget current = LocateInput(profile, seen, title);
+        string value = InputValue(current);
+        if (String.Equals(value, profile.ImageDraftValue, StringComparison.Ordinal)) break;
+        if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_paste_mismatch").With("cleared", ClearOwnText(current, profile.ImageDraftValue));
+        Thread.Sleep(pollMs);
+      }
+    } finally {
+      if (placed) restored = RestoreClipboard(owner, backup, ours);
+      DestroyWindow(owner);
+    }
+    Dictionary<string, object> r = Ok();
+    r["version"] = line.Version;
+    r["window"] = t.Chat.Window;
+    r["restored"] = restored;
+    r["droppedFormats"] = backup.Dropped;
+    return r;
+  }
+
+  static string ClassOf(IntPtr window) {
+    var name = new StringBuilder(256);
+    return GetClassNameW(window, name, name.Capacity) > 0 ? name.ToString() : "";
+  }
+
+  static string TextOf(IntPtr window) {
+    int length = (int)SendMessageW(window, WmGetTextLength, IntPtr.Zero, IntPtr.Zero);
+    if (length < 0 || length > 32767) return null;
+    var text = new StringBuilder(length + 1);
+    SendMessageW(window, WmGetText, new IntPtr(text.Capacity), text);
+    return text.ToString();
+  }
+
+  // 這個視窗擁有的選檔視窗（Win32 class 與白名單相同、owner 是 owner、屬於 LINE 程序）。
+  static List<IntPtr> FileDialogs(FileDialogSpec spec, LineProcess line, IntPtr owner) {
+    var found = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr w, IntPtr param) {
+      uint pid;
+      if (GetWindow(w, GwOwner) == owner && GetWindowThreadProcessId(w, out pid) != 0 && line.ProcessIds.Contains((int)pid)
+          && ClassOf(w) == spec.ClassName) found.Add(w);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  // 選檔視窗跳出的訊息框（例如「找不到檔案」）：LINE 程序、owner 是選檔視窗、class 與選檔視窗相同（#32770）、可見。
+  // 選檔視窗平常就擁有隱藏的視窗（IME 等），不能全部算進來（T6.3 實機 r3 A2）。
+  static List<IntPtr> OwnedPopups(FileDialogSpec spec, LineProcess line, IntPtr owner) {
+    var found = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr w, IntPtr param) {
+      uint pid;
+      if (GetWindow(w, GwOwner) == owner && GetWindowThreadProcessId(w, out pid) != 0 && line.ProcessIds.Contains((int)pid)
+          && IsWindowVisible(w) && ClassOf(w) == spec.ClassName) found.Add(w);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  // 關閉選檔視窗跳出的訊息框與選檔視窗本身（都用 WM_CLOSE，不按任何鈕）。
+  // 先關訊息框（等它消失），再關選檔視窗，都要確認消失。afterOpen：已經按過最後一次「開啟」，關不掉時不確定有沒有送出，回 stuck。
+  static UiaFailure ClosePopupsAndDialog(FileDialogSpec spec, LineProcess line, IntPtr dialog, string code, bool afterOpen) {
+    bool closed = WaitClosed(OwnedPopups(spec, line, dialog)) && WaitClosed(new List<IntPtr> { dialog });
+    if (closed) return new UiaFailure(code);
+    if (afterOpen) return code == "uia_file_dialog_stuck" ? new UiaFailure(code) : new UiaFailure("uia_file_dialog_stuck").With("cause", code);
+    return new UiaFailure("uia_file_dialog_close_failed").With("cause", code);
+  }
+
+  // 寫入檔名欄並讀回核對。
+  static bool SetEditText(IntPtr edit, string text) {
+    SendMessageW(edit, WmSetText, IntPtr.Zero, text);
+    return String.Equals(TextOf(edit), text, StringComparison.Ordinal);
+  }
+
+  // 選檔視窗的直接子層按鈕：GetDlgItem 拿到的 hwnd 的父視窗是對話框、class 是 Button、ctrlId 相同、文字完全相等。
+  // 不用 UIA 的 AutomationId（檔案清單項目的 AutomationId 也是 1、2…，T6.1 誤送事故）。
+  static IntPtr DialogButton(IntPtr dialog, int id, string text) {
+    IntPtr button = GetDlgItem(dialog, id);
+    if (button == IntPtr.Zero || GetParent(button) != dialog || ClassOf(button) != "Button" || GetDlgCtrlID(button) != id) return IntPtr.Zero;
+    return String.Equals(TextOf(button), text, StringComparison.Ordinal) ? button : IntPtr.Zero;
+  }
+
+  // 檔名欄：ComboBoxEx32 → ComboBox → Edit，ctrlId 都是 fileNameId，每一層的父視窗都是上一層（測試電腦實測）。
+  static IntPtr FileNameEdit(IntPtr dialog, int id) {
+    IntPtr ex = GetDlgItem(dialog, id);
+    if (ex == IntPtr.Zero || GetParent(ex) != dialog || ClassOf(ex) != "ComboBoxEx32") return IntPtr.Zero;
+    IntPtr combo = FindWindowExW(ex, IntPtr.Zero, "ComboBox", null);
+    if (combo == IntPtr.Zero || GetDlgCtrlID(combo) != id || FindWindowExW(ex, combo, "ComboBox", null) != IntPtr.Zero) return IntPtr.Zero;
+    IntPtr edit = FindWindowExW(combo, IntPtr.Zero, "Edit", null);
+    if (edit == IntPtr.Zero || GetDlgCtrlID(edit) != id || FindWindowExW(combo, edit, "Edit", null) != IntPtr.Zero) return IntPtr.Zero;
+    return edit;
+  }
+
+  // 對選檔視窗送 WM_CLOSE，等 AlertCloseWaitMs 確認它消失。關不掉時回 uia_file_dialog_close_failed（選檔視窗還開著，要使用者處理；
+  // 原本的代碼放在 cause，TS 端串成「代碼:下層代碼」）。最後一次按「開啟」之後的失敗不走這裡，關不掉時是 stuck（ClosePopupsAndDialog 的 afterOpen）。
+  static UiaFailure CloseDialog(IntPtr dialog, string code) {
+    return WaitClosed(new List<IntPtr> { dialog }) ? new UiaFailure(code) : new UiaFailure("uia_file_dialog_close_failed").With("cause", code);
+  }
+
+  static bool WaitClosed(List<IntPtr> windows) {
+    foreach (IntPtr w in windows) if (IsWindow(w)) PostMessageW(w, WmClose, IntPtr.Zero, IntPtr.Zero);
+    Stopwatch watch = Stopwatch.StartNew();
+    while (true) {
+      if (windows.TrueForAll(delegate (IntPtr w) { return !IsWindow(w); })) return true;
+      if (watch.ElapsedMilliseconds >= AlertCloseWaitMs) return false;
+      Thread.Sleep(50);
+    }
+  }
+
+  // 檔案 (b)：見檔頭。只操作 #32770 的直接子層 HWND；任何一項核對失敗就 WM_CLOSE（等同取消），不猜、不碰檔案清單。
+  // 按「開啟」就會送出（P5），所以所有核對都在 BM_CLICK 之前完成。回傳 Invoke 前的訊息清單，給結果檢查用。
+  static Dictionary<string, object> SendFile(Profile profile, Scene scene, LineProcess line, string title, string path, int dialogTimeoutMs, int pollMs) {
+    FileDialogSpec spec = profile.FileDialog;
+    InputTarget t = LocateInput(profile, scene, title);
+    if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
+    if (Alerts(profile, scene).Count != 0) throw new UiaFailure("uia_alert_preexisting");
+    IntPtr window = TopWindowHandle(t, line);
+    if (FileDialogs(spec, line, window).Count != 0) throw new UiaFailure("uia_file_dialog_preexisting");
+    List<Node> buttons = t.Chat.Tree.Nodes.FindAll(delegate (Node n) {
+      return Matches(profile.SendFileButton, n) && profile.SendFileName.Contains(LiveName(n));
+    });
+    object invokePattern;
+    if (buttons.Count != 1 || !buttons[0].Element.TryGetCurrentPattern(InvokePattern.Pattern, out invokePattern)) {
+      throw new UiaFailure("uia_file_button_not_found").With("matched", buttons.Count);
+    }
+    string beforePrev, beforeLast;
+    int beforeCount = MessageSnapshot(profile, t.Chat.Tree, out beforePrev, out beforeLast);
+    List<string> beforeTail = MessageTail(profile, t.Chat.Tree, MediaTailSize);
+    try {
+      ((InvokePattern)invokePattern).Invoke();
+    } catch (ElementNotAvailableException) {
+      throw;
+    } catch (Exception) {
+      throw new UiaFailure("uia_invoke_failed");
+    }
+    Stopwatch watch = Stopwatch.StartNew();
+    List<IntPtr> dialogs;
+    while ((dialogs = FileDialogs(spec, line, window)).Count == 0) {
+      if (watch.ElapsedMilliseconds >= dialogTimeoutMs) throw new UiaFailure("uia_file_dialog_not_found");
+      Thread.Sleep(pollMs);
+    }
+    if (dialogs.Count != 1) {
+      if (!WaitClosed(dialogs)) throw new UiaFailure("uia_file_dialog_close_failed").With("cause", "uia_file_dialog_ambiguous");
+      throw new UiaFailure("uia_file_dialog_ambiguous");
+    }
+    IntPtr dialog = dialogs[0];
+    if (!String.Equals(TextOf(dialog), spec.Title, StringComparison.Ordinal)) throw CloseDialog(dialog, "uia_file_dialog_mismatch");
+    IntPtr open = DialogButton(dialog, spec.OpenId, spec.OpenText);
+    IntPtr cancel = DialogButton(dialog, spec.CancelId, spec.CancelText);
+    if (open == IntPtr.Zero || cancel == IntPtr.Zero) throw CloseDialog(dialog, "uia_file_dialog_button_mismatch");
+    IntPtr edit = FileNameEdit(dialog, spec.FileNameId);
+    if (edit == IntPtr.Zero) throw CloseDialog(dialog, "uia_file_dialog_edit_not_found");
+    // 第 1 段：先切到檔案所在的資料夾。選檔視窗收到完整路徑時，會在切換資料夾完成前就在原本的資料夾找檔名，
+    // 跳出「找不到檔案」（T6.3 實機 A2）。資料夾路徑（結尾是 \）按「開啟」只會切換資料夾，不會送出。
+    string folder = Path.GetDirectoryName(path);
+    if (String.IsNullOrEmpty(folder)) throw CloseDialog(dialog, "uia_file_dialog_text_mismatch");
+    string folderText = folder.EndsWith("\\", StringComparison.Ordinal) ? folder : folder + "\\";
+    if (!SetEditText(edit, folderText)) throw CloseDialog(dialog, "uia_file_dialog_text_mismatch");
+    if (!PostMessageW(open, BmClick, IntPtr.Zero, IntPtr.Zero)) throw CloseDialog(dialog, "uia_file_dialog_button_mismatch");
+    Stopwatch navigateWatch = Stopwatch.StartNew();
+    while (true) {
+      // 資料夾路徑不應該讓選檔視窗關閉；關了代表狀態不明（沒有選檔案，但不猜），當成 stuck。
+      if (!IsWindow(dialog)) throw new UiaFailure("uia_file_dialog_stuck");
+      if (OwnedPopups(spec, line, dialog).Count != 0) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_navigate_failed", false);
+      IntPtr current = FileNameEdit(dialog, spec.FileNameId);
+      if (current != IntPtr.Zero && !String.Equals(TextOf(current), folderText, StringComparison.Ordinal)) break;
+      if (navigateWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_navigate_failed", false);
+      Thread.Sleep(pollMs);
+    }
+    Thread.Sleep(FileDialogSettleMs);
+    // 第 2 段：重新核對按鈕與檔名欄，寫入完整路徑並讀回。
+    open = DialogButton(dialog, spec.OpenId, spec.OpenText);
+    edit = FileNameEdit(dialog, spec.FileNameId);
+    if (open == IntPtr.Zero || DialogButton(dialog, spec.CancelId, spec.CancelText) == IntPtr.Zero) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_button_mismatch", false);
+    if (edit == IntPtr.Zero) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_edit_not_found", false);
+    if (!SetEditText(edit, path)) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_text_mismatch", false);
+    // 按下前最後一次確認：還是同一個對話框、同一顆開啟鈕、檔名欄還是這個路徑、沒有跳出的訊息框。
+    if (!IsWindow(dialog) || OwnedPopups(spec, line, dialog).Count != 0 || DialogButton(dialog, spec.OpenId, spec.OpenText) != open
+        || FileNameEdit(dialog, spec.FileNameId) != edit || !String.Equals(TextOf(edit), path, StringComparison.Ordinal)) {
+      throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_text_mismatch", false);
+    }
+    if (!PostMessageW(open, BmClick, IntPtr.Zero, IntPtr.Zero)) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_button_mismatch", false);
+    Stopwatch closeWatch = Stopwatch.StartNew();
+    while (IsWindow(dialog)) {
+      // 選檔視窗跳出訊息框（例如找不到檔案）：選檔視窗還開著，代表沒有送出。關閉兩者，回失敗。
+      if (OwnedPopups(spec, line, dialog).Count != 0) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_open_failed", true);
+      if (closeWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_stuck", true);
+      Thread.Sleep(pollMs);
+    }
+    Dictionary<string, object> r = Ok();
+    r["version"] = line.Version;
+    r["window"] = t.Chat.Window;
+    r["beforeCount"] = beforeCount;
+    r["beforeLast"] = beforeLast;
+    r["beforeTail"] = beforeTail;
+    return r;
+  }
+}

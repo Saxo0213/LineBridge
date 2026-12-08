@@ -9,8 +9,8 @@
 // - 成功回傳開啟的位置；失敗回 `{ error: { code, cause?, candidates?, lineVersion? } }`（dispatcher 標成 isError），
 //   同名時 candidates 列出全部候選，讓 agent 列給使用者選（F4〈送出規則〉最後一項，skill 規則）。
 import { z } from 'zod';
-import { ChatTypeSchema } from '../../../shared/contracts/account.js';
-import { McpDomainError, type McpTool } from '../contracts.js';
+import { ChatTypeSchema } from '../../../../shared/contracts/account.js';
+import { McpDomainError, type McpTool } from '../../contracts.js';
 
 /**
  * 工具自己的錯誤代碼：

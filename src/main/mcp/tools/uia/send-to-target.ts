@@ -9,8 +9,8 @@
 // - 一項送出開始後不中斷：MCP 連線中斷只讓還沒開始的項目標成 skipped（送到一半中止會讓結果不明）。
 // - 回傳的結果只有狀態與代碼，不含文字、聊天室名稱以外的內容。
 import { z } from 'zod';
-import { ChatTypeSchema } from '../../../shared/contracts/account.js';
-import { McpDomainError, type McpTool } from '../contracts.js';
+import { ChatTypeSchema } from '../../../../shared/contracts/account.js';
+import { McpDomainError, type McpTool } from '../../contracts.js';
 
 /**
  * send_to_target 的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）：
