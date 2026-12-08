@@ -1,11 +1,14 @@
 // F8 檢視器的讀取：給定假資料 DB，斷言聊天室列表、時間軸分頁與各狀態的欄位（收回、來源刪除、編輯、回覆、附件、方向）。
+// 輸入與預期結果都在 tests/fixtures（mcp-read.ts、viewer-repository.ts、viewer-search.ts）。
 import { afterEach, describe, expect, it } from 'vitest';
 import { migrate, openDatabase, ViewerRepository, type DatabaseSync } from '../../src/main/db/index.ts';
 import { conversationPreview } from '../../src/main/db/repositories/viewer.ts';
 import { createViewerIpcHandlers } from '../../src/main/ipc/index.ts';
-import { ATT_QUEUED, ATT_READY, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT,
-  FAKE_OTHER_SENDER, FAKE_SENDER, isoAt, seedReadFixture, seedUnicodeChat } from '../fixtures/mcp-read.ts';
-import { FAKE_EDIT_REVISED_AT, FAKE_INVALID_LIST_INPUTS, FAKE_PREVIEW_CASES, seedEditAndReply } from '../fixtures/viewer-repository.ts';
+import { seedReadFixture, seedUnicodeChat } from '../fixtures/mcp-read.ts';
+import { FAKE_CONVERSATIONS_EXPECTED, FAKE_DIRECT_LIST_INPUT, FAKE_DIRECT_MESSAGES_EXPECTED, FAKE_GROUP_LIST_INPUT,
+  FAKE_GROUP_MESSAGES_EXPECTED, FAKE_GROUP_PAGES, FAKE_INVALID_LIST_INPUTS, FAKE_ONE_MESSAGE_IDS, FAKE_ONE_MESSAGE_INPUT,
+  FAKE_PREVIEW_CASES, FAKE_READ_FAILED_NO_CAUSE, FAKE_READ_FAILED_WITH_CAUSE, FAKE_SQLITE_ERROR_CODE, FAKE_VIEWER_INVALID_INPUT,
+  fakeReadErrors, seedEditAndReply } from '../fixtures/viewer-repository.ts';
 import { FAKE_INVALID_SEARCH_INPUTS, FAKE_SEARCH_CASES, FAKE_SEARCH_IPC_CASE } from '../fixtures/viewer-search.ts';
 
 let db: DatabaseSync | null = null;
@@ -25,12 +28,7 @@ function setup(): { viewer: ViewerRepository; db: DatabaseSync } {
 describe('ViewerRepository.listConversations', () => {
   it('lists every chat (hidden included), newest message first, with a preview', () => {
     const { viewer } = setup();
-    expect(viewer.listConversations()).toEqual([
-      { chatType: 'group', chatId: FAKE_HIDDEN_CHAT, title: 'Fake Hidden Group', unreadCount: 0, latestMessageAt: isoAt(7), latestMessagePreview: '圖片' },
-      { chatType: 'direct', chatId: FAKE_DIRECT_CHAT, title: 'Fake Buddy', unreadCount: 0, latestMessageAt: isoAt(6), latestMessagePreview: '已刪除訊息' },
-      { chatType: 'group', chatId: FAKE_GROUP_CHAT, title: 'Fake Group', unreadCount: 0, latestMessageAt: isoAt(4.8), latestMessagePreview: 'Fake Sender joined' },
-      { chatType: 'community', chatId: FAKE_COMMUNITY_CHAT, title: 'Fake Community', unreadCount: 0, latestMessageAt: null, latestMessagePreview: null },
-    ]);
+    expect(viewer.listConversations()).toEqual(FAKE_CONVERSATIONS_EXPECTED);
   });
 });
 
@@ -43,41 +41,24 @@ describe('conversationPreview', () => {
 describe('ViewerRepository.listMessages', () => {
   it('pages from newest to oldest by cursor without gaps or repeats, each page oldest first', () => {
     const { viewer } = setup();
-    const first = viewer.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 3 });
-    expect(first.messages.map((m) => m.messageId)).toEqual(['m-g4', 'm-g5', 'm-g6']);
-    expect(first.olderCursor).toBe('m-g4');
-    const second = viewer.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: first.olderCursor, limit: 3 });
-    expect(second.messages.map((m) => m.messageId)).toEqual(['m-g1', 'm-g2', 'm-g3']);
-    expect(second.olderCursor).toBeNull();
+    for (const page of FAKE_GROUP_PAGES) {
+      const result = viewer.listMessages({ ...FAKE_GROUP_LIST_INPUT, cursor: page.cursor, limit: page.limit });
+      expect(result.messages.map((m) => m.messageId)).toEqual(page.expectedIds);
+      expect(result.olderCursor).toBe(page.expectedOlderCursor);
+    }
   });
 
   it('returns direction, sender name, recall state, event content and attachments', () => {
     const { viewer } = setup();
-    const byId = new Map(viewer.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 50 }).messages
-      .map((m) => [m.messageId, m]));
-    expect(byId.get('m-g1')).toMatchObject({ direction: 'inbound', senderId: FAKE_SENDER, senderName: 'Fake Sender', text: 'fake hello group',
-      kind: 'text', content: null, deleted: false, deletedAtSource: false, edited: null, replyTo: null, attachments: [], occurredAt: isoAt(1) });
-    expect(byId.get('m-g2')).toMatchObject({ direction: 'outbound' });
-    expect(byId.get('m-g5')).toMatchObject({ direction: 'outbound', senderName: 'Fake Other Member' });
-    expect(byId.get('m-g3')).toMatchObject({ deleted: true, deletedAtSource: false, text: 'fake recalled original', content: { format: 1, type: 'unsent' } });
-    expect(byId.get('m-g6')).toMatchObject({ kind: 'event', content: { format: 1, type: 'event', nativeContentType: 18, text: 'Fake Sender joined' } });
-    expect(byId.get('m-g4')?.attachments).toEqual([
-      { id: ATT_READY, kind: 'image', name: 'fake-image.png', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length, status: 'ready' },
-      { id: ATT_QUEUED, kind: 'file', name: '', mimeType: 'application/octet-stream', sizeBytes: 0, status: 'queued' },
-    ]);
-    expect(byId.get('m-g4')?.senderId).toBe(FAKE_OTHER_SENDER);
+    const byId = Object.fromEntries(viewer.listMessages(FAKE_GROUP_LIST_INPUT).messages.map((m) => [m.messageId, m]));
+    expect(byId).toMatchObject(FAKE_GROUP_MESSAGES_EXPECTED);
   });
 
   it('marks source-deleted rows, lists earlier edited versions, and summarizes the replied message', () => {
     const { viewer, db: opened } = setup();
     seedEditAndReply(opened);
-    const byId = new Map(viewer.listMessages({ chatType: 'direct', chatId: FAKE_DIRECT_CHAT, cursor: null, limit: 50 }).messages
-      .map((m) => [m.messageId, m]));
-    expect(byId.get('m-d2')).toMatchObject({ deleted: true, deletedAtSource: true, text: 'fake source deleted' });
-    expect(byId.get('m-d1')?.edited).toEqual({ editedAt: isoAt(FAKE_EDIT_REVISED_AT),
-      versions: [{ text: 'fake direct hello v1', until: isoAt(FAKE_EDIT_REVISED_AT) }] });
-    expect(byId.get('m-d3')).toMatchObject({ senderName: 'Fake Buddy', replyToMessageId: 'm-d1',
-      replyTo: { messageId: 'm-d1', senderId: FAKE_DIRECT_CHAT, senderName: 'Fake Buddy', direction: 'inbound', preview: 'fake direct hello' } });
+    const byId = Object.fromEntries(viewer.listMessages(FAKE_DIRECT_LIST_INPUT).messages.map((m) => [m.messageId, m]));
+    expect(byId).toMatchObject(FAKE_DIRECT_MESSAGES_EXPECTED);
   });
 });
 
@@ -94,7 +75,7 @@ describe('viewer search IPC handler', () => {
     const { viewer } = setup();
     const handlers = createViewerIpcHandlers(viewer);
     for (const input of FAKE_INVALID_SEARCH_INPUTS) {
-      expect(handlers.search(input)).toEqual({ ok: false, code: 'viewer_invalid_input', cause: null });
+      expect(handlers.search(input)).toEqual(FAKE_VIEWER_INVALID_INPUT);
     }
     expect(handlers.search(FAKE_SEARCH_IPC_CASE.input)).toEqual({ ok: true, value: FAKE_SEARCH_IPC_CASE.expected });
     expect(createViewerIpcHandlers(null).search(FAKE_SEARCH_IPC_CASE.input)).toEqual({ ok: true, value: [] });
@@ -106,26 +87,24 @@ describe('viewer IPC handlers', () => {
     const { viewer } = setup();
     const errors: Array<[string, string | null]> = [];
     const handlers = createViewerIpcHandlers(viewer, { onError: (code, cause) => errors.push([code, cause]) });
-    const invalid = FAKE_INVALID_LIST_INPUTS;
-    for (const input of invalid) {
-      expect(handlers.listMessages(input)).toEqual({ ok: false, code: 'viewer_invalid_input', cause: null });
+    for (const input of FAKE_INVALID_LIST_INPUTS) {
+      expect(handlers.listMessages(input)).toEqual(FAKE_VIEWER_INVALID_INPUT);
     }
-    const page = handlers.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 });
-    expect(page.ok && page.value.messages.map((m) => m.messageId)).toEqual(['m-g6']);
+    const page = handlers.listMessages(FAKE_ONE_MESSAGE_INPUT);
+    expect(page.ok && page.value.messages.map((m) => m.messageId)).toEqual(FAKE_ONE_MESSAGE_IDS);
 
     const failing = createViewerIpcHandlers({
-      listConversations: () => { throw Object.assign(new Error('fake'), { code: 'ERR_SQLITE_ERROR' }); },
-      listMessages: () => { throw new Error('fake'); },
-      search: () => { throw new Error('fake'); },
+      listConversations: () => { throw fakeReadErrors.withCode(); },
+      listMessages: () => { throw fakeReadErrors.withoutCode(); },
+      search: () => { throw fakeReadErrors.withoutCode(); },
     }, { onError: (code, cause) => errors.push([code, cause]) });
-    expect(failing.listConversations()).toEqual({ ok: false, code: 'viewer_read_failed', cause: 'ERR_SQLITE_ERROR' });
-    expect(failing.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 }))
-      .toEqual({ ok: false, code: 'viewer_read_failed', cause: null });
-    expect(errors).toEqual([...invalid.map(() => ['viewer_invalid_input', null]), ['viewer_read_failed', 'ERR_SQLITE_ERROR'], ['viewer_read_failed', null]]);
+    expect(failing.listConversations()).toEqual(FAKE_READ_FAILED_WITH_CAUSE);
+    expect(failing.listMessages(FAKE_ONE_MESSAGE_INPUT)).toEqual(FAKE_READ_FAILED_NO_CAUSE);
+    expect(errors).toEqual([...FAKE_INVALID_LIST_INPUTS.map(() => ['viewer_invalid_input', null]),
+      ['viewer_read_failed', FAKE_SQLITE_ERROR_CODE], ['viewer_read_failed', null]]);
 
     const empty = createViewerIpcHandlers(null);
     expect(empty.listConversations()).toEqual({ ok: true, value: [] });
-    expect(empty.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 }))
-      .toEqual({ ok: true, value: { messages: [], olderCursor: null } });
+    expect(empty.listMessages(FAKE_ONE_MESSAGE_INPUT)).toEqual({ ok: true, value: { messages: [], olderCursor: null } });
   });
 });

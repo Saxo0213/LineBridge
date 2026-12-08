@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createViewerIpcHandlers, type ViewerAttachmentActions } from '../../src/main/ipc/index.ts';
 import { attachmentActions, attachmentSizeLabel, formatAttachmentSize, retryResultTextKey } from '../../src/renderer/components/viewer/attachment-view.ts';
 import type { ViewerRetryResult } from '../../src/shared/ipc-contract.ts';
+import { fakeCodedError } from '../fixtures/errors.ts';
 import { byCursorOrder, isNewerThanLoaded, mergeJumpPages } from '../../src/renderer/components/viewer/search-jump.ts';
 import { FAKE_ATTACHMENT_ACTION_CASES, FAKE_CURSOR_ORDER_EXPECTED, FAKE_CURSOR_ORDER_INPUT,FAKE_JUMP_DIRECTION_CASES, FAKE_JUMP_MERGE_CASES, FAKE_RETRY_FAILED_RESULT, FAKE_RETRY_INVALID_INPUTS, FAKE_RETRY_INVALID_RESULT, FAKE_RETRY_IPC_CASES,
   FAKE_RETRY_IPC_INPUT, FAKE_RETRY_TEXT_CASES, FAKE_RETRY_THROWN_CODE, FAKE_RETRY_UNAVAILABLE_RESULT, FAKE_SIZE_CASES,
@@ -67,7 +68,7 @@ describe('viewer retryAttachment', () => {
     for (const input of FAKE_RETRY_INVALID_INPUTS) expect(await handlers.retryAttachment(input)).toEqual(FAKE_RETRY_INVALID_RESULT);
     expect(await createViewerIpcHandlers(null).retryAttachment(FAKE_RETRY_IPC_INPUT)).toEqual(FAKE_RETRY_UNAVAILABLE_RESULT);
     const throwing = createViewerIpcHandlers(null, { attachments: actionsReturning(() =>
-      Promise.reject(Object.assign(new Error('fake'), { code: FAKE_RETRY_THROWN_CODE }))) });
+      Promise.reject(fakeCodedError(FAKE_RETRY_THROWN_CODE))) });
     expect(await throwing.retryAttachment(FAKE_RETRY_IPC_INPUT)).toEqual(FAKE_RETRY_FAILED_RESULT);
   });
 });

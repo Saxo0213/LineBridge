@@ -1,9 +1,19 @@
 // F8 檢視器讀取測試的輸入與預期結果（ViewerRepository、conversationPreview、viewer IPC）。全部是假資料。
 import type { DatabaseSync } from '../../src/main/db/index.ts';
 import type { conversationPreview } from '../../src/main/db/repositories/viewer.ts';
-import { at, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT } from './mcp-read.ts';
+import { fakeCodedError } from './errors.ts';
+import { at, ATT_QUEUED, ATT_READY, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT,
+  FAKE_OTHER_SENDER, FAKE_SENDER, isoAt } from './mcp-read.ts';
 
 type ConversationPreviewInput = Parameters<typeof conversationPreview>[0];
+
+/** seedReadFixture 後的聊天室列表：全部聊天室（hidden 也列出），最新訊息在前。 */
+export const FAKE_CONVERSATIONS_EXPECTED = [
+  { chatType: 'group', chatId: FAKE_HIDDEN_CHAT, title: 'Fake Hidden Group', unreadCount: 0, latestMessageAt: isoAt(7), latestMessagePreview: '圖片' },
+  { chatType: 'direct', chatId: FAKE_DIRECT_CHAT, title: 'Fake Buddy', unreadCount: 0, latestMessageAt: isoAt(6), latestMessagePreview: '已刪除訊息' },
+  { chatType: 'group', chatId: FAKE_GROUP_CHAT, title: 'Fake Group', unreadCount: 0, latestMessageAt: isoAt(4.8), latestMessagePreview: 'Fake Sender joined' },
+  { chatType: 'community', chatId: FAKE_COMMUNITY_CHAT, title: 'Fake Community', unreadCount: 0, latestMessageAt: null, latestMessagePreview: null },
+];
 
 const PREVIEW_BASE: ConversationPreviewInput = { text: null, kind: 'text', content: null, sourceDeleted: false, postNotificationType: null, attachment: null };
 
@@ -20,18 +30,59 @@ export const FAKE_PREVIEW_CASES: Array<{ name: string; input: ConversationPrevie
     content: { format: 1, type: 'event', nativeContentType: 6, text: null, call: null } }, expected: '通話' },
 ];
 
+/** 群組時間軸用 cursor 分頁（每頁 3 則）：每頁由舊到新，cursor 是這一頁最舊的那一則。 */
+export const FAKE_GROUP_PAGES = [
+  { cursor: null, limit: 3, expectedIds: ['m-g4', 'm-g5', 'm-g6'], expectedOlderCursor: 'm-g4' },
+  { cursor: 'm-g4', limit: 3, expectedIds: ['m-g1', 'm-g2', 'm-g3'], expectedOlderCursor: null },
+] as const;
+
+/** 群組時間軸各則的欄位（toMatchObject）。 */
+export const FAKE_GROUP_MESSAGES_EXPECTED: Record<string, object> = {
+  'm-g1': { direction: 'inbound', senderId: FAKE_SENDER, senderName: 'Fake Sender', text: 'fake hello group', kind: 'text', content: null,
+    deleted: false, deletedAtSource: false, edited: null, replyTo: null, attachments: [], occurredAt: isoAt(1) },
+  'm-g2': { direction: 'outbound' },
+  'm-g3': { deleted: true, deletedAtSource: false, text: 'fake recalled original', content: { format: 1, type: 'unsent' } },
+  'm-g4': { senderId: FAKE_OTHER_SENDER, attachments: [
+    { id: ATT_READY, kind: 'image', name: 'fake-image.png', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length, status: 'ready' },
+    { id: ATT_QUEUED, kind: 'file', name: '', mimeType: 'application/octet-stream', sizeBytes: 0, status: 'queued' },
+  ] },
+  'm-g5': { direction: 'outbound', senderName: 'Fake Other Member' },
+  'm-g6': { kind: 'event', content: { format: 1, type: 'event', nativeContentType: 18, text: 'Fake Sender joined' } },
+};
+
 /** 一對一聊天：m-d1 有一個編輯前的版本，m-d3 回覆 m-d1。 */
-export const FAKE_EDIT_REVISED_AT = 5.5;
+const EDIT_REVISED_AT = 5.5;
 export function seedEditAndReply(db: DatabaseSync): void {
   db.prepare(`INSERT INTO message_revisions(revision_id, message_id, text_content, reason, digest, revised_at)
-    VALUES ('r-1', 'm-d1', 'fake direct hello v1', 'edit', 'fake-digest-1', ?)`).run(at(FAKE_EDIT_REVISED_AT));
+    VALUES ('r-1', 'm-d1', 'fake direct hello v1', 'edit', 'fake-digest-1', ?)`).run(at(EDIT_REVISED_AT));
   db.prepare(`INSERT INTO messages(message_id, event_id, chat_type, chat_id, sender_id, kind, text_content, reply_to_message_id,
     ingestion_source, occurred_at, raw) VALUES ('m-d3', 'fake-event:m-d3', 'direct', ?, ?, 'text', 'fake answer', 'm-d1', 'history', ?, '{}')`)
     .run(FAKE_DIRECT_CHAT, FAKE_DIRECT_CHAT, at(8));
 }
+
+/** seedEditAndReply 後一對一時間軸各則的欄位（toMatchObject）：來源已刪除、編輯前的版本、回覆摘要。 */
+export const FAKE_DIRECT_MESSAGES_EXPECTED: Record<string, object> = {
+  'm-d1': { edited: { editedAt: isoAt(EDIT_REVISED_AT), versions: [{ text: 'fake direct hello v1', until: isoAt(EDIT_REVISED_AT) }] } },
+  'm-d2': { deleted: true, deletedAtSource: true, text: 'fake source deleted' },
+  'm-d3': { senderName: 'Fake Buddy', replyToMessageId: 'm-d1',
+    replyTo: { messageId: 'm-d1', senderId: FAKE_DIRECT_CHAT, senderName: 'Fake Buddy', direction: 'inbound', preview: 'fake direct hello' } },
+};
+
+export const FAKE_GROUP_LIST_INPUT = { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 50 } as const;
+export const FAKE_DIRECT_LIST_INPUT = { chatType: 'direct', chatId: FAKE_DIRECT_CHAT, cursor: null, limit: 50 } as const;
+/** viewer:listMessages 合法輸入（1 則）與結果。 */
+export const FAKE_ONE_MESSAGE_INPUT = { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 } as const;
+export const FAKE_ONE_MESSAGE_IDS = ['m-g6'];
 
 /** viewer:listMessages 不合法的輸入。 */
 export const FAKE_INVALID_LIST_INPUTS: unknown[] = [null, { chatType: 'nope', chatId: 'x', cursor: null, limit: 10 },
   { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 0 },
   { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 201 },
   { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 10, extra: 1 }];
+
+/** 讀取失敗的替身丟出的錯誤與對應的 IPC 結果（有 code 時保留成 cause）。 */
+export const FAKE_SQLITE_ERROR_CODE = 'ERR_SQLITE_ERROR';
+export const fakeReadErrors = { withCode: (): Error => fakeCodedError(FAKE_SQLITE_ERROR_CODE), withoutCode: (): Error => fakeCodedError() };
+export const FAKE_READ_FAILED_WITH_CAUSE = { ok: false, code: 'viewer_read_failed', cause: FAKE_SQLITE_ERROR_CODE } as const;
+export const FAKE_READ_FAILED_NO_CAUSE = { ok: false, code: 'viewer_read_failed', cause: null } as const;
+export const FAKE_VIEWER_INVALID_INPUT = { ok: false, code: 'viewer_invalid_input', cause: null } as const;

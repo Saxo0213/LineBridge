@@ -8,6 +8,7 @@ import { AttachmentRepository, migrate, openDatabase, type DatabaseSync } from '
 import { createAttachmentProtocolHandler, createViewerIpcHandlers, resolveAttachmentPath, type AttachmentFileDeps,
   type ViewerAttachmentActions } from '../../src/main/ipc/index.ts';
 import { attachmentUrl } from '../../src/shared/ipc-contract.ts';
+import { fakeCodedError } from '../fixtures/errors.ts';
 import { seedReadFixture } from '../fixtures/mcp-read.ts';
 import { ATT_QUEUED, ATT_READY, ATT_READY_RELATIVE, FAKE_ATTACHMENT_INPUT, FAKE_BUILT_URL, FAKE_QUEUED_URL, FAKE_READY_URL, FAKE_INVALID_ATTACHMENT_INPUTS, FAKE_INVALID_INPUT,
   FAKE_JUNCTION, FAKE_MIME_CASES, FAKE_NOT_FOUND_RESPONSE, FAKE_OK_NULL, FAKE_OPEN_ERROR_MESSAGE, FAKE_OPEN_FAILED,
@@ -56,7 +57,7 @@ function fakeActions(deps: AttachmentFileDeps, openResult = ''): ViewerAttachmen
 
 /** 被呼叫就丟出 FAKE_SHELL_CALLED_CODE 的 shell 替身：拒絕的輸入若走到 shell，結果會變成 viewer_open_failed。 */
 function throwingActions(deps: AttachmentFileDeps): ViewerAttachmentActions {
-  const called = (): never => { throw Object.assign(new Error('fake'), { code: FAKE_SHELL_CALLED_CODE }); };
+  const called = (): never => { throw fakeCodedError(FAKE_SHELL_CALLED_CODE); };
   return { resolvePath: (id) => resolveAttachmentPath(deps, id), open: called, reveal: called, retry: called };
 }
 
@@ -160,7 +161,7 @@ describe('viewer openAttachment / revealAttachment', () => {
     expect(await createViewerIpcHandlers(null, { attachments: fakeActions(deps, FAKE_OPEN_ERROR_MESSAGE) })
       .openAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_OPEN_FAILED);
     const failing: ViewerAttachmentActions = { ...fakeActions(deps),
-      resolvePath: () => Promise.reject(Object.assign(new Error('fake'), { code: FAKE_SQLITE_ERROR_CODE })) };
+      resolvePath: () => Promise.reject(fakeCodedError(FAKE_SQLITE_ERROR_CODE)) };
     expect(await createViewerIpcHandlers(null, { attachments: failing }).revealAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_RESOLVE_FAILED);
   });
 });
