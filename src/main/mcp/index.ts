@@ -4,13 +4,13 @@ export { McpHttpServer, DEFAULT_MCP_HTTP_PORT, MAX_MCP_BODY_BYTES, MCP_HTTP_HOST
 export type { McpHttpServerOptions, McpJsonRpcHandler, McpJsonRpcResponse } from './http-server.js';
 // 工具與 dispatcher 共用的契約（contracts.ts）：工具只依賴它，不 import dispatcher。
 export { McpDomainError } from './contracts.js';
-export type { McpErrorCode, McpTool, McpToolDefinition } from './contracts.js';
+export type { McpErrorCode, McpTool, McpToolCallContext, McpToolDefinition } from './contracts.js';
 export { McpDispatcher, MCP_DISPATCHER_ERROR_CODES, createToolRegistry, mapErrorToJsonRpc } from './dispatcher.js';
 export type { McpApprovalGate, McpDispatchResult, McpDispatcherConfig, McpDispatcherDeps, McpDispatcherErrorCode,
   McpToolCallDecision, McpToolCallGuard, McpToolRegistry } from './dispatcher.js';
 // T5.5 send_to_target（F4〈工具〉〈送出規則〉）。
 export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, SEND_ITEM_CODES, SEND_MAX_ITEMS, SEND_TO_TARGET_DEFINITION,
-  SEND_TO_TARGET_ERROR_CODES, sendText } from './tools/index.js';
+  SEND_TO_TARGET_ERROR_CODES, logError, sendText } from './tools/index.js';
 export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendLogState, SendTextPorts, SendToTargetDeps, SendToTargetInput } from './tools/index.js';
 // T3.3 讀取工具（F4〈工具〉）。
 export { createListActiveChatsTool, createListTargetsTool, createQueryTargetMessagesByTimeTool, createQueryTargetMessagesTool,

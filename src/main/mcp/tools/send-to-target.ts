@@ -19,6 +19,7 @@ import { McpDomainError, type McpTool } from '../contracts.js';
  * - `send_target_mismatch`：`title` 不是 chatType + chatId 那個聊天室的名稱（不在名稱完全相同的 DB 聊天室裡），不操作 LINE。
  *   權限判斷之前檢查（400，INVALID_INPUT）；等待核准期間才變成不符時，工具回傳這個代碼，每一項記 failed。
  * - `send_incomplete`：有項目不是 sent（回傳每一項的狀態與代碼）。
+ * - 紀錄元件的 `send_log_write_failed` 原樣回傳：queued 寫不進去時一項都不送；結果寫不進去時附上每一項的實際結果。
  * 每一項的代碼：下層元件的代碼（permission_*、chat_window_*、state_check_*、send_action_*、result_check_*），或
  * `send_queue_skipped`（前一項不是 sent，或連線中斷）、`send_result_failed`、`send_result_unknown`（結果檢查的判斷）。
  */
@@ -112,15 +113,24 @@ export async function sendText(ports: SendTextPorts, title: string, text: string
   return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
 }
 
-export type SendLogState = 'queued' | 'sent' | 'failed' | 'unknown' | 'skipped' | 'rejected' | 'expired';
+export type SendLogState = 'queued' | 'sent' | 'failed' | 'unknown' | 'skipped' | 'denied' | 'rejected' | 'expired';
+
+/** send_log.error：代碼，有下層代碼時接在後面（「代碼:下層代碼」），保留下層原因（ARCHITECTURE〈錯誤代碼〉，T5.5 第 1 輪審查 P2）。 */
+export function logError(code: string | undefined, cause?: string): string | null {
+  if (!code) return null;
+  return cause ? `${code}:${cause}` : code;
+}
 
 export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts {
   /** 名稱 + 聊天室 → 找聊天室窗的預期內容；聊天室不在同名的 DB 聊天室裡（或 DB 無法使用）時回 null（同 find_chat_window）。 */
   expectations: (title: string, target: { chatType: string; chatId: string }) => Expectation | null;
   findWindow(title: string, signal: AbortSignal, expectation: Expectation): Promise<{ ok: true } & Record<string, unknown> | Failure>;
   checkState(title: string, signal: AbortSignal): Promise<{ ok: true } & Record<string, unknown> | Failure>;
-  /** 每一項送出前再確認權限（等待核准或佇列期間，使用者可能打開全域停送或改了權限）；可以送回 null，否則回權限的代碼。 */
-  recheck(target: { chatType: string; chatId: string }): string | null;
+  /**
+   * 每一項送出前再確認權限（等待核准或佇列期間，使用者可能打開全域停送或改了權限）；可以送回 null，否則回權限的代碼。
+   * approved＝這一批在 dispatcher 經過核准；沒有核准過的批次遇到 confirm 不送。
+   */
+  recheck(target: { chatType: string; chatId: string }, approved: boolean): string | null;
   queue: {
     run<T>(items: readonly T[], send: (item: T, index: number) => Promise<'sent' | 'failed' | 'unknown'>, signal?: AbortSignal):
       Promise<('sent' | 'failed' | 'unknown' | 'skipped')[]>;
@@ -142,39 +152,58 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       const { title, chatType, chatId } = parsed.value;
       if (deps.expectations(title, { chatType, chatId }) === null) throw new McpDomainError('INVALID_INPUT', 'send_target_mismatch');
     },
-    call: async (args, signal) => {
+    // 權限判斷拒絕（read、hidden、全域停送、community／thread…）：每一項寫一筆 denied（F4〈送出規則〉每一項都寫 send_log）。
+    // 參數不合法的呼叫沒有可以記的項目，不寫。
+    onDenied(args, code) {
+      const parsed = parseSendToTargetArgs(args);
+      if (!parsed.ok) return;
+      const { chatType, chatId, items } = parsed.value;
+      for (const item of items) {
+        deps.log.record({ chatType, chatId, text: item.text, requestedAt: deps.log.nextRequestedAt(), state: 'denied', error: code });
+      }
+    },
+    call: async (args, signal, context) => {
       const parsed = parseSendToTargetArgs(args);
       if (!parsed.ok) throw new McpDomainError('INVALID_INPUT', parsed.code);
       const { title, chatType, chatId, items } = parsed.value;
       const target = { chatType, chatId };
+      const approved = context?.approved === true;
       const entries = items.map((item) => ({ text: item.text, requestedAt: deps.log.nextRequestedAt() }));
+      const record = (entry: { text: string; requestedAt: number }, state: SendLogState, error: string | null = null): boolean =>
+        deps.log.record({ ...target, text: entry.text, requestedAt: entry.requestedAt, state, error }).ok;
       const expectation = deps.expectations(title, target);
       if (expectation === null) {
         // precheck 之後（等待核准期間）DB 的聊天室名稱變了。每一項都寫一筆 send_log（F4〈送出規則〉）：沒有排進佇列，直接記 failed。
-        for (const entry of entries) {
-          deps.log.record({ ...target, text: entry.text, requestedAt: entry.requestedAt, state: 'failed', error: 'send_target_mismatch' });
-        }
+        for (const entry of entries) record(entry, 'failed', 'send_target_mismatch');
         return { error: { code: 'send_target_mismatch' } };
       }
 
-      for (const entry of entries) deps.log.record({ ...target, text: entry.text, requestedAt: entry.requestedAt, state: 'queued' });
+      // queued 寫不進去：一項都不送（沒有紀錄就送出，事後無法對帳；T5.5 第 1 輪審查 P2）。已寫入 queued 的項目補記 failed。
+      const queued = entries.map((entry) => record(entry, 'queued'));
+      if (queued.some((ok) => !ok)) {
+        entries.forEach((entry, index) => { if (queued[index]) record(entry, 'failed', 'send_log_write_failed'); });
+        return { error: { code: 'send_log_write_failed' } };
+      }
       // 一項開始後用不會中止的 signal 跑完（見檔頭）；連線中斷只影響還沒開始的項目。
       const itemSignal = new AbortController().signal;
       const details: (ItemResult | null)[] = entries.map(() => null);
       const states = await deps.queue.run(entries, async (entry, index) => {
-        const result = await sendOne(deps, title, target, entry.text, expectation, itemSignal);
+        const result = await sendOne(deps, title, target, entry.text, expectation, approved, itemSignal);
         details[index] = result;
         return result.state;
       }, signal);
 
+      let logged = true;
       const results = states.map((state, index) => {
         const detail = details[index];
         const code = state === 'skipped' ? 'send_queue_skipped' : detail?.code;
         const cause = state === 'skipped' ? undefined : detail?.cause;
         const entry = entries[index];
-        if (entry) deps.log.record({ ...target, text: entry.text, requestedAt: entry.requestedAt, state, error: code ?? null });
+        if (entry && !record(entry, state, logError(code, cause))) logged = false;
         return { index, state, ...(code ? { code } : {}), ...(cause ? { cause } : {}) };
       });
+      // 結果寫不進 send_log：照實回報每一項的實際結果（已送出的不可以重送），外層代碼標明紀錄不完整。
+      if (!logged) return { error: { code: 'send_log_write_failed', results } };
       return results.every((result) => result.state === 'sent') ? { results } : { error: { code: 'send_incomplete', results } };
     },
   };
@@ -224,8 +253,8 @@ export function createSendApprovalGate(deps: SendApprovalDeps): {
 
 /** 一項：權限再確認 → 找聊天室窗 → 狀態檢查 → 發送工具。前三步失敗都是 failed（還沒有碰輸入框）。 */
 async function sendOne<Expectation>(deps: SendToTargetDeps<Expectation>, title: string, target: { chatType: string; chatId: string },
-  text: string, expectation: Expectation, signal: AbortSignal): Promise<ItemResult> {
-  const denied = deps.recheck(target);
+  text: string, expectation: Expectation, approved: boolean, signal: AbortSignal): Promise<ItemResult> {
+  const denied = deps.recheck(target, approved);
   if (denied !== null) return { state: 'failed', code: denied };
   const opened = await deps.findWindow(title, signal, expectation);
   if (!opened.ok) return failureOf('failed', opened);

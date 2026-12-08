@@ -187,17 +187,22 @@ export function createPermissionGuard(deps: PermissionGuardDeps): PermissionTool
 }
 
 /**
- * 送出前的權限再確認（T5.5；送出佇列的每一項開始前呼叫）。等待核准或排隊期間，使用者可能打開全域停送、改成 read／hidden：
- * 那一項不送，回拒絕的代碼。confirm 等級視為允許：這一批已經在 dispatcher 核准過，或開始時是 auto（排隊期間才改成 confirm，
- * 不再中途要求核准）。可以送回 null。
+ * 送出前的權限再確認（T5.5；送出佇列的每一項開始前呼叫）。等待核准或排隊期間，使用者可能打開全域停送、改成 read／hidden／confirm：
+ * - 拒絕：那一項不送，回拒絕的代碼。
+ * - 需要核准（confirm）：這一批經過核准（approved）才允許；沒有核准過（開始時是 auto，排隊期間改成 confirm）回
+ *   permission_approval_required，不送（T5.5 第 1 輪審查 P1）。
+ * 可以送回 null。
  */
-export function createSendRecheck(store: PermissionStore, config: PermissionPolicyConfig): (target: { chatType: string; chatId: string }) => PermissionErrorCode | null {
-  return (target) => {
+export function createSendRecheck(store: PermissionStore, config: PermissionPolicyConfig):
+  (target: { chatType: string; chatId: string }, approved: boolean) => PermissionErrorCode | null {
+  return (target, approved) => {
     const parsed = targetFromArguments(target);
     if (!parsed) return 'permission_target_required';
     const decision = decidePermission({ level: store.getLevel(parsed.chatType, parsed.chatId), action: 'send', chatType: parsed.chatType,
       sendStopped: store.isSendStopped() }, config);
-    return decision.outcome === 'deny' ? decision.code : null;
+    if (decision.outcome === 'deny') return decision.code;
+    if (decision.outcome === 'needs_approval' && !approved) return 'permission_approval_required';
+    return null;
   };
 }
 

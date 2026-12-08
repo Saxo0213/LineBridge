@@ -53,7 +53,17 @@ function args(texts: string[], target = FAKE_GROUP, title = TITLE) {
   return { title, chatType: target.chatType, chatId: target.chatId, items: items(...texts) };
 }
 
-function setup(options: { windowCode?: string; matchTitle?: string } = {}) {
+interface SetupOptions {
+  /** 找聊天室窗失敗時的代碼與下層代碼。 */
+  windowFailure?: { code: string; cause?: string };
+  matchTitle?: string;
+  /** 寫這個狀態的 send_log 時，紀錄元件回報失敗（資料列不寫入）。 */
+  failLogState?: string;
+  /** 狀態檢查時把聊天室權限改成這個等級（模擬排隊期間使用者改了權限）。 */
+  levelDuringQueue?: 'read' | 'confirm' | 'auto';
+}
+
+function setup(options: SetupOptions = {}) {
   const db = openDatabase(':memory:');
   migrate(db);
   const permissions = new PermissionRepository(db);
@@ -65,14 +75,20 @@ function setup(options: { windowCode?: string; matchTitle?: string } = {}) {
   const sendLog = new SendLogRepository(db);
   const pending = new PendingSendRepository(db);
   const logger = createSendLogger(sendLog);
-  const log = { nextRequestedAt: () => logger.nextRequestedAt(), record: (entry: Parameters<typeof logger.record>[0]) => logger.record(entry) };
+  const log = {
+    nextRequestedAt: () => logger.nextRequestedAt(),
+    record: (entry: Parameters<typeof logger.record>[0]) => (entry.state === options.failLogState ? { ok: false } : logger.record(entry)),
+  };
   const broker = createApprovalBroker({ store: pending, config: { timeoutMs: 600_000 }, setTimer: () => 0, clearTimer: () => undefined });
   const matchTitle = options.matchTitle ?? TITLE;
   const tool = createSendToTargetTool<{ title: string }>({
     ...fakePorts,
     expectations: (title) => (title === matchTitle ? { title } : null),
-    findWindow: () => Promise.resolve(options.windowCode ? { ok: false, code: options.windowCode } : { ok: true }),
-    checkState: () => Promise.resolve({ ok: true }),
+    findWindow: () => Promise.resolve(options.windowFailure ? { ok: false, ...options.windowFailure } : { ok: true }),
+    checkState: () => {
+      if (options.levelDuringQueue) permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, options.levelDuringQueue);
+      return Promise.resolve({ ok: true });
+    },
     recheck: createSendRecheck(store, GUARD_CONFIG),
     queue: createSendQueue({ minIntervalMs: 0, maxIntervalMs: 0, skipAfterFailure: true }, { delay: () => Promise.resolve() }),
     log,
@@ -104,14 +120,18 @@ function output(result: Awaited<ReturnType<ReturnType<typeof setup>['call']>>) {
 }
 
 describe('send_to_target permission checks (T5.5 驗收)', () => {
-  it('returns PERMISSION_DENIED for a read chat, including a chat that was never set, and logs nothing', async () => {
+  it('returns PERMISSION_DENIED for a read chat, including a chat that was never set, and logs each item as denied', async () => {
     const ctx = setup();
-    expect(await ctx.call(args(['Fake sent 1']))).toEqual(denied('permission_read_only'));
+    expect(await ctx.call(args(['Fake sent 1', 'Fake sent 2']))).toEqual(denied('permission_read_only'));
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'read');
     expect(await ctx.call(args(['Fake sent 1']))).toEqual(denied('permission_read_only'));
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'hidden');
     expect(await ctx.call(args(['Fake sent 1']))).toEqual(denied('permission_hidden'));
-    expect(ctx.logRows()).toEqual([]);
+    expect(ctx.logRows()).toEqual([
+      ['Fake sent 1', 'denied', 'permission_read_only'], ['Fake sent 2', 'denied', 'permission_read_only'],
+      ['Fake sent 1', 'denied', 'permission_read_only'],
+      ['Fake sent 1', 'denied', 'permission_hidden'],
+    ]);
   });
 
   it('refuses to send while the global stop switch is on, at auto and at confirm', async () => {
@@ -122,7 +142,7 @@ describe('send_to_target permission checks (T5.5 驗收)', () => {
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'confirm');
     expect(await ctx.call(args(['Fake sent 1']))).toEqual(denied('permission_send_stopped'));
     expect(ctx.broker.listPending()).toEqual([]);
-    expect(ctx.logRows()).toEqual([]);
+    expect(ctx.logRows()).toEqual([['Fake sent 1', 'denied', 'permission_send_stopped'], ['Fake sent 1', 'denied', 'permission_send_stopped']]);
   });
 
   it('refuses community and thread chats even at auto', async () => {
@@ -131,7 +151,9 @@ describe('send_to_target permission checks (T5.5 驗收)', () => {
       ctx.permissions.setLevel(target.chatType, target.chatId, 'auto');
       expect(await ctx.call(args(['Fake sent 1'], target))).toEqual(denied('permission_chat_type_not_sendable'));
     }
-    expect(ctx.logRows()).toEqual([]);
+    expect(ctx.logRows()).toEqual([
+      ['Fake sent 1', 'denied', 'permission_chat_type_not_sendable'], ['Fake sent 1', 'denied', 'permission_chat_type_not_sendable'],
+    ]);
   });
 
   it('refuses more than 10 items before any permission check or approval', async () => {
@@ -189,14 +211,42 @@ describe('send_to_target results and send_log', () => {
     ]);
   });
 
-  it('reports the window finder code as failed when the chat cannot be opened', async () => {
-    const ctx = setup({ windowCode: 'chat_window_ambiguous' });
+  it('reports the window finder code as failed when the chat cannot be opened, and keeps the lower code in send_log', async () => {
+    const ctx = setup({ windowFailure: { code: 'chat_window_ambiguous', cause: 'uia_find_ambiguous' } });
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
     const result = output(await ctx.call(args(['Fake sent 1', 'Fake sent 2'])));
     expect(result.structuredContent).toEqual({ error: { code: 'send_incomplete', results: [
-      { index: 0, state: 'failed', code: 'chat_window_ambiguous' },
+      { index: 0, state: 'failed', code: 'chat_window_ambiguous', cause: 'uia_find_ambiguous' },
       { index: 1, state: 'skipped', code: 'send_queue_skipped' },
     ] } });
+    expect(ctx.logRows().slice(2)).toEqual([
+      ['Fake sent 1', 'failed', 'chat_window_ambiguous:uia_find_ambiguous'], ['Fake sent 2', 'skipped', 'send_queue_skipped'],
+    ]);
+  });
+
+  it('does not send an item of an unapproved batch after the chat was changed to confirm while queued', async () => {
+    const ctx = setup({ levelDuringQueue: 'confirm' });
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    const result = output(await ctx.call(args(['Fake sent 1', 'Fake sent 2'])));
+    expect(result.structuredContent).toEqual({ error: { code: 'send_incomplete', results: [
+      { index: 0, state: 'sent' },
+      { index: 1, state: 'failed', code: 'permission_approval_required' },
+    ] } });
+  });
+
+  it('sends nothing when queued cannot be written', async () => {
+    const ctx = setup({ failLogState: 'queued' });
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    expect(output(await ctx.call(args(['Fake sent 1', 'Fake sent 2']))).structuredContent).toEqual({ error: { code: 'send_log_write_failed' } });
+    expect(ctx.logRows()).toEqual([]);
+  });
+
+  it('reports the real results with send_log_write_failed when a result cannot be written', async () => {
+    const ctx = setup({ failLogState: 'sent' });
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    expect(output(await ctx.call(args(['Fake sent 1']))).structuredContent)
+      .toEqual({ error: { code: 'send_log_write_failed', results: [{ index: 0, state: 'sent' }] } });
+    expect(ctx.logRows()).toEqual([['Fake sent 1', 'queued', null]]);
   });
 
   it('refuses a title that is not the name of that chat before any approval', async () => {

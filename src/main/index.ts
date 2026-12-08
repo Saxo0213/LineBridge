@@ -456,6 +456,8 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   });
   const logger_: SendLogger = createSendLogger(new SendLogRepository(db));
   const record = (entry: Parameters<SendLogger['record']>[0]): { ok: boolean } => {
+    // 不是 queued／sent 的項目（UIA 失敗、權限拒絕、核准未通過…）寫一般 log：只記狀態與代碼（含下層代碼），不記文字或聊天室。
+    if (entry.state !== 'queued' && entry.state !== 'sent') logger.warn('send', 'item', { state: entry.state, code: entry.error ?? null });
     const written = logger_.record(entry);
     if (!written.ok) logger.warn('send', 'failed', { code: written.code, ...(written.cause ? { cause: written.cause } : {}) });
     return written;

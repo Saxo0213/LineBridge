@@ -215,17 +215,23 @@ export class McpDispatcher {
     const args = isPlainObject(params.arguments) ? params.arguments : {};
     // 參數不對時不建立待核准項目，也不讓使用者核准一個不會送出的請求（例如超過 10 項）。
     tool.precheck?.(args);
+    let approvedCall = false;
     if (this.deps.guard) {
       const call = { toolName: tool.definition.name, arguments: args };
       const decision = await this.deps.guard.check(call, signal);
       if (!decision.allowed) {
         const approval = this.deps.approval;
-        if (!approval || decision.code !== approval.approvalRequiredCode) throw new McpDomainError('PERMISSION_DENIED', decision.code);
+        if (!approval || decision.code !== approval.approvalRequiredCode) {
+          // 拒絕也要留紀錄（送出工具每一項寫 denied）；核准的結果由核准閘門自己記。
+          try { tool.onDenied?.(args, decision.code); } catch { /* 紀錄失敗不改變拒絕的回應。 */ }
+          throw new McpDomainError('PERMISSION_DENIED', decision.code);
+        }
         const approved = await approval.request(call, signal);
         if (!approved.approved) throw new McpDomainError('PERMISSION_DENIED', approved.code);
+        approvedCall = true;
       }
     }
-    const output = await tool.call(args, signal);
+    const output = await tool.call(args, signal, { approved: approvedCall });
     const isError = !!output && typeof output === 'object' && 'error' in output;
     return { httpStatus: 200, body: { jsonrpc: '2.0', id, result: {
       content: [{ type: 'text', text: JSON.stringify(output) }],

@@ -32,10 +32,22 @@ export interface McpToolDefinition {
   inputSchema: Record<string, unknown>;
 }
 
+/** dispatcher 傳給工具的呼叫資訊。 */
+export interface McpToolCallContext {
+  /** 這次呼叫經過 confirm 等級的核准。 */
+  approved: boolean;
+}
+
 /** 一個工具：只做自己的事（ARCHITECTURE〈元件獨立原則〉），不做權限檢查。 */
 export interface McpTool {
   definition: McpToolDefinition;
   /** 參數檢查（T5.5）：dispatcher 在權限判斷與核准之前呼叫；不合法時拋出 McpDomainError('INVALID_INPUT', 代碼)。 */
   precheck?(args: Record<string, unknown>): void;
-  call(args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
+  /**
+   * 權限判斷拒絕時（不含交給核准的情況），dispatcher 在回傳錯誤前呼叫（T5.5：送出工具用來替每一項寫 send_log 的 denied）。
+   * 不可拋出；拋出時 dispatcher 忽略。
+   */
+  onDenied?(args: Record<string, unknown>, code: string): void;
+  /** context.approved：這次呼叫在 dispatcher 經過核准（confirm 等級）。 */
+  call(args: Record<string, unknown>, signal: AbortSignal, context?: McpToolCallContext): Promise<unknown>;
 }
