@@ -10,7 +10,7 @@ import {
   previewExpectation,
   recentTextMessages,
   verifyMessages,
-  withSentMessage,
+  hasSyncedSent,
   type ChatContentExpectation,
   type PreviewExpectation,
   type StoredMessage,
@@ -102,38 +102,26 @@ describe('previewExpectation and recentTextMessages (DB rows, newest first)', ()
   });
 });
 
-describe('withSentMessage (the next item of a batch, before the DB has the item just sent)', () => {
-  // T5.5 實機：送出「fake sent」後，清單預覽與訊息清單都換成它，但 DB 的預期值還是送出前的「fake hello」。
-  const twins = [
-    { index: 1, itemName: item('fake sent', FAKE_DATE_LABEL), isGroup: false },
-    { index: 2, itemName: item('fake bye', FAKE_DATE_LABEL), isGroup: false },
-  ];
-  const others = [{ kind: 'text' as const, text: 'fake bye', occurredAt: localIso(7, 0) }];
+describe('hasSyncedSent (the next item of a batch waits until the DB has the item just sent)', () => {
+  const own = (text: string, hour: number, minute: number) => ({ own: true, senderName: null, text, occurredAt: localIso(hour, minute) });
+  const withRecent = (recent: ChatContentExpectation['recent']): ChatContentExpectation => ({ ...expectation('fake hello'), recent });
 
-  it('fails with the expectation read before the send, and passes once the sent item is added', () => {
-    const before = expectation('fake hello', others);
-    expect(decideByContent(twins, TITLE, before, F)).toEqual({ action: 'reject', code: 'chat_window_content_mismatch' });
-    const after = withSentMessage(before, 'fake sent', [localIso(7, 30)]);
-    expect(decideByContent(twins, TITLE, after, F)).toEqual({ action: 'open', index: 1 });
-    expect(verifyMessages(['fake sent, 上午 7:30'], after, F)).toBe(true);
-    expect(verifyMessages(['fake sent, 上午 7:30, 已讀'], after, F)).toBe(true);
+  it('is true once my text from the minute the item started (or later) is among the newest plain texts', () => {
+    // 這一項在 7:30:45 開始；LINE 的訊息時間只到分鐘（7:30:00）。
+    const startedAt = new Date(2026, 11, 8, 7, 30, 45).toISOString();
+    expect(hasSyncedSent(withRecent([own('fake sent', 7, 30)]), 'fake sent', startedAt)).toBe(true);
+    expect(hasSyncedSent(withRecent([own('fake sent', 7, 31)]), 'fake sent', startedAt)).toBe(true);
+    // 之後又有新訊息進來：比對用的是 DB 的最新資料，算已同步。
+    const incoming = { own: false, senderName: TITLE, text: 'fake new', occurredAt: localIso(7, 31) };
+    expect(hasSyncedSent(withRecent([incoming, own('fake sent', 7, 30)]), 'fake sent', localIso(7, 30))).toBe(true);
   });
 
-  it('matches either minute when the send crosses a minute, and keeps the older messages', () => {
-    const after = withSentMessage(expectation('fake hello', others), 'fake sent', [localIso(7, 30), localIso(7, 31)]);
-    expect(verifyMessages(['fake sent, 上午 7:30'], after, F)).toBe(true);
-    expect(verifyMessages(['fake sent, 上午 7:31'], after, F)).toBe(true);
-    expect(verifyMessages(['fake sent, 上午 7:32'], after, F)).toBe(false);
-    expect(after.target).toEqual({ kind: 'text', text: 'fake sent', occurredAt: localIso(7, 31) });
-  });
-
-  it('still rejects when a new message arrived after the send (the preview is no longer the sent text)', () => {
-    const arrived = [
-      { index: 1, itemName: item('fake new', FAKE_DATE_LABEL), isGroup: false },
-      { index: 2, itemName: item('fake bye', FAKE_DATE_LABEL), isGroup: false },
-    ];
-    const after = withSentMessage(expectation('fake hello', others), 'fake sent', [localIso(7, 30)]);
-    expect(decideByContent(arrived, TITLE, after, F)).toEqual({ action: 'reject', code: 'chat_window_content_mismatch' });
+  it('is false before the sync, for the same text sent earlier, or for the same text from someone else', () => {
+    expect(hasSyncedSent(withRecent([own('fake hello', 7, 26)]), 'fake sent', localIso(7, 30))).toBe(false);
+    expect(hasSyncedSent(withRecent([own('fake sent', 7, 29)]), 'fake sent', localIso(7, 30))).toBe(false);
+    const fromOther = { own: false, senderName: TITLE, text: 'fake sent', occurredAt: localIso(7, 30) };
+    expect(hasSyncedSent(withRecent([fromOther]), 'fake sent', localIso(7, 30))).toBe(false);
+    expect(hasSyncedSent(withRecent([]), 'fake sent', localIso(7, 30))).toBe(false);
   });
 });
 

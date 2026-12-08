@@ -142,10 +142,14 @@ export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts {
       { ok: boolean; code?: string; cause?: string };
   };
   /**
-   * 同一批剛送出一則後，把它加進預期內容（uia 的 withSentMessage）。剛送出的訊息還沒同步進 DB，下一則開啟聊天室時的
-   * 內容比對要用它（T5.5 實機：第 2 則回 chat_window_content_mismatch）。sentAt 是這一項開始與結束的時刻（ISO）。
+   * DB 的預期內容是否已經同步到同一批剛送出的那則（uia 的 hasSyncedSent；sinceIso＝那一項開始的時刻）。
+   * 同一批的下一項開啟聊天室前，要等它成立再重新取預期內容（T5.5 實機：第 2 則回 chat_window_content_mismatch；
+   * 第 3 輪審查 P1：不可以只在舊的快照上加入剛送出的文字，其他同名聊天室的資料也要是最新的）。
    */
-  withSent(expectation: Expectation, text: string, sentAt: readonly string[]): Expectation;
+  synced(expectation: Expectation, text: string, sinceIso: string): boolean;
+  /** 等同步的上限與間隔。等不到時用當時 DB 的資料，比對不到就拒絕（不猜）。 */
+  syncWait: { timeoutMs: number; pollMs: number };
+  delay?: (ms: number) => Promise<void>;
   now?: () => number;
 }
 
@@ -219,15 +223,19 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       // 一項開始後用不會中止的 signal 跑完（見檔頭）；連線中斷只影響還沒開始的項目。
       const itemSignal = new AbortController().signal;
       const details: (ItemResult | null)[] = entries.map(() => null);
+      // 上一項送出的文字與開始時刻：下一項開始前，等 DB 同步到它再重新取預期內容。
+      let lastSent: { text: string; startedAt: string } | null = null;
       const states = await deps.queue.run(entries, async (entry, index) => {
-        const current = expectation as Expectation;
-        const startedAt = new Date(now()).toISOString();
-        const result = await sendOne(deps, title, target, entry.text, current, approved, itemSignal);
-        details[index] = result;
-        if (result.state === 'sent') {
-          const endedAt = new Date(now()).toISOString();
-          expectation = deps.withSent(current, entry.text, startedAt === endedAt ? [endedAt] : [startedAt, endedAt]);
+        if (lastSent) {
+          expectation = await waitForSynced(deps, title, target, lastSent);
+          lastSent = null;
         }
+        const startedAt = new Date(now()).toISOString();
+        const result: ItemResult = expectation === null
+          ? { state: 'failed', code: 'send_target_mismatch' }
+          : await sendOne(deps, title, target, entry.text, expectation, approved, itemSignal);
+        details[index] = result;
+        if (result.state === 'sent') lastSent = { text: entry.text, startedAt };
         return result.state;
       }, signal);
 
@@ -243,6 +251,23 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       return results.every((result) => result.state === 'sent') ? { results } : { error: { code: 'send_incomplete', results } };
     },
   };
+}
+
+/**
+ * 重新取預期內容，直到 DB 同步到上一項送出的文字（最多 timeoutMs，每 pollMs 一次）。等不到時回最後一次取得的資料，
+ * 比對不到時找聊天室窗會拒絕；名稱已經對不上時回 null。用次數而不是時鐘決定上限，等待本身由 delay 決定。
+ */
+async function waitForSynced<Expectation>(deps: SendToTargetDeps<Expectation>, title: string, target: { chatType: string; chatId: string },
+  sent: { text: string; startedAt: string }): Promise<Expectation | null> {
+  const delay = deps.delay ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
+  const attempts = Math.max(1, Math.ceil(deps.syncWait.timeoutMs / Math.max(1, deps.syncWait.pollMs)) + 1);
+  let fresh: Expectation | null = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await delay(deps.syncWait.pollMs);
+    fresh = deps.expectations(title, target);
+    if (fresh === null || deps.synced(fresh, sent.text, sent.startedAt)) return fresh;
+  }
+  return fresh;
 }
 
 /** 核准元件、紀錄元件的介面（和 permissions 的 ApprovalBroker、system 的 approvalLogState 同形）。 */

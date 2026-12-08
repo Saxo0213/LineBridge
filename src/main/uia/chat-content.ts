@@ -108,15 +108,16 @@ export function collectPlainTexts<K>(readPage: (after: K | undefined) => Readonl
 }
 
 /**
- * 同一批剛送出一則後的預期值（T5.5 實機：第 2 則送出前，剛送出的那則還沒同步進 DB，預覽與訊息清單比對不到）。
- * 預覽改成這則文字；開啟後比對加入自己的這則。`sentAt` 是送出前後的時刻（ISO），LINE 顯示的時間在兩者之間，跨分鐘時兩個都列。
- * 送出後有新的訊息進來時，預覽不再是這則，比對失敗而拒絕（不會誤開）。
+ * DB 的預期值是否已經同步到同一批剛送出的那則（純函式；T5.5 實機與第 3 輪審查 P1）：目標最新的純文字訊息裡有自己傳的 `text`，
+ * 而且時間不早於這一項開始那一分鐘（`sinceIso`），不會把以前傳過的同一段文字當成剛送出的。之後又有新訊息進來也算已同步
+ * （比對用的是 DB 的最新資料）。
+ * 同一批的下一項要等它成立，才用 DB 的最新資料比對（其他同名聊天室的資料也是同一次查詢取得的，不用舊的快照）。
  */
-export function withSentMessage(expectation: ChatContentExpectation, text: string, sentAt: readonly string[]): ChatContentExpectation {
-  const latest = sentAt[sentAt.length - 1];
-  if (latest === undefined) return expectation;
-  const sent = sentAt.map((occurredAt) => ({ own: true, senderName: null, text, occurredAt }));
-  return { ...expectation, target: { kind: 'text', text, occurredAt: latest }, recent: [...sent, ...expectation.recent] };
+export function hasSyncedSent(expectation: ChatContentExpectation, text: string, sinceIso: string): boolean {
+  const since = new Date(sinceIso);
+  since.setSeconds(0, 0);
+  return expectation.recent.some((message) => message.own && message.text === text
+    && new Date(message.occurredAt).getTime() >= since.getTime());
 }
 
 /** 本機時區的日期欄文字（YYYY年M月D日）。 */
