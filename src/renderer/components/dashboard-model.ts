@@ -30,6 +30,13 @@ export function chatKey(chat: { chatType: string; chatId: string }): string {
   return `${chat.chatType}\u0000${chat.chatId}`;
 }
 
+/** 純函式：權限頁的名稱篩選（2026-12-09）：名稱包含 query（不分大小寫、前後空白不算）的聊天室；query 是空的就全部。排序不變。 */
+export function filterChatsByName(chats: readonly DashboardChat[], query: string): DashboardChat[] {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return [...chats];
+  return chats.filter((chat) => chat.title.toLocaleLowerCase().includes(needle));
+}
+
 /** 純函式：套用一筆更新後的列表（權限變更後 main 回傳的那一列）；排序不變。 */
 export function replaceChat(chats: readonly DashboardChat[], updated: DashboardChat): DashboardChat[] {
   const key = chatKey(updated);

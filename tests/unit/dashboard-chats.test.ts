@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { DashboardRepository, DatabaseSync } from '../../src/main/db/index.ts';
 import { createDashboardIpcHandlers, type DashboardStore } from '../../src/main/ipc/index.ts';
 import { DashboardIpcError, unwrapDashboardResult } from '../../src/renderer/api.ts';
-import { chatKey, replaceChat, totalUnread } from '../../src/renderer/components/dashboard-model.ts';
+import { chatKey, filterChatsByName, replaceChat, totalUnread } from '../../src/renderer/components/dashboard-model.ts';
 import type { DashboardChat } from '../../src/shared/ipc-contract.ts';
 import { dashboardDeps, FAKE_DASHBOARD_CHATS, openDashboardFixture } from '../fixtures/dashboard.ts';
 import {
@@ -155,5 +155,11 @@ describe('dashboard-model', () => {
     const updated: DashboardChat = { ...second, level: FAKE_REPLACED_LEVEL };
     expect(replaceChat(FAKE_DASHBOARD_CHATS, updated)).toEqual([first, updated, third]);
     expect(chatKey(FAKE_KEY_GROUP)).not.toBe(chatKey(FAKE_KEY_DIRECT));
+  });
+
+  it('filters chats by a case-insensitive part of the name, keeping the order', () => {
+    const [first, , third] = FAKE_DASHBOARD_CHATS as [DashboardChat, DashboardChat, DashboardChat];
+    expect(['  fake ', 'QUIET', 'nothing', ''].map((query) => filterChatsByName(FAKE_DASHBOARD_CHATS, query)))
+      .toEqual([[first, third], [third], [], FAKE_DASHBOARD_CHATS]);
   });
 });

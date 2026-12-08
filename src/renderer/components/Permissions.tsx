@@ -7,7 +7,7 @@ import { dashboardClient } from '../api.js';
 import { useDashboardEvents } from '../hooks/useDashboardEvents.js';
 import { ChatList } from './ChatList.js';
 import { DefaultPermission } from './DefaultPermission.js';
-import { chatListRefreshKey, replaceChat } from './dashboard-model.js';
+import { chatListRefreshKey, filterChatsByName, replaceChat } from './dashboard-model.js';
 
 type PermissionsError = 'dashboard.loadFailed' | 'dashboard.permissionChanged' | 'dashboard.permissionFailed';
 
@@ -18,6 +18,9 @@ export function Permissions() {
   const [chats, setChats] = useState<DashboardChat[]>([]);
   const [defaultLevel, setDefaultLevel] = useState<DashboardPermissionLevel | null>(null);
   const [error, setError] = useState<PermissionsError | null>(null);
+  // 名稱篩選（2026-12-09）：只篩畫面，不改資料，所以沒有確認步驟。
+  const [query, setQuery] = useState('');
+  const visibleChats = useMemo(() => filterChatsByName(chats, query), [chats, query]);
 
   const loadChats = useCallback(() => {
     client.listChats().then(setChats, () => setError('dashboard.loadFailed'));
@@ -43,8 +46,13 @@ export function Permissions() {
       </div>}
       <DefaultPermission level={defaultLevel} client={client} onFailed={onFailed}
         onChanged={(level) => { setError(null); setDefaultLevel(level); loadChats(); }} />
+      <section className="panel permissions-filter" aria-label={text('dashboard.chatFilter')}>
+        <label className="permissions-default-label">{text('dashboard.chatFilter')}
+          <input type="search" value={query} maxLength={200} placeholder={text('dashboard.chatFilterPlaceholder')}
+            onChange={(event) => setQuery(event.target.value)} /></label>
+      </section>
     </div>
-    {defaultLevel !== null && <ChatList chats={chats} client={client}
+    {defaultLevel !== null && <ChatList chats={visibleChats} filtered={query.trim().length > 0} client={client}
       onChanged={(updated) => { setError(null); setChats((current) => replaceChat(current, updated)); }} onFailed={onFailed} />}
   </section>;
 }

@@ -8,18 +8,20 @@ import { conversationFallbackTitle, formatLatestMessageTime } from './viewer/mes
 
 export interface ChatListProps {
   chats: readonly DashboardChat[];
+  /** 有名稱篩選條件時為 true：列表空的時候顯示「沒有名稱符合」。 */
+  filtered?: boolean;
   client: DashboardClient;
   onChanged(updated: DashboardChat): void;
   onFailed(code: string): void;
 }
 
-export function ChatList({ chats, client, onChanged, onFailed }: ChatListProps) {
+export function ChatList({ chats, filtered = false, client, onChanged, onFailed }: ChatListProps) {
   const text = useText();
   const now = new Date();
   const locale = rendererLocale();
   return <section className="panel dashboard-chats" aria-label={text('dashboard.chats')}>
     <h2>{text('dashboard.chats')}</h2>
-    {chats.length === 0 ? <p className="dashboard-empty">{text('dashboard.noChats')}</p> : <table className="dashboard-table">
+    {chats.length === 0 ? <p className="dashboard-empty">{text(filtered ? 'dashboard.chatFilterEmpty' : 'dashboard.noChats')}</p> : <table className="dashboard-table">
       <thead><tr>
         <th scope="col">{text('dashboard.colChat')}</th>
         <th scope="col" className="dashboard-number">{text('dashboard.colUnread')}</th>
