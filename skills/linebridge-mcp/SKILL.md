@@ -28,7 +28,7 @@ The description of each tool gives its purpose, fields, defaults and usage. This
 | Which chats had messages in a time period | `list_active_chats` |
 | An attachment (image, file) of a message | `read_message_attachment` with the `attachmentId` from a message result. Open the returned local path |
 | Open a chat in the official LINE app | `find_chat_window` with the chat name |
-| Send text or files | `send_to_target` with the chat's `title`, `chatType` and `chatId` from `list_targets`, and `items` (`text`, or `file` with a local path; an image is also a `file`). It opens the chat itself: you do not need `find_chat_window` first |
+| Send text | `send_to_target` with the chat's `title`, `chatType` and `chatId` from `list_targets`, and `items` (each item is `{"type":"text","text":"..."}`). It opens the chat itself: you do not need `find_chat_window` first. Sending files is not available yet |
 
 - Read tools return paged results. When the result has `nextCursor` and you need more: call the same tool again with that cursor.
 - A recalled or deleted message keeps its original text and has `recalled: true`. The flag does not tell who removed the message: the sender can recall it, or the official LINE app can remove it (for example, an admin removed a member). Say that the message was removed. Say who removed it only when nearby event messages show it.
@@ -60,7 +60,7 @@ The user sets a level for each chat in the LineBridge dashboard. You cannot chan
 
 ### When you get a permission error
 
-A call that the permission check refuses returns JSON-RPC error `-32003` with `data.code: "PERMISSION_DENIED"`. The `message` is the reason code. (An attachment of a chat that you cannot use gives `SCOPE_DENIED` instead; see section 2.)
+A call that the permission check refuses returns JSON-RPC error `-32003` with `data.code: "PERMISSION_DENIED"`. The `message` is the reason code. When the reason has a lower-level code, the message is `code:lower-code` (for example `approval_store_failed:ERR_SQLITE_ERROR`). (An attachment of a chat that you cannot use gives `SCOPE_DENIED` instead; see section 2.)
 
 The reason code reaches you only over HTTP (for example Codex). Over the stdio bridge (for example Claude Code), a refused call arrives as error `-32000` with message `HTTP 403`, and the reason code is not included. Then tell the user that LineBridge refused the call because of a permission setting or the stop switch, and that the dashboard shows the level of each chat. A rate limit arrives as `HTTP 429`.
 
@@ -72,6 +72,10 @@ The reason code reaches you only over HTTP (for example Codex). Over the stdio b
 | `permission_chat_type_not_sendable` | The chat is a community or thread | LineBridge does not send to this chat type |
 | `permission_approval_required` | The chat is `confirm` and the send was not approved | The send was not done |
 | `permission_target_required` | The call did not name a chat | Name the chat, or call `find_chat_window` first |
+| `approval_rejected` | The user rejected the send in the dashboard | The send was not done |
+| `approval_expired` | Nobody approved the send in 600 seconds | The send was not done |
+| `approval_cancelled` | The call ended (for example the connection closed) before approval | The send was not done |
+| `approval_store_failed` | LineBridge could not save the approval request | The send was not done. Give the user the lower-level code |
 
 - Give the user the real code and the action that the user can take. Do not try another tool, another chat or another way to get around the limit.
 - When the user rejects a `confirm` send, or it times out: do not send it again unless the user asks.

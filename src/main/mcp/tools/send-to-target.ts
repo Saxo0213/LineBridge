@@ -192,8 +192,7 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
         return { error: { code: 'send_log_write_failed', ...(failure?.cause ? { cause: failure.cause } : {}), results } };
       };
 
-      let expectation = deps.expectations(title, target);
-      if (expectation === null) {
+      if (deps.expectations(title, target) === null) {
         // precheck 之後（等待核准期間）DB 的聊天室名稱變了。每一項都寫一筆 send_log（F4〈送出規則〉）：沒有排進佇列，直接記 failed。
         const results = entries.map((entry, index) => {
           record(entry, 'failed', 'send_target_mismatch');
@@ -222,11 +221,11 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       if (signal.aborted) stop.abort(); else signal.addEventListener('abort', onAbort, { once: true });
       const sameName: { after: number | null } = { after: null };
       const states = await deps.queue.run(entries, async (entry, index) => {
-        // 每一項都用當下 DB 的資料（佇列期間名稱可能變了）。
-        if (index > 0) expectation = deps.expectations(title, target);
-        const result: ItemResult = expectation === null
+        // 每一項（包含第一項）都用開始送那一刻的 DB 資料：排隊等其他批次時 DB 可能已更新（M5 里程碑審查 P2）。
+        const current = deps.expectations(title, target);
+        const result: ItemResult = current === null
           ? { state: 'failed', code: 'send_target_mismatch' }
-          : await sendOne(deps, title, target, entry.text, expectation, approved, itemSignal);
+          : await sendOne(deps, title, target, entry.text, current, approved, itemSignal);
         details[index] = result;
         if (result.sameName) { sameName.after = index; stop.abort(); }
         return result.state;
@@ -254,7 +253,7 @@ export interface SendApprovalDeps {
   /** 權限判斷要求核准時的代碼（permissions 的 permission_approval_required）。 */
   approvalRequiredCode: string;
   request(request: { chatType: string; chatId: string; items: readonly unknown[] }, signal: AbortSignal):
-    Promise<{ outcome: 'approved' } | { outcome: 'rejected' | 'expired' | 'cancelled' | 'error'; code: string }>;
+    Promise<{ outcome: 'approved' } | { outcome: 'rejected' | 'expired' | 'cancelled' | 'error'; code: string; cause?: string }>;
   /** 沒有核准時，每一項要寫的 send_log 狀態與 error（approvalLogState）；null＝不寫。 */
   logState(outcome: 'approved' | 'rejected' | 'expired' | 'cancelled' | 'error', code: string | undefined):
     { state: 'rejected' | 'expired' | 'failed'; error: string } | null;
@@ -269,7 +268,8 @@ export interface SendApprovalDeps {
  */
 export function createSendApprovalGate(deps: SendApprovalDeps): {
   approvalRequiredCode: string;
-  request(call: { toolName: string; arguments: Record<string, unknown> }, signal: AbortSignal): Promise<{ approved: true } | { approved: false; code: string }>;
+  request(call: { toolName: string; arguments: Record<string, unknown> }, signal: AbortSignal):
+    Promise<{ approved: true } | { approved: false; code: string; cause?: string }>;
 } {
   return {
     approvalRequiredCode: deps.approvalRequiredCode,
@@ -280,13 +280,16 @@ export function createSendApprovalGate(deps: SendApprovalDeps): {
       const requestedAt = items.map(() => deps.log.nextRequestedAt());
       const outcome = await deps.request({ chatType, chatId, items }, signal);
       if (outcome.outcome === 'approved') return { approved: true };
+      // 下層代碼（例如核准元件寫入失敗的 ERR_SQLITE_ERROR）保留在 send_log 與回應（M5 里程碑審查 P2）。
+      const cause = typeof outcome.cause === 'string' ? outcome.cause : undefined;
       const logged = deps.logState(outcome.outcome, outcome.code);
       if (logged) {
         items.forEach((item, index) => {
-          deps.log.record({ chatType, chatId, text: item.text, requestedAt: requestedAt[index] ?? deps.log.nextRequestedAt(), ...logged });
+          deps.log.record({ chatType, chatId, text: item.text, requestedAt: requestedAt[index] ?? deps.log.nextRequestedAt(),
+            state: logged.state, error: logError(logged.error, cause) });
         });
       }
-      return { approved: false, code: outcome.code };
+      return { approved: false, code: outcome.code, ...(cause ? { cause } : {}) };
     },
   };
 }

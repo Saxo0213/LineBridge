@@ -60,7 +60,7 @@ export interface McpToolCallGuard {
 export interface McpApprovalGate {
   approvalRequiredCode: string;
   request(call: { toolName: string; arguments: Record<string, unknown> }, signal: AbortSignal):
-    Promise<{ approved: true } | { approved: false; code: string }>;
+    Promise<{ approved: true } | { approved: false; code: string; cause?: string }>;
 }
 
 export interface McpDispatcherConfig {
@@ -227,7 +227,8 @@ export class McpDispatcher {
           throw new McpDomainError('PERMISSION_DENIED', decision.code);
         }
         const approved = await approval.request(call, signal);
-        if (!approved.approved) throw new McpDomainError('PERMISSION_DENIED', approved.code);
+        // 有下層代碼時寫成「代碼:下層代碼」（同 send_log.error）。
+        if (!approved.approved) throw new McpDomainError('PERMISSION_DENIED', approved.cause ? `${approved.code}:${approved.cause}` : approved.code);
         approvedCall = true;
       }
     }

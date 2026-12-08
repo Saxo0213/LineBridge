@@ -59,12 +59,10 @@ interface SetupOptions {
   matchTitle?: string;
   /** 寫這個狀態的 send_log 時，紀錄元件回報失敗（資料列不寫入）。 */
   failLogState?: string;
-  /** 狀態檢查時把聊天室權限改成這個等級（模擬排隊期間使用者改了權限）。 */
-  levelDuringQueue?: 'read' | 'confirm' | 'auto';
-  /** 參數檢查之後（等待核准期間）DB 的聊天室名稱變了：之後的預期內容查詢回 null。 */
-  titleChangedAfterPrecheck?: boolean;
   /** 有同名聊天室：找聊天室窗回 contentVerified = true（用訊息內容確認過）。 */
   sameName?: boolean;
+  /** 核准元件的固定結果（沒有給時用真的 approval broker）。 */
+  approvalOutcome?: { outcome: 'rejected' | 'expired' | 'cancelled' | 'error'; code: string; cause?: string };
 }
 
 /** 假的預期內容（送出工具不看內容，原樣交給找聊天室窗）。 */
@@ -89,21 +87,13 @@ function setup(options: SetupOptions = {}) {
   };
   const broker = createApprovalBroker({ store: pending, config: { timeoutMs: 600_000 }, setTimer: () => 0, clearTimer: () => undefined });
   const matchTitle = options.matchTitle ?? TITLE;
-  let lookups = 0;
   const tool = createSendToTargetTool<FakeExpectation>({
     ...fakePorts,
-    expectations: (title) => {
-      lookups += 1;
-      if (title !== matchTitle || (options.titleChangedAfterPrecheck && lookups > 1)) return null;
-      return { title };
-    },
+    expectations: (title) => (title === matchTitle ? { title } : null),
     findWindow: () => Promise.resolve(options.windowFailure
       ? { ok: false, ...options.windowFailure }
       : { ok: true, contentVerified: options.sameName === true }),
-    checkState: () => {
-      if (options.levelDuringQueue) permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, options.levelDuringQueue);
-      return Promise.resolve({ ok: true });
-    },
+    checkState: () => Promise.resolve({ ok: true }),
     recheck: createSendRecheck(store, GUARD_CONFIG),
     queue: createSendQueue({ minIntervalMs: 0, maxIntervalMs: 0, skipAfterFailure: true }, { delay: () => Promise.resolve() }),
     log,
@@ -114,12 +104,16 @@ function setup(options: SetupOptions = {}) {
     rateLimiter: new SlidingWindowRateLimiter({ limit: 1000, windowMs: 60_000 }),
     guard: createPermissionGuard({ store, config: GUARD_CONFIG }),
     approval: createSendApprovalGate({ approvalRequiredCode: 'permission_approval_required',
-      request: (request, abort) => broker.request(request, abort), logState: approvalLogState, log }),
+      request: (request, abort) => (options.approvalOutcome ? Promise.resolve(options.approvalOutcome) : broker.request(request, abort)),
+      logState: approvalLogState, log }),
   });
   /** send_log 由舊到新：[文字, 狀態, error]。 */
   const logRows = () => sendLog.listRecent(100).reverse().map((row) => [row.text, row.state, row.error]);
   const call = async (callArgs: Record<string, unknown>) => dispatcher.handleExternalJsonRpc(rpcToolsCall('send_to_target', callArgs));
-  return { permissions, settings, broker, pending, logRows, call };
+  /** 直接呼叫工具（不經 dispatcher 的參數檢查與權限判斷），approved＝這一批是否核准過。 */
+  const callTool = (callArgs: Record<string, unknown>, approved: boolean) =>
+    tool.call(callArgs, new AbortController().signal, { approved });
+  return { permissions, settings, broker, pending, logRows, call, callTool };
 }
 
 function denied(code: string) {
@@ -239,13 +233,21 @@ describe('send_to_target results and send_log', () => {
     ]);
   });
 
-  it('does not send an item of an unapproved batch after the chat was changed to confirm while queued', async () => {
-    const ctx = setup({ levelDuringQueue: 'confirm' });
-    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
-    const result = output(await ctx.call(args(['Fake sent 1', 'Fake sent 2'])));
-    expect(result.structuredContent).toEqual({ error: { code: 'send_incomplete', results: [
-      { index: 0, state: 'sent' },
-      { index: 1, state: 'failed', code: 'permission_approval_required' },
+  it('does not send an item of an unapproved batch when the chat is confirm at send time, but sends an approved batch', async () => {
+    const ctx = setup();
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'confirm');
+    expect(await ctx.callTool(args(['Fake sent 1', 'Fake sent 2']), false)).toEqual({ error: { code: 'send_incomplete', results: [
+      { index: 0, state: 'failed', code: 'permission_approval_required' },
+      { index: 1, state: 'skipped', code: 'send_queue_skipped' },
+    ] } });
+    expect(await ctx.callTool(args(['Fake sent 1']), true)).toEqual({ results: [{ index: 0, state: 'sent' }] });
+  });
+
+  it('does not send when the chat is read at send time, even for an approved batch', async () => {
+    const ctx = setup();
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'read');
+    expect(await ctx.callTool(args(['Fake sent 1']), true)).toEqual({ error: { code: 'send_incomplete', results: [
+      { index: 0, state: 'failed', code: 'permission_read_only' },
     ] } });
   });
 
@@ -296,16 +298,17 @@ describe('send_to_target results and send_log', () => {
     expect(output(await ctx.call(args(['Fake sent 1']))).structuredContent).toEqual({ results: [{ index: 0, state: 'sent' }] });
   });
 
-  it('logs each item as failed when the chat name changed while waiting, and reports a failed write', async () => {
-    const changed = setup({ titleChangedAfterPrecheck: true });
+  it('logs each item as failed when the title is no longer the chat name at send time, and reports a failed write', async () => {
+    // 參數檢查之後（等待核准期間）DB 的聊天室名稱變了：送出時 title 已不是那個聊天室的名稱。
+    const changed = setup({ matchTitle: 'Another Fake Name' });
     changed.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
-    expect(output(await changed.call(args(['Fake sent 1']))).structuredContent)
+    expect(await changed.callTool(args(['Fake sent 1']), false))
       .toEqual({ error: { code: 'send_target_mismatch', results: [{ index: 0, state: 'failed', code: 'send_target_mismatch' }] } });
     expect(changed.logRows()).toEqual([['Fake sent 1', 'failed', 'send_target_mismatch']]);
 
-    const unlogged = setup({ titleChangedAfterPrecheck: true, failLogState: 'failed' });
+    const unlogged = setup({ matchTitle: 'Another Fake Name', failLogState: 'failed' });
     unlogged.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
-    expect(output(await unlogged.call(args(['Fake sent 1']))).structuredContent).toEqual({ error: {
+    expect(await unlogged.callTool(args(['Fake sent 1']), false)).toEqual({ error: {
       code: 'send_log_write_failed', cause: 'ERR_SQLITE_ERROR', results: [{ index: 0, state: 'failed', code: 'send_target_mismatch' }] } });
   });
 
@@ -337,15 +340,21 @@ describe('send_to_target at confirm (approval)', () => {
     expect(ctx.logRows()).toEqual([['Fake sent 1', 'rejected', 'approval_rejected'], ['Fake sent 2', 'rejected', 'approval_rejected']]);
   });
 
-  it('does not send when the stop switch is turned on while waiting for approval', async () => {
+  it('does not send an approved batch when the stop switch is on at send time', async () => {
     const ctx = setup();
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'confirm');
-    ctx.broker.onPendingSendCreated((view) => { ctx.settings.setSendStopped(true); ctx.broker.approve(view.id); });
-    const result = output(await ctx.call(args(['Fake sent 1', 'Fake sent 2'])));
-    expect(result.structuredContent).toEqual({ error: { code: 'send_incomplete', results: [
+    ctx.settings.setSendStopped(true);
+    expect(await ctx.callTool(args(['Fake sent 1', 'Fake sent 2']), true)).toEqual({ error: { code: 'send_incomplete', results: [
       { index: 0, state: 'failed', code: 'permission_send_stopped' },
       { index: 1, state: 'skipped', code: 'send_queue_skipped' },
     ] } });
+  });
+
+  it('keeps the lower code of an approval store failure in the response and send_log', async () => {
+    const ctx = setup({ approvalOutcome: { outcome: 'error', code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' } });
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'confirm');
+    expect(await ctx.call(args(['Fake sent 1']))).toEqual(denied('approval_store_failed:ERR_SQLITE_ERROR'));
+    expect(ctx.logRows()).toEqual([['Fake sent 1', 'failed', 'approval_store_failed:ERR_SQLITE_ERROR']]);
   });
 });
 
