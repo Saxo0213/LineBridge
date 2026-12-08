@@ -35,5 +35,7 @@ export interface McpToolDefinition {
 /** 一個工具：只做自己的事（ARCHITECTURE〈元件獨立原則〉），不做權限檢查。 */
 export interface McpTool {
   definition: McpToolDefinition;
+  /** 參數檢查（T5.5）：dispatcher 在權限判斷與核准之前呼叫；不合法時拋出 McpDomainError('INVALID_INPUT', 代碼)。 */
+  precheck?(args: Record<string, unknown>): void;
   call(args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
 }

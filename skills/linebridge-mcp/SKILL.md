@@ -28,13 +28,14 @@ The description of each tool gives its purpose, fields, defaults and usage. This
 | Which chats had messages in a time period | `list_active_chats` |
 | An attachment (image, file) of a message | `read_message_attachment` with the `attachmentId` from a message result. Open the returned local path |
 | Open a chat in the official LINE app | `find_chat_window` with the chat name |
-| Send text or files | First `find_chat_window`, then `send_to_target` with `items` (`text`, or `file` with a local path; an image is also a `file`) |
+| Send text or files | `send_to_target` with the chat's `title`, `chatType` and `chatId` from `list_targets`, and `items` (`text`, or `file` with a local path; an image is also a `file`). It opens the chat itself: you do not need `find_chat_window` first |
 
 - Read tools return paged results. When the result has `nextCursor` and you need more: call the same tool again with that cursor.
 - A recalled or deleted message keeps its original text and has `recalled: true`. The flag does not tell who removed the message: the sender can recall it, or the official LINE app can remove it (for example, an admin removed a member). Say that the message was removed. Say who removed it only when nearby event messages show it.
 - When `read_message_attachment` returns `available: false`: the attachment exists but its file is not ready or does not match the record. Give the user the `reason` code. Do not guess the file content.
 - When `read_message_attachment` returns error `-32003` with `data.code: "SCOPE_DENIED"` and message `read_attachment_unavailable`: the `attachmentId` does not exist, or it belongs to a chat that you cannot use. The two cases give the same error. Tell the user that the attachment is not available. Do not try other ids.
 - Send at most 10 items in one `send_to_target` call. When an item fails or is `unknown`, the next items are `skipped`. Do not send `unknown` items again without the user's approval: the message can already be in LINE.
+- When `send_to_target` returns error `-32602` with message `send_target_mismatch`: the `title` is not the name of that chat. Get the title and the ids again from `list_targets`.
 
 ## 3. More than one target
 

@@ -53,6 +53,16 @@ export interface McpToolCallGuard {
   check(call: { toolName: string; arguments: Record<string, unknown> }, signal: AbortSignal): Promise<McpToolCallDecision>;
 }
 
+/**
+ * confirm 等級的核准（T5.4／T5.5；由 F5 核准元件在 src/main/index.ts 組出）。權限判斷回 `approvalRequiredCode` 時，dispatcher 交給它等待：
+ * 核准就呼叫工具，否則回 PERMISSION_DENIED 與它的代碼（approval_rejected、approval_expired、approval_cancelled…）。
+ */
+export interface McpApprovalGate {
+  approvalRequiredCode: string;
+  request(call: { toolName: string; arguments: Record<string, unknown> }, signal: AbortSignal):
+    Promise<{ approved: true } | { approved: false; code: string }>;
+}
+
 export interface McpDispatcherConfig {
   /** initialize 回傳的 MCP protocol 版本。 */
   protocolVersion: string;
@@ -64,6 +74,8 @@ export interface McpDispatcherDeps {
   tools: McpToolRegistry;
   rateLimiter: RateLimiter;
   guard?: McpToolCallGuard;
+  /** 沒有傳入時，需要核准的呼叫一律拒絕（PERMISSION_DENIED + 權限判斷的代碼）。 */
+  approval?: McpApprovalGate;
   /** 只收到代碼，不含 request 內容。 */
   onDiagnostic?: (code: McpDispatcherErrorCode) => void;
 }
@@ -192,7 +204,7 @@ export class McpDispatcher {
     if (!this.deps.rateLimiter.tryAcquire()) throw new McpDomainError('RATE_LIMITED', 'rate_limit_exceeded');
   }
 
-  /** tools/call：速率限制 → 找工具 → 權限判斷 → 工具。 */
+  /** tools/call：速率限制 → 找工具 → 參數檢查（precheck）→ 權限判斷 →（需要時）核准 → 工具。 */
   private async callTool(id: string | number | null, rawParams: unknown, signal: AbortSignal): Promise<McpDispatchResult> {
     const params = isPlainObject(rawParams) ? (rawParams as { name?: unknown; arguments?: unknown }) : {};
     this.admit();
@@ -201,9 +213,17 @@ export class McpDispatcher {
       return { httpStatus: 400, body: { jsonrpc: '2.0', id, error: { code: -32602, message: 'mcp_unknown_tool' } } };
     }
     const args = isPlainObject(params.arguments) ? params.arguments : {};
+    // 參數不對時不建立待核准項目，也不讓使用者核准一個不會送出的請求（例如超過 10 項）。
+    tool.precheck?.(args);
     if (this.deps.guard) {
-      const decision = await this.deps.guard.check({ toolName: tool.definition.name, arguments: args }, signal);
-      if (!decision.allowed) throw new McpDomainError('PERMISSION_DENIED', decision.code);
+      const call = { toolName: tool.definition.name, arguments: args };
+      const decision = await this.deps.guard.check(call, signal);
+      if (!decision.allowed) {
+        const approval = this.deps.approval;
+        if (!approval || decision.code !== approval.approvalRequiredCode) throw new McpDomainError('PERMISSION_DENIED', decision.code);
+        const approved = await approval.request(call, signal);
+        if (!approved.approved) throw new McpDomainError('PERMISSION_DENIED', approved.code);
+      }
     }
     const output = await tool.call(args, signal);
     const isError = !!output && typeof output === 'object' && 'error' in output;

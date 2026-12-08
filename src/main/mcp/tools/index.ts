@@ -18,6 +18,9 @@ export { READ_TOOL_ERROR_CODES } from './shared.js';
 // T5.2 操作工具（F3 UIA）：不查 DB，依賴注入的找聊天室窗元件。
 export { createFindChatWindowTool, FIND_CHAT_WINDOW_DEFINITION, FIND_CHAT_WINDOW_ERROR_CODES } from './find-chat-window.js';
 export type { FindChatWindowDeps, FindChatWindowPort } from './find-chat-window.js';
+export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, SEND_ITEM_CODES, SEND_MAX_ITEMS, SEND_TO_TARGET_DEFINITION,
+  SEND_TO_TARGET_ERROR_CODES, sendText } from './send-to-target.js';
+export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendLogState, SendTextPorts, SendToTargetDeps, SendToTargetInput } from './send-to-target.js';
 export type { ChatVisibility, ReadToolErrorCode, ReadToolQueryDeps } from './shared.js';
 
 /** 5 個讀取工具需要的依賴（src/main/index.ts 建立後傳入）。 */

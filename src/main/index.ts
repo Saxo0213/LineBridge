@@ -5,21 +5,21 @@ import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
-import { AttachmentRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PermissionRepository,
-  SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
+import { AttachmentRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
+  PermissionRepository, SendLogRepository, SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
 import { createViewerIpcHandlers, registerViewerIpc } from './ipc/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
 import { homedir } from 'node:os';
-import { createFindChatWindowTool, createReadTools, createToolRegistry, McpDispatcher, McpHttpServer, McpLocalClients,
-  resolveStdioBridgePath } from './mcp/index.js';
-import { SlidingWindowRateLimiter } from './system/index.js';
-import { createPermissionGuard, isVisible, targetFromArguments, type PermissionGuardConfig, type PermissionStore,
-  type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
-import { collectPlainTexts, createChatWindowFinder, createUiaClient, previewExpectation, recentTextMessages, type ChatContentExpectation,
-  type ExpectedMessage, type StoredMessage } from './uia/index.js';
+import { createFindChatWindowTool, createReadTools, createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher,
+  McpHttpServer, McpLocalClients, resolveStdioBridgePath, type McpApprovalGate, type McpTool } from './mcp/index.js';
+import { approvalLogState, createSendLogger, createSendQueue, SlidingWindowRateLimiter, type SendLogger } from './system/index.js';
+import { createApprovalBroker, createPermissionGuard, createSendRecheck, isVisible, targetFromArguments, type ApprovalBroker,
+  type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
+import { collectPlainTexts, createChatWindowFinder, createResultChecker, createSendAction, createStateChecker, createUiaClient,
+  previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -96,6 +96,23 @@ const UIA_CONFIG = {
   /** 聊天室類型 → LINE 清單上的群組標記（isGroup）。沒列出的類型（room、community、thread）未實測，不用來排除候選。 */
   listGroupFlag: { direct: false, group: true } as Readonly<Record<string, boolean>>,
 } as const;
+
+/**
+ * T5.3～T5.5 送出的設定（F3〈送文字的元件〉、F4〈送出規則〉、F5〈規則〉）。send_to_target 走 605 秒的送出 timeout（F4〈Transport〉），
+ * 所以送出用的 LineUia 呼叫期限放寬到 15 秒（結果檢查最多輪詢 5 秒，再觀察 1.5 秒）。
+ */
+const SEND_CONFIG = {
+  uiaRequestTimeoutMs: 15_000,
+  /** 每項之間隨機 1–5 秒；一項 failed 或 unknown 後同一批其餘 skipped。 */
+  queue: { minIntervalMs: 1_000, maxIntervalMs: 5_000, skipAfterFailure: true },
+  /** confirm 等級等待核准的上限（F5：600 秒）。 */
+  approvalTimeoutMs: 600_000,
+  sendAction: { fillTimeoutMs: 1_500, fillPollMs: 100 },
+  resultCheck: { timeoutMs: 5_000, pollMs: 250, settleMs: 1_500 },
+} as const;
+
+/** T5.4 核准元件；儀表板（T4.5）的核准、拒絕卡片呼叫它的 approve、reject。DB 開啟失敗時為 null。 */
+export let approvalBroker: ApprovalBroker | null = null;
 
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -423,6 +440,58 @@ function createPermissionStore(db: DatabaseSync | null): PermissionStore {
 }
 
 /**
+ * T5.3～T5.5：組裝送出（F4〈系統元件〉「一次送出的組合」）。
+ * - 核准：權限判斷回 permission_approval_required 時，dispatcher 交給這裡的 gate；gate 建立待核准項目並等待。
+ *   拒絕、逾時、取消時每一項寫一筆 send_log（rejected 或 expired，F5〈規則〉），核准後交給 send_to_target（它寫 queued 與結果）。
+ * - 送出：send_to_target 的每一項由佇列依序執行：權限再確認 → 找聊天室窗 → 狀態檢查 → 文字輸入 → 送出動作 → 結果檢查。
+ * - 啟動時把上次留下、沒有人在等的 pending_sends 改成 expired。
+ * log 只記代碼，不記文字或聊天室。
+ */
+function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: PermissionStore,
+  expectations: (title: string, target: { chatType: string; chatId: string }) => ChatContentExpectation | null): { tool: McpTool; approval: McpApprovalGate } {
+  const sendClient = createUiaClient({
+    exePath: join(binDir, UIA_CONFIG.exeName),
+    whitelistPath: join(binDir, UIA_CONFIG.whitelistName),
+    timeoutMs: SEND_CONFIG.uiaRequestTimeoutMs,
+  });
+  const logger_: SendLogger = createSendLogger(new SendLogRepository(db));
+  const record = (entry: Parameters<SendLogger['record']>[0]): { ok: boolean } => {
+    const written = logger_.record(entry);
+    if (!written.ok) logger.warn('send', 'failed', { code: written.code, ...(written.cause ? { cause: written.cause } : {}) });
+    return written;
+  };
+  const broker = createApprovalBroker({ store: new PendingSendRepository(db), config: { timeoutMs: SEND_CONFIG.approvalTimeoutMs } });
+  const orphans = broker.expireOrphans();
+  if (orphans.length > 0) logger.info('send', 'pending_expired', { count: orphans.length });
+  approvalBroker = broker;
+
+  const log = { nextRequestedAt: () => logger_.nextRequestedAt(), record };
+  const approval: McpApprovalGate = createSendApprovalGate({
+    approvalRequiredCode: 'permission_approval_required',
+    request: (request, signal) => broker.request(request, signal),
+    logState: approvalLogState,
+    log,
+  });
+
+  const finder = createChatWindowFinder(sendClient, UIA_CONFIG.chatWindow);
+  const stateChecker = createStateChecker(sendClient);
+  const sendAction = createSendAction(sendClient, SEND_CONFIG.sendAction);
+  const resultChecker = createResultChecker(sendClient, SEND_CONFIG.resultCheck);
+  const tool = createSendToTargetTool<ChatContentExpectation>({
+    expectations,
+    findWindow: (title, signal, expectation) => finder.find(title, signal, expectation),
+    checkState: (title, signal) => stateChecker.check(title, signal),
+    fillText: (title, text, signal) => sendAction.fillText(title, text, signal),
+    pressEnter: (title, text, signal) => sendAction.pressEnter(title, text, signal),
+    checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
+    recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG),
+    queue: createSendQueue(SEND_CONFIG.queue),
+    log,
+  });
+  return { tool, approval };
+}
+
+/**
  * T3.1：組裝 MCP（F4〈Transport〉〈系統元件〉）。傳輸只綁 127.0.0.1；dispatcher、速率限制、工具清單在這裡建立後傳入。
  * 權限判斷在 T3.2 接上。T3.3 加入 5 個讀取工具：查詢走 db 的 MessageQueryRepository；讀取工具不認識權限，
  * 這裡用 permissions 的 isVisible 與權限判斷同一個 store 的等級組出結果過濾的判斷式（hidden → false）再傳入。
@@ -484,11 +553,14 @@ async function startMcpServer(): Promise<void> {
     if (!queries || typeof title !== 'string' || title.trim().length === 0) return [];
     return queries.listTargetsByExactName(title);
   };
+  // T5.3～T5.5：send_to_target 與 confirm 等級的核准。DB 開啟失敗時不註冊（send_log、pending_sends 都在 DB）。
+  const send = database ? createSendWiring(database, binDir, permissionStore, expectations) : null;
   const dispatcher = new McpDispatcher({
     config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
-    tools: createToolRegistry([...readTools, findTool]),
+    tools: createToolRegistry([...readTools, findTool, ...(send ? [send.tool] : [])]),
     rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),
     guard: createPermissionGuard({ store: permissionStore, config: PERMISSION_CONFIG, resolveTarget }),
+    ...(send ? { approval: send.approval } : {}),
     onDiagnostic: (code) => logger.warn('mcp', 'failed', { code }),
   });
   // settings 是預設 port 時不指定 port，讓照搬的 start() 在 EADDRINUSE 時改用隨機 port（F4〈Transport〉、LINEJS mcpHttpPort 未設定的行為）。
