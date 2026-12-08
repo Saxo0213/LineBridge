@@ -1,12 +1,17 @@
 // T4.1：main 的單一 event bus（同步呼叫，沒有佇列）。LineBridge 新寫。
 import type { DashboardEventListener, EventBus, EventBusOptions } from './index.js';
 
-/** 純函式：例外 → 下層代碼。只取代碼形式的字串（小寫或大寫加底線），不取自由文字。 */
+const CODE_PATTERN = /^(?:[a-z][a-z0-9_]{0,63}|[A-Z][A-Z0-9_]{0,63})$/;
+
+/**
+ * 純函式：例外 → 下層代碼。先取 error.code，再取 error.message；只取代碼形式的字串（小寫加底線，或大寫加底線），
+ * 不取自由文字。
+ */
 export function listenerCauseOf(error: unknown): string | null {
   if (!(error instanceof Error)) return null;
-  if (/^[a-z][a-z0-9_]{0,63}$/.test(error.message)) return error.message;
   const code = (error as { code?: unknown }).code;
-  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : null;
+  if (typeof code === 'string' && CODE_PATTERN.test(code)) return code;
+  return CODE_PATTERN.test(error.message) ? error.message : null;
 }
 
 export function createEventBus(options: EventBusOptions = {}): EventBus {

@@ -35,8 +35,12 @@ describe('event bus', () => {
 
   it('keeps only a code-like cause from a listener error, never free text', () => {
     const withCode = Object.assign(new Error('fake free text'), { code: 'ERR_FAKE_CODE' });
-    expect([new Error('fake_send_failed'), new Error('fake free text'), withCode, 'fake string'].map(listenerCauseOf))
-      .toEqual(['fake_send_failed', null, 'ERR_FAKE_CODE', null]);
+    const withLowerCode = Object.assign(new Error('fake failure'), { code: 'fake_listener_failed' });
+    const codeOverMessage = Object.assign(new Error('failed'), { code: 'ERR_FAKE_CODE' });
+    const badCode = Object.assign(new Error('fake_message_code'), { code: 'not a code' });
+    expect([new Error('fake_send_failed'), new Error('fake free text'), withCode, withLowerCode, codeOverMessage, badCode, 'fake string']
+      .map(listenerCauseOf))
+      .toEqual(['fake_send_failed', null, 'ERR_FAKE_CODE', 'fake_listener_failed', 'ERR_FAKE_CODE', 'fake_message_code', null]);
   });
 });
 
