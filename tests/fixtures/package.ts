@@ -95,6 +95,9 @@ export const HIDDEN_ASAR_EXTRA: readonly string[] = ['src/main/index.ts'];
 export const EXPECTED_HIDDEN_RESULT: PackageCheckResult = {
   ok: false, invalid: [], missing: [], forbidden: ['zip:secret.ts', 'asar:src/main/index.ts'], unexpected: ['zip:README.md'],
 };
+/** 選出的目錄缺少必要檔、hidden 裡有：仍算缺少（同 EXPECTED_MISSING_RESULT）。 */
+export const HIDDEN_FILLS_MISSING_ZIP: readonly string[] = [...GOOD_ZIP_ENTRIES];
+export const HIDDEN_FILLS_MISSING_ASAR: readonly string[] = [...GOOD_ASAR_ENTRIES];
 
 /** 假的 asar 檔頭：前 8 bytes 是 pickle 大小與檔頭大小，接著是檔頭 pickle（payload 大小、JSON 長度、JSON）。 */
 export function fakeAsarHeader(tree: unknown): Uint8Array {
