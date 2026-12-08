@@ -11,7 +11,8 @@ import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnap
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
-import { createReadTools, createToolRegistry, McpDispatcher, McpHttpServer } from './mcp/index.js';
+import { homedir } from 'node:os';
+import { createReadTools, createToolRegistry, McpDispatcher, McpHttpServer, McpLocalClients, resolveStdioBridgePath } from './mcp/index.js';
 import { SlidingWindowRateLimiter } from './system/index.js';
 import { createPermissionGuard, isVisible, type PermissionGuardConfig, type PermissionStore } from './permissions/index.js';
 
@@ -79,6 +80,21 @@ const thumbProbeAbort = new AbortController();
 let stopThumbProbe: (() => void) | null = null;
 /** T3.1 MCP HTTP server；結束時在 DB 關閉前停止。 */
 let mcpServer: McpHttpServer | null = null;
+
+/**
+ * T3.4：寫入 Claude（stdio bridge，用 node 執行）與 Codex（HTTP）的 MCP 設定。
+ * 設定檔路徑：Claude Code 的使用者設定 %USERPROFILE%\.claude.json；Codex 的 %CODEX_HOME%\config.toml（沒有設定時 %USERPROFILE%\.codex，同 LINEJS）。
+ * port 取自執行中 server 的 status()（預設 port 被占用時是隨機 port），不寫死。
+ * F6〈變更確認〉：M4 的儀表板先呼叫 previewConnect 顯示確認視窗，使用者確認後才呼叫 applyConnect。IPC channel 在 M4 加入。
+ */
+const userProfile = process.env['USERPROFILE'] ?? homedir();
+export const mcpLocalClients = new McpLocalClients({
+  claudeConfigPath: join(userProfile, '.claude.json'),
+  codexConfigPath: join(process.env['CODEX_HOME'] ?? join(userProfile, '.codex'), 'config.toml'),
+  nodeCommand: 'node',
+  bridgePath: resolveStdioBridgePath(app.getAppPath(), app.isPackaged),
+  getPort: () => mcpServer?.status().port ?? null,
+});
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
