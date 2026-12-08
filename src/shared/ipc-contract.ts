@@ -169,7 +169,7 @@ export interface DashboardApplyPermissionInput {
  * - dashboard_pending_expired：按「核准」時已超過期限，改成逾時，不送出（T4.5）；`cause` 是 approval_expired。
  * - 核准／拒絕寫入 pending_sends 失敗：dashboard_write_failed，`cause` 是 approval_store_failed，有下層代碼時接在冒號後面。
  * - dashboard_update_unavailable：沒有新版本可開啟下載位置（T8.3）。
- * - 開啟發佈資料夾失敗：dashboard_open_folder_failed（T8.3）。
+ * - 開啟發佈資料夾失敗：dashboard_open_folder_failed（T8.3）；拋出帶 errno 的例外時 `cause` 是 errno 代碼，shell 回傳自由文字時為 null。
  */
 export const DASHBOARD_IPC_ERROR_CODES = ['dashboard_invalid_input', 'dashboard_chat_not_found', 'dashboard_permission_changed',
   'dashboard_read_failed', 'dashboard_write_failed', 'dashboard_unavailable', 'dashboard_open_folder_failed', 'dashboard_clear_mismatch',

@@ -57,8 +57,6 @@ export const EXPECTED_TOO_LARGE_RESULT: UpdateCheckResult = { ok: false, code: '
 export const FAKE_UNREADABLE_ERRNO = 'ENOENT';
 export const EXPECTED_UNREADABLE_RESULT: UpdateCheckResult = { ok: false, code: 'update_manifest_unreadable', cause: 'ENOENT' };
 export const EXPECTED_UNREADABLE_NO_ERRNO_RESULT: UpdateCheckResult = { ok: false, code: 'update_manifest_unreadable', cause: null };
-export const EXPECTED_TIMEOUT_RESULT: UpdateCheckResult = { ok: false, code: 'update_manifest_timeout', cause: null };
-
 /** 目前程式版本格式不符。 */
 export const FAKE_BAD_CURRENT_VERSION = '0.1.0-dev';
 export const EXPECTED_BAD_CURRENT_RESULT: UpdateCheckResult = { ok: false, code: 'update_current_version_invalid', cause: null };
@@ -84,5 +82,10 @@ export const EXPECTED_IPC_NONE = { ok: true, value: FAKE_NONE_STATUS } as const;
 export const EXPECTED_IPC_OPEN_OK = { ok: true, value: null } as const;
 export const EXPECTED_IPC_OPEN_UNAVAILABLE = { ok: false, code: 'dashboard_update_unavailable', cause: null } as const;
 export const EXPECTED_IPC_OPEN_FAILED = { ok: false, code: 'dashboard_open_folder_failed', cause: null } as const;
+/** openFolder 拋出帶 errno 的例外時，保留 errno。 */
+export const FAKE_OPEN_ERRNO = 'EACCES';
+export const EXPECTED_IPC_OPEN_FAILED_ERRNO = { ok: false, code: 'dashboard_open_folder_failed', cause: 'EACCES' } as const;
+/** 假的檔案系統裡只有 FAKE_UPDATE_MANIFEST_PATH；其他路徑讀不到（ENOENT）。 */
+export const FAKE_OTHER_FOLDER_CONFIG: UpdateCheckConfig = { ...FAKE_UPDATE_CONFIG, folder: 'C:\\FakeRelease\\Other' };
 /** shell.openPath 失敗時回的自由文字（不外傳）。 */
 export const FAKE_OPEN_FAILURE_MESSAGE = 'Fake free text error';

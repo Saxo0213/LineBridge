@@ -5,20 +5,32 @@ import { IPC_CHANNELS, type DashboardIpcErrorCode, type DashboardIpcResult } fro
 import type { IpcHandleTarget, UpdateIpcDeps, UpdateIpcHandlers, UpdateIpcOptions } from './index.js';
 
 export function createUpdateIpcHandlers(deps: UpdateIpcDeps, options: UpdateIpcOptions = {}): UpdateIpcHandlers {
-  const fail = <T>(code: DashboardIpcErrorCode): DashboardIpcResult<T> => {
-    options.onError?.(code, null);
-    return { ok: false, code, cause: null };
+  const fail = <T>(code: DashboardIpcErrorCode, cause: string | null = null): DashboardIpcResult<T> => {
+    options.onError?.(code, cause);
+    return { ok: false, code, cause };
   };
   return {
     getStatus: async () => ({ ok: true, value: await deps.getStatus() }),
     openDownload: async () => {
       const status = await deps.getStatus();
       if (status.state !== 'available') return fail('dashboard_update_unavailable');
-      // shell.openPath 回傳錯誤訊息（自由文字）：不外傳，只回代碼。
-      const message = await deps.openFolder().catch(() => 'failed');
+      let message: string;
+      try {
+        message = await deps.openFolder();
+      } catch (err) {
+        // 拋出的例外：保留 errno 代碼（例如 EACCES）。
+        return fail('dashboard_open_folder_failed', errnoCause(err));
+      }
+      // shell.openPath 回傳的錯誤訊息是自由文字：不外傳，只回代碼。
       return message === '' ? { ok: true, value: null } : fail('dashboard_open_folder_failed');
     },
   };
+}
+
+/** errno 形式的代碼（例如 EACCES）；不是 errno 形式時不外傳。 */
+function errnoCause(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^E[A-Z0-9_]{1,31}$/.test(code) ? code : null;
 }
 
 export function registerUpdateIpc(target: IpcHandleTarget, handlers: UpdateIpcHandlers): void {
