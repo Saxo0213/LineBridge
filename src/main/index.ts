@@ -159,6 +159,14 @@ function openAppDatabase(): DatabaseSync | null {
 }
 
 /**
+ * log 只記代碼（ARCHITECTURE〈錯誤代碼〉）：`code` 或 `code:phase:detail` 形式才保留，其他（自由文字）換成 fallback。
+ * 代碼清單：sync_import_failed（匯入失敗，但下層沒有給代碼）。
+ */
+function syncLogCode<T extends string | null>(message: string | null | undefined, fallback: T): string | T {
+  return message && /^[a-z][a-z0-9_]{0,63}(:[a-z][a-z0-9_]{0,63}){0,3}$/.test(message) ? message : fallback;
+}
+
+/**
  * F1 同步的組裝（LINEJS main.ts 約第 292–320 行的 importer／build trust 建立，加上 facade 啟動時的匯入或監控）。
  * 只記錄原因碼與進度階段，不記錄任何訊息內容。
  */
@@ -189,17 +197,17 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     onProgress: (progress) => {
       if (progress.stage === lastStage) return;
       lastStage = progress.stage;
-      // 失敗階段的 message 是原因碼（externalMonitorProgressMessage），不含訊息內容。
+      // 失敗階段的 message 通常是原因碼；LINEJS 的 fallback 是自由文字，轉成 sync_import_failed。
       logger.info('sync', 'stage', { stage: progress.stage, committedRows: progress.committedRows, eligibleRows: progress.eligibleRows,
-        ...(progress.stage === 'failed' ? { code: progress.message?.slice(0, 160) ?? null } : {}) });
+        ...(progress.stage === 'failed' ? { code: syncLogCode(progress.message, 'sync_import_failed') } : {}) });
     },
     logger,
   });
   const started = await startOfficialLineSync({ runtime: officialSync, store: meta, beginImport: beginExternalImport,
     identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs });
-  // 失敗時 message 是 reader 的原因碼（不含訊息內容）。
+  // 失敗時 message 可能是原因碼，也可能是 LINEJS 的英文說明；只有符合代碼格式的才記錄。
   logger.info('sync', 'start', started.ok ? { ok: true }
-    : { ok: false, code: started.code, reason: started.message.slice(0, 160), retryable: started.retryable });
+    : { ok: false, code: started.code, reason: syncLogCode(started.message, null), retryable: started.retryable });
 }
 
 if (!app.requestSingleInstanceLock()) {
