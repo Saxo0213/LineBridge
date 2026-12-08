@@ -9,15 +9,19 @@
 //   不寫 log、不寫 stderr、不寫檔案；聊天室名稱只出現在回給呼叫者的 stdout。
 // 指令：
 //   version                                      環境檢查：LINE 版本白名單 + 結構檢查點
-//   find_chat {title}                            聊天清單中第一欄等於 title 的所有候選
-//   open_chat {index, title, timeoutMs?, pollMs?} 重新列舉、核對候選後 Invoke，再確認目前聊天室標題
-//   current_title                                目前開著的聊天室標題（主視窗與個別視窗 ChatWindow）
-// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、decide_line、error_codes
+//   find_chat {title, pollMs?}                   篩選切回「全部」後，聊天清單中第一欄等於 title 的所有候選
+//                                                （isGroup 只是清單上有「N人」欄的推測，open_chat 的 chatKind 才是確認）
+//   open_chat {index, title, timeoutMs?, pollMs?} 篩選切回「全部」、重新列舉、核對候選後 Invoke，再確認目前聊天室標題與 chatKind
+//   current_title                                目前開著的聊天室標題與 chatKind（主視窗與個別視窗 ChatWindow）
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_line、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
 // T5.1 限制：不送出、不碰輸入框、不開選單、不切分頁。唯一的 Invoke 對象是聊天清單項目
 // （白名單 chatListItem 選到的 Button），屬於 uia-capabilities.md §0 的 U 類操作。
-// 定位只用 ClassName 鏈與樹狀位置（F3〈元素路徑〉）；Name 只用來比對聊天室名稱，不用來定位。
+// 唯一的按鍵是 find_chat／open_chat 前，對聊天清單篩選「全部」鈕 SetFocus 後按一次空白鍵，把篩選切回「全部」
+// （research-filter-group.md A：篩選狀態讀不出來，UIA Invoke 不會切換）。按鍵前後都確認焦點在這顆鈕上。
+// 定位只用 ClassName 鏈與樹狀位置（F3〈元素路徑〉）；Name 只用來比對聊天室名稱，以及比對白名單列出的 LINE 介面固定文字
+// （篩選鈕「全部」、標題列通話鈕「撥號／開始通話」）。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -45,11 +49,14 @@ internal static class LineUia {
     "uia_main_window_ambiguous",    // 同時有多個主視窗
     "uia_structure_mismatch",       // 白名單檢查點失敗（回應帶 failed、checkpoints）
     "uia_chat_tab_not_active",      // 不在「聊天」分頁（主視窗沒有 MainChatPanel）
+    "uia_filter_not_found",         // 找不到聊天清單篩選「全部」鈕，或不只一個（回應帶 matched）
+    "uia_filter_switch_failed",     // 無法確認焦點在「全部」鈕上（LINE 不在前景或焦點被移走），篩選沒有切回「全部」
     "uia_chat_not_found",           // 聊天清單沒有同名候選
     "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
     "uia_invoke_unavailable",       // 清單項目沒有 InvokePattern
     "uia_invoke_failed",            // Invoke 丟出例外
     "uia_open_title_mismatch",      // Invoke 後，時限內目前聊天室標題沒有變成預期的聊天室
+    "uia_chat_kind_mismatch",       // 標題是「預期名稱, N人」，但標題列通話鈕顯示是 1:1（名稱本身帶「, N人」的 1:1）
     "uia_chat_not_open",            // 主視窗與個別視窗都沒有開著的聊天室
     "uia_title_not_found",          // 有聊天室，但標題列沒有 Name 非空的按鈕
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
@@ -105,6 +112,11 @@ internal static class LineUia {
     public Selector ChatListItem;
     public Selector ChatTitleBar;
     public string ChatTitleButtonClass;
+    public Selector FilterButton;     // 聊天清單篩選鈕（全部／好友／群組）
+    public string FilterAllName;      // 「全部」鈕的 Name（LINE 介面固定文字）
+    public string ChatKindClass;      // 標題列通話鈕的 ClassName
+    public string ChatKindOneToOne;   // 1:1 的通話鈕 Name
+    public string ChatKindGroup;      // 群組的通話鈕 Name
     public NameFormat Format;
     public List<Checkpoint> Checkpoints = new List<Checkpoint>();
   }
@@ -142,6 +154,13 @@ internal static class LineUia {
         p.ChatListItem = Sel(Obj(v, "chatListItem"));
         p.ChatTitleBar = Sel(Obj(v, "chatTitleBar"));
         p.ChatTitleButtonClass = Str(v, "chatTitleButtonClass");
+        p.FilterButton = Sel(Obj(v, "filterButton"));
+        p.FilterAllName = Str(v, "filterAllName");
+        Dictionary<string, object> kind = Obj(v, "chatKind");
+        p.ChatKindClass = Str(kind, "class");
+        p.ChatKindOneToOne = Str(kind, "oneToOne");
+        p.ChatKindGroup = Str(kind, "group");
+        if (p.ChatKindOneToOne == p.ChatKindGroup) throw Invalid();
         Dictionary<string, object> f = Obj(v, "nameFormat");
         p.Format = new NameFormat();
         p.Format.Separator = Str(f, "separator");
@@ -293,6 +312,16 @@ internal static class LineUia {
     return CountOf(f.MemberCount, rest).HasValue ? "group_suffix" : "none";
   }
 
+  /// <summary>
+  /// 聊天室類型：標題列通話鈕的 Name（LINE 介面文字，不是使用者取的名稱）。1:1＝「撥號」，群組＝「開始通話」
+  /// （research-filter-group.md B）。其他（含沒有通話鈕）回 unknown。
+  /// </summary>
+  internal static string ChatKindOf(string callButtonName, Profile p) {
+    if (callButtonName == p.ChatKindOneToOne) return "one_to_one";
+    if (callButtonName == p.ChatKindGroup) return "group";
+    return "unknown";
+  }
+
   static int? CountOf(Regex pattern, string field) {
     Match m = pattern.Match(field);
     int value;
@@ -390,9 +419,19 @@ internal static class LineUia {
       decided["version"] = DecideLineVersion(perProcess);
       return decided;
     }
-    if (command != "check_version" && command != "parse_chat_item" && command != "match_title") throw new UiaFailure("uia_command_unknown");
+    if (command != "check_version" && command != "parse_chat_item" && command != "match_title" && command != "chat_kind") throw new UiaFailure("uia_command_unknown");
     RequireWhitelist(whitelist, whitelistError);
     string version = RequireString(request, "version", 64);
+    if (command == "chat_kind") {
+      // name：標題列通話鈕的 Name；沒有通話鈕時傳空字串。
+      object rawName;
+      string callName = request.TryGetValue("name", out rawName) ? rawName as string : null;
+      if (callName == null || callName.Length > MaxNameChars) throw new UiaFailure("uia_argument_invalid").With("argument", "name");
+      Profile p = RequireProfile(whitelist, version);
+      Dictionary<string, object> r = Ok();
+      r["chatKind"] = ChatKindOf(callName, p);
+      return r;
+    }
     if (command == "parse_chat_item") {
       string name = RequireString(request, "name", MaxNameChars);
       string title = RequireString(request, "title", MaxNameChars);
@@ -423,11 +462,13 @@ internal static class LineUia {
     // 先檢查參數，參數不對就不碰 LINE。
     string title = null;
     int index = 0, timeoutMs = 0, pollMs = 0;
-    if (command == "find_chat" || command == "open_chat") title = RequireString(request, "title", MaxNameChars);
+    if (command == "find_chat" || command == "open_chat") {
+      title = RequireString(request, "title", MaxNameChars);
+      pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
+    }
     if (command == "open_chat") {
       index = RequireInt(request, "index", 0, MaxListIndex);
       timeoutMs = OptionalInt(request, "timeoutMs", 500, 15000, 5000);
-      pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
     }
     RequireWhitelist(whitelist, whitelistError);
     LineProcess line = DetectLine(whitelist.ProcessName);
@@ -442,8 +483,9 @@ internal static class LineUia {
         r["checkpoints"] = checkpoints;
         return r;
       }
-      if (command == "find_chat") return FindChat(profile, scene, title, line.Version);
-      if (command == "open_chat") return OpenChat(profile, scene, line, index, title, timeoutMs, pollMs);
+      // find_chat、open_chat 都先把篩選切回「全部」，兩次列舉的清單才一致，也不會漏掉同名候選。
+      if (command == "find_chat") return FindChat(profile, EnsureAllFilter(profile, scene, line, pollMs), title, line.Version);
+      if (command == "open_chat") return OpenChat(profile, EnsureAllFilter(profile, scene, line, pollMs), line, index, title, timeoutMs, pollMs);
       return CurrentTitle(profile, scene, line.Version);
     } catch (UiaFailure f) {
       if (!f.Extra.ContainsKey("version")) f.Extra["version"] = line.Version;
@@ -503,6 +545,11 @@ internal static class LineUia {
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  const byte VkSpace = 0x20;
+  const uint KeyEventKeyUp = 0x0002;
 
   sealed class LineProcess {
     public readonly HashSet<int> ProcessIds = new HashSet<int>();
@@ -712,8 +759,42 @@ internal static class LineUia {
   // ---------------- 指令 ----------------
 
   static List<Node> ChatListItems(Profile profile, Scene scene) {
-    if (!scene.Main.Nodes.Exists(delegate (Node n) { return profile.ChatsTab.IsMatch(n.Chain); })) throw new UiaFailure("uia_chat_tab_not_active");
+    RequireChatsTab(profile, scene);
     return scene.Main.Nodes.FindAll(delegate (Node n) { return Matches(profile.ChatListItem, n); });
+  }
+
+  static void RequireChatsTab(Profile profile, Scene scene) {
+    if (!scene.Main.Nodes.Exists(delegate (Node n) { return profile.ChatsTab.IsMatch(n.Chain); })) throw new UiaFailure("uia_chat_tab_not_active");
+  }
+
+  // 把聊天清單篩選切回「全部」，回傳切換後重新取得的畫面。篩選狀態讀不出來（IsSelected 只跟著焦點走），
+  // UIA Invoke 也不會切換，所以一律對「全部」鈕 SetFocus 後按空白鍵（research-filter-group.md A，已在測試電腦驗證）。
+  // 按鍵前確認前景視窗屬於 LINE 而且焦點在「全部」鈕上，空白鍵才不會落到其他地方；按完再確認一次。
+  static Scene EnsureAllFilter(Profile profile, Scene scene, LineProcess line, int settleMs) {
+    RequireChatsTab(profile, scene);
+    List<Node> buttons = scene.Main.Nodes.FindAll(delegate (Node n) { return Matches(profile.FilterButton, n) && LiveName(n) == profile.FilterAllName; });
+    if (buttons.Count != 1) throw new UiaFailure("uia_filter_not_found").With("matched", buttons.Count);
+    AutomationElement all = buttons[0].Element;
+    try {
+      scene.Main.Nodes[0].Element.SetFocus();
+      all.SetFocus();
+    } catch (InvalidOperationException) {
+      throw new UiaFailure("uia_filter_switch_failed");
+    }
+    if (!FocusedOn(all, line)) throw new UiaFailure("uia_filter_switch_failed");
+    keybd_event(VkSpace, 0, 0, UIntPtr.Zero);
+    keybd_event(VkSpace, 0, KeyEventKeyUp, UIntPtr.Zero);
+    Thread.Sleep(settleMs);
+    if (!FocusedOn(all, line)) throw new UiaFailure("uia_filter_switch_failed");
+    Scene after = Observe(line, profile);
+    CheckStructure(profile, after);
+    return after;
+  }
+
+  static bool FocusedOn(AutomationElement e, LineProcess line) {
+    uint pid;
+    GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    return line.ProcessIds.Contains((int)pid) && e.Current.HasKeyboardFocus;
   }
 
   static Dictionary<string, object> FindChat(Profile profile, Scene scene, string title, string version) {
@@ -759,11 +840,15 @@ internal static class LineUia {
         foreach (OpenTitle t in ReadTitles(profile, Observe(line, profile), out panelSeen)) {
           string match = MatchTitle(t.Title, title, profile.Format);
           if (match == "none") continue;
+          // 「預期名稱, N人」可能是群組，也可能是名稱本身帶「, N人」的 1:1：用標題列通話鈕確認是群組。
+          if (match == "group_suffix" && t.Kind == "one_to_one") throw new UiaFailure("uia_chat_kind_mismatch");
+          if (match == "group_suffix" && t.Kind != "group") continue;  // 通話鈕還沒出現，下一輪再讀
           Dictionary<string, object> r = Ok();
           r["version"] = line.Version;
           r["index"] = index;
           r["window"] = t.Window;
           r["titleMatch"] = match;
+          r["chatKind"] = t.Kind;
           return r;
         }
       } catch (ElementNotAvailableException) {
@@ -776,6 +861,7 @@ internal static class LineUia {
   sealed class OpenTitle {
     public string Window;
     public string Title;
+    public string Kind;   // one_to_one、group、unknown（ChatKindOf）
   }
 
   // 目前聊天室標題 = ChatMessagePanel 標題列（第一個 LcWidget）中第一個 Name 非空的 LcButton（F3〈實測〉第 4 項：Keep筆記的第一個按鈕沒有 Name）。
@@ -788,16 +874,24 @@ internal static class LineUia {
     foreach (WindowTree tree in trees) {
       foreach (Node bar in tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.ChatTitleBar, n); })) {
         panelSeen = true;
+        string title = null;
+        string callName = "";
+        bool callSeen = false;
         foreach (Node child in bar.Children) {
-          if (child.ClassName != profile.ChatTitleButtonClass) continue;
-          string name = LiveName(child);
-          if (name.Length == 0) continue;
-          var t = new OpenTitle();
-          t.Window = tree.Kind;
-          t.Title = name;
-          titles.Add(t);
-          break;
+          if (title == null && child.ClassName == profile.ChatTitleButtonClass) {
+            string name = LiveName(child);
+            if (name.Length > 0) title = name;
+          } else if (!callSeen && child.ClassName == profile.ChatKindClass) {
+            callName = LiveName(child);
+            callSeen = true;
+          }
         }
+        if (title == null) continue;
+        var t = new OpenTitle();
+        t.Window = tree.Kind;
+        t.Title = title;
+        t.Kind = ChatKindOf(callName, profile);
+        titles.Add(t);
       }
     }
     return titles;
@@ -812,6 +906,7 @@ internal static class LineUia {
       var c = new Dictionary<string, object>();
       c["window"] = t.Window;
       c["title"] = t.Title;
+      c["chatKind"] = t.Kind;
       chats.Add(c);
     }
     Dictionary<string, object> r = Ok();

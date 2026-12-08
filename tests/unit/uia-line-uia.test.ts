@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CHAT_ITEM_CASES,
+  CHAT_KIND_CASES,
   LINE_UIA_EXE,
   MEASURED_VERSION,
   OTHER_VERSION_WHITELIST,
@@ -138,6 +139,21 @@ describe('current title matching', () => {
       TITLE_CASES.map((c) => ({ command: 'match_title', version: MEASURED_VERSION, current: c.current, expected: c.expected })),
     );
     expect(responses).toEqual(TITLE_CASES.map((c) => ({ ok: true, match: c.match })));
+  });
+});
+
+describe('chat kind from the title bar call button', () => {
+  it('maps the call button name to one_to_one, group or unknown', () => {
+    const responses = pure(CHAT_KIND_CASES.map((c) => ({ command: 'chat_kind', version: MEASURED_VERSION, name: c.name })));
+    expect(responses).toEqual(CHAT_KIND_CASES.map((c) => ({ ok: true, chatKind: c.chatKind })));
+  });
+
+  it('refuses an unknown version and a missing name', () => {
+    const responses = pure([
+      { command: 'chat_kind', version: UNKNOWN_VERSION, name: '撥號' },
+      { command: 'chat_kind', version: MEASURED_VERSION },
+    ]);
+    expect(responses.map((r) => r.code)).toEqual(['uia_version_unsupported', 'uia_argument_invalid']);
   });
 });
 

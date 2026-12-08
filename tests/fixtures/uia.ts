@@ -25,11 +25,14 @@ export const UIA_ERROR_CODES = [
   'uia_main_window_ambiguous',
   'uia_structure_mismatch',
   'uia_chat_tab_not_active',
+  'uia_filter_not_found',
+  'uia_filter_switch_failed',
   'uia_chat_not_found',
   'uia_candidate_changed',
   'uia_invoke_unavailable',
   'uia_invoke_failed',
   'uia_open_title_mismatch',
+  'uia_chat_kind_mismatch',
   'uia_chat_not_open',
   'uia_title_not_found',
   'uia_element_unavailable',
@@ -65,6 +68,12 @@ export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expe
     expected: { candidate: true, ...NO_INFO, dateLabel: '昨天' },
   },
   {
+    label: 'digit-only preview after an unread count is parsed by field position',
+    title: 'Fake Person A',
+    name: 'Fake Person A, 2, 987654, 2026年12月8日',
+    expected: { candidate: true, ...NO_INFO, unreadCount: 2, dateLabel: '2026年12月8日' },
+  },
+  {
     label: 'group with members and N人',
     title: 'Fake Group B',
     name: 'Fake Group B, Fake Member 1, Fake Member 2, 3人, fake preview, 2026年12月7日',
@@ -94,6 +103,14 @@ export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expe
     name: 'Fake Group C, Fake Person A, 2人',
     expected: { candidate: false },
   },
+];
+
+/** 標題列通話鈕 Name → 聊天室類型（research-filter-group.md B；LINE 介面文字，不是聊天室名稱）。 */
+export const CHAT_KIND_CASES: { name: string; chatKind: string }[] = [
+  { name: '撥號', chatKind: 'one_to_one' },
+  { name: '開始通話', chatKind: 'group' },
+  { name: '', chatKind: 'unknown' },
+  { name: 'Fake Person A', chatKind: 'unknown' },
 ];
 
 /** 目前聊天室標題比對（F3〈元素路徑〉；群組標題 = 名稱, N人）。 */
