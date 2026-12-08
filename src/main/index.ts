@@ -169,7 +169,7 @@ let quitting = false;
  * T4.1：main 的單一 event bus（ARCHITECTURE〈模組依賴方向〉）。同步狀態、每輪監控、待核准送出、send_log 都從這裡發出，
  * ipc 的 forwardDashboardEvents 轉給儀表板視窗。訂閱者例外只記事件類型。
  */
-const eventBus: EventBus = createEventBus({ onListenerError: (type) => logger.warn('events', 'listener failed', { type }) });
+const eventBus: EventBus = createEventBus({ onListenerError: ({ code, type, cause }) => logger.warn('events', 'failed', { code, type, cause }) });
 
 /** 打包後圖示在 resources\icons（electron-builder extraResources）；開發時在專案的 resources/icons。 */
 const iconsDir = app.isPackaged ? join(process.resourcesPath, 'icons') : join(app.getAppPath(), 'resources', 'icons');

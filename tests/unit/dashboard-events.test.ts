@@ -1,7 +1,7 @@
 // T4.1 儀表板事件：給定事件（tests/fixtures/dashboard.ts 的假資料），斷言 event bus 交給訂閱者的事件、轉給 renderer 的內容，
 // 以及 renderer 的 state。不測時序或呼叫次數（ASTRA_REVIEW §2.5）。
 import { describe, expect, it } from 'vitest';
-import { createEventBus, type DashboardEvent } from '../../src/main/events/index.ts';
+import { createEventBus, listenerCauseOf, type DashboardEvent } from '../../src/main/events/index.ts';
 import { dashboardEventForRenderer, forwardDashboardEvents } from '../../src/main/ipc/index.ts';
 import { IPC_CHANNELS } from '../../src/shared/ipc-contract.ts';
 import { INITIAL_DASHBOARD_EVENT_STATE, reduceDashboardEvent } from '../../src/renderer/hooks/useDashboardEvents.ts';
@@ -22,15 +22,21 @@ describe('event bus', () => {
     expect(second).toEqual(FAKE_DASHBOARD_EVENTS.slice(0, 1));
   });
 
-  it('still gives the event to the other subscribers when one throws, and reports the event type', () => {
-    const failed: string[] = [];
-    const bus = createEventBus({ onListenerError: (type) => failed.push(type) });
+  it('still gives the event to the other subscribers when one throws, and reports events_listener_failed with the event type', () => {
+    const failed: unknown[] = [];
+    const bus = createEventBus({ onListenerError: (failure) => failed.push(failure) });
     const received: DashboardEvent[] = [];
     bus.subscribe(() => { throw new Error('fake listener failure'); });
     bus.subscribe((event) => received.push(event));
     for (const event of FAKE_DASHBOARD_EVENTS) bus.emit(event);
     expect(received).toEqual(FAKE_DASHBOARD_EVENTS);
-    expect(failed).toEqual(FAKE_DASHBOARD_EVENTS.map((event) => event.type));
+    expect(failed).toEqual(FAKE_DASHBOARD_EVENTS.map((event) => ({ code: 'events_listener_failed', type: event.type, cause: null })));
+  });
+
+  it('keeps only a code-like cause from a listener error, never free text', () => {
+    const withCode = Object.assign(new Error('fake free text'), { code: 'ERR_FAKE_CODE' });
+    expect([new Error('fake_send_failed'), new Error('fake free text'), withCode, 'fake string'].map(listenerCauseOf))
+      .toEqual(['fake_send_failed', null, 'ERR_FAKE_CODE', null]);
   });
 });
 

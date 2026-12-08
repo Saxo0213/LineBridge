@@ -15,9 +15,17 @@ export interface EventBus {
   subscribe(listener: DashboardEventListener): () => void;
 }
 
+/**
+ * event bus 的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。
+ * - events_listener_failed：訂閱者丟出例外。`cause` 是下層代碼（代碼形式的 error.message，或 error.code），沒有時為 null；
+ *   不傳例外的自由文字或事件內容。
+ */
+export const EVENT_BUS_ERROR_CODES = ['events_listener_failed'] as const;
+export type EventBusErrorCode = (typeof EVENT_BUS_ERROR_CODES)[number];
+
 export interface EventBusOptions {
-  /** 訂閱者丟出例外時通知組裝點記 log（只傳事件類型）。 */
-  onListenerError?: (type: DashboardEvent['type']) => void;
+  /** 訂閱者丟出例外時通知組裝點記 log：代碼、事件類型、下層代碼。 */
+  onListenerError?: (failure: { code: EventBusErrorCode; type: DashboardEvent['type']; cause: string | null }) => void;
 }
 
-export { createEventBus } from './event-bus.js';
+export { createEventBus, listenerCauseOf } from './event-bus.js';
