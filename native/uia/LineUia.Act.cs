@@ -448,16 +448,27 @@ internal static partial class LineUia {
   }
 
   // 前景不是 window 時把它還給 window：先 SetForegroundWindow，被前景鎖擋下時改用 UIA SetFocus。回傳 unchanged／set_foreground／uia_focus／failed。
+  // 前景切換是非同步的：呼叫後最多等 ForegroundSettleMs 再判斷（0.1.9 實測：前景已回到 LineBridge 視窗，但立刻讀到的還是 LINE，log 記成 restored=false）。
   static string ReturnForeground(IntPtr window) {
     if (window == IntPtr.Zero || !IsWindow(window) || GetForegroundWindow() == window) return "unchanged";
-    if (SetForegroundWindow(window) && GetForegroundWindow() == window) return "set_foreground";
+    if (SetForegroundWindow(window) && ForegroundBecomes(window)) return "set_foreground";
     try {
       AutomationElement.FromHandle(window).SetFocus();
-      if (GetForegroundWindow() == window) return "uia_focus";
     } catch (Exception) {
-      return "failed";
+      return ForegroundBecomes(window) ? "uia_focus" : "failed";
     }
-    return "failed";
+    return ForegroundBecomes(window) ? "uia_focus" : "failed";
+  }
+
+  const int ForegroundSettleMs = 500;
+
+  static bool ForegroundBecomes(IntPtr window) {
+    Stopwatch watch = Stopwatch.StartNew();
+    while (GetForegroundWindow() != window) {
+      if (watch.ElapsedMilliseconds >= ForegroundSettleMs) return false;
+      Thread.Sleep(25);
+    }
+    return true;
   }
 
   // 純函式：prev 不存在 → skip_invalid；prev 本來就是 LINE → skip_was_line；目前前景不是 LINE（使用者已自己切走）→ skip_user_moved；否則 restore。

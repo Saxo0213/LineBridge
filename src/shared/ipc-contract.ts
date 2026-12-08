@@ -332,6 +332,11 @@ export interface ViewerMessage {
   recalledKind: MessageKind | null;
   edited: { editedAt: string | null; versions: Array<{ text: string; until: string }> } | null;
   attachments: ViewerAttachment[];
+  /**
+   * 〔補強〕自己的訊息的已讀人數（官方 `_message._readCount`，2026-12-09）。對方的訊息、讀不到、0 人都是 null。
+   * 同步只重讀最近的訊息，所以較舊訊息的數字可能停在當時的值。
+   */
+  readCount?: number | null;
 }
 
 export interface ViewerMessagePage {

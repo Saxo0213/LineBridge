@@ -56,6 +56,8 @@ export const KO = {
   'viewer.noMessagesForThisChatInTheDatabase': '데이터베이스에 이 채팅의 메시지가 없습니다',
   'viewer.arg0NoData': '{arg0} (데이터 없음)',
   'viewer.messageEdited': '수정됨',
+  'viewer.read': '읽음',
+  'viewer.readArg0': '읽음 {arg0}',
   'viewer.messageEditHistory': '수정 기록',
   'viewer.quotedMessage': '인용한 메시지',
   'viewer.replyToArg0Arg1': '{arg0}님에게 답장: {arg1}',

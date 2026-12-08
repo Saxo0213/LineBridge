@@ -495,6 +495,11 @@ export function Conversations() {
                   onClick={() => setEditHistoryOpen((open) => ({ ...open, [editKey]: !open[editKey] }))}>{text('viewer.messageEdited')}</button>
                 : <span className="message-edited-label">{text('viewer.messageEdited')}</span>
               : null;
+            // 〔補強〕已讀數（官方 `_message._readCount`）。位置照 LINEJS Conversations.tsx（message-meta-status 裡、收回／編輯標記之前）；
+            // 一對一只顯示「已讀」，群組顯示「已讀N」（LINEJS MessageReadReceipt）。已讀名單 LineBridge 沒有資料，不做按鈕。
+            const readMarker = message.direction === 'outbound' && !message.deleted && message.readCount
+              ? <span className="message-read">{conversation.chatType === 'direct' ? text('viewer.read') : text('viewer.readArg0', { arg0: message.readCount })}</span>
+              : null;
             return <React.Fragment key={message.messageId}>
             {layout.dateChanged && <div className="date-separator">{new Date(message.occurredAt).toLocaleDateString(locale)}</div>}
             <div className={`message-row ${message.direction} ${conversation.chatType}${showIdentity ? ' has-inbound-identity' : ''}${showSenderName ? ' has-sender-name' : ''}${runStart ? ' run-start' : ' run-cont'}${message.reactions?.length ? ' has-reactions' : ''}`} data-message-date={message.occurredAt}>
@@ -546,7 +551,7 @@ export function Conversations() {
                     <span className="meta-sep" aria-hidden="true">｜</span>
                     <button className="reply-action" onClick={() => void revealAttachment(attachment.id)}>{text('viewer.showInFolder')}</button></React.Fragment>)}
                 </div>}
-                {(recalledMarker || editedMarker) && <div className="message-meta-status">{recalledMarker}{editedMarker}</div>}
+                {(readMarker || recalledMarker || editedMarker) && <div className="message-meta-status">{readMarker}{recalledMarker}{editedMarker}</div>}
                 </div>
                 <div className="message-meta-bottom">
                   <div className="message-meta"><time className="message-time" dateTime={message.occurredAt}>{formatMessageTime(message.occurredAt, locale)}</time></div>

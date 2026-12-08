@@ -56,6 +56,8 @@ export const EN = {
   'viewer.noMessagesForThisChatInTheDatabase': 'No messages for this chat in the database',
   'viewer.arg0NoData': '{arg0} (no data)',
   'viewer.messageEdited': 'Edited',
+  'viewer.read': 'Read',
+  'viewer.readArg0': 'Read {arg0}',
   'viewer.messageEditHistory': 'Edit history',
   'viewer.quotedMessage': 'Quoted message',
   'viewer.replyToArg0Arg1': 'Reply to {arg0}: {arg1}',

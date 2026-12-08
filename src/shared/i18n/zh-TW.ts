@@ -52,6 +52,8 @@ export const ZH_TW = {
   'viewer.noMessagesForThisChatInTheDatabase': '資料庫中尚無此聊天室的訊息',
   'viewer.arg0NoData': '{arg0}（無資料）',
   'viewer.messageEdited': '已編輯',
+  'viewer.read': '已讀',
+  'viewer.readArg0': '已讀{arg0}',
   'viewer.messageEditHistory': '編輯紀錄',
   'viewer.quotedMessage': '回覆的訊息',
   'viewer.replyToArg0Arg1': '回覆 {arg0}：{arg1}',

@@ -1252,16 +1252,36 @@ function messageRevisionRow(prior: StoredMessage | null | undefined, observation
   const recalled = projection.content?.type === 'unsent';
   // 和 writeMessage 相同：收回時保留原本的 text_content。
   const nextText = recalled ? prior.text_content : observation.text;
+  const priorComparable = revisionComparableRaw(prior.raw ?? {}) as Record<string, unknown>;
+  const nextComparable = revisionComparableRaw(raw) as Record<string, unknown>;
   if (prior.text_content === nextText && stableJson(prior.content ?? null) === stableJson(projection.content)
-    && stableJson(prior.raw ?? {}) === stableJson(raw)) return null;
+    && stableJson(priorComparable) === stableJson(nextComparable)) return null;
   const marker = observationEditMarker(observation);
   const textChanged = prior.text_content !== observation.text;
   const reason: RevisionReason = recalled && prior.content?.type !== 'unsent' ? 'recall'
     : marker.edited && !recalled && textChanged ? 'edit'
-      : !textChanged && stableJson(prior.raw?.native ?? null) === stableJson(raw.native ?? null) ? 'reproject'
+      : !textChanged && stableJson(priorComparable.native ?? null) === stableJson(nextComparable.native ?? null) ? 'reproject'
         : 'content_change';
   return { message_id: observation.canonicalMessageId, text_content: prior.text_content, content: prior.content ?? null,
     raw: prior.raw ?? null, reason, revised_ms: reason === 'edit' ? marker.updatedTime : null };
+}
+
+/**
+ * 〔補強〕S1／S2 的修正（2026-12-09）：官方 `_message` 列裡會隨時間變的狀態欄（已讀數、反應）不是訊息內容。
+ * 只有這些欄變了不算「內容改變」，不存舊版本；否則每次有人讀了自己的訊息，就會多一個版本，檢視器誤標「已編輯」。
+ * raw 本身照樣更新（新的已讀數、反應要顯示）。只處理 plain 列（format 2）；dpapi 列讀不到欄位，維持原比較。
+ */
+const VOLATILE_NATIVE_COLUMNS: ReadonlySet<string> = new Set(['_readCount', '_reactionStatus', '_reactions']);
+
+export function revisionComparableRaw(raw: unknown): unknown {
+  if (!isPlainRecord(raw) || !isPlainRecord(raw.native)) return raw;
+  const native = raw.native;
+  const row = native.row;
+  if (native.format !== 2 || !isPlainRecord(row) || !Array.isArray(row.columns) || !Array.isArray(row.cells)) return raw;
+  const columns = row.columns as unknown[];
+  const cells = (row.cells as unknown[]).map((cell, index) => (VOLATILE_NATIVE_COLUMNS.has(String(columns[index])) ? null : cell));
+  // sourceDigest 是整列的 digest，狀態欄一變它就變，所以比較時也拿掉。
+  return { ...raw, native: { ...native, sourceDigest: null, row: { ...row, cells } } };
 }
 
 /** digest = sha256(stableJson({ text_content, content, raw }))；UNIQUE (message_id, digest) 讓同一份舊版本只存一次。 */

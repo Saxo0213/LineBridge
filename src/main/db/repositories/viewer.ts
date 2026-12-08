@@ -5,7 +5,7 @@
 //   - D:\LINEJS\apps\desktop\src\main\services\health-service.ts mapConversation、contentPreview、kindPreview（約第 36–169 行）：聊天室列表的摘要
 // 改寫成 SQLite 同步版，刪除 LineBridge 沒有的部分：
 // - account_id、line_accounts（一台機器一個帳號；own_mid 由 meta 的選定來源帶入，帳號名稱沒有保存）。
-// - markConversationRead（F8 只讀；未讀數照官方 LINE）、agent_jobs、read_count（沒有 message_read_positions）、
+// - markConversationRead（F8 只讀；未讀數照官方 LINE）、agent_jobs、read_count 的 message_read_positions 來源（〔補強〕改從官方列的 `_readCount` 讀，見 native-read-count.ts）、
 //   頭像與 sticon 圖片（要等 T7.2 的 lb-attachment protocol）、附件的 External Monitor 過期與手動下載判斷（LineBridge 沒有手動下載）。
 // - reaction 的名稱查詢改用 loadChatEventNames（同一套名稱順位；帳號擁有者的名稱 LineBridge 沒有保存）。
 // - 回覆對象的寄件者名稱用 SENDER_NAME_SQL（LINEJS REPLY_SENDER_NAME_SQL 的差別只在頭像欄位）。
@@ -17,6 +17,7 @@ import type { DatabaseSync, SQLInputValue } from '../sqlite.js';
 import type { ChatType } from '../../../shared/contracts/account.js';
 import { MessageContentSchema, normalizeMentionRanges, type MessageContent, type MessageKind } from '../../../shared/contracts/line.js';
 import { NativeSourceEnvelopeSchema, type NativeSourceEnvelope } from '../../../shared/contracts/native-source.js';
+import { nativeReadCount } from './native-read-count.js';
 import { VIEWER_PAGE_LIMIT_MAX, VIEWER_SEARCH_LIMIT_MAX, type ViewerAttachment, type ViewerConversation, type ViewerMessage,
   type ViewerMessagePage, type ViewerSearchInput, type ViewerSearchResult } from '../../../shared/ipc-contract.js';
 import { bridgeLiveMessage, bridgeNativeEnvelope, liveChatEventMids, loadChatEventNames, messageEditMarkerFromRaw, nativeMessageText,
@@ -61,6 +62,14 @@ function content(value: unknown): MessageContent | null {
   const parsed = MessageContentSchema.safeParse(json(value));
   return parsed.success ? parsed.data : null;
 }
+/**
+ * 〔補強〕（2026-12-09）：只保留文字真的不同的舊版本。0.1.9 以前已讀數、反應一變就存一份舊版本（文字相同），
+ * 那些不是編輯；去掉和下一個版本（最後一個和目前文字）相同的版本，舊資料也不會再被標成「已編輯」。
+ */
+export function editVersions<T extends { text: string }>(versions: readonly T[], current: string | null): T[] {
+  return versions.filter((version, index) => version.text !== (versions[index + 1]?.text ?? current));
+}
+
 function parseRecallOriginal(value: unknown): NativeSourceEnvelope | null {
   const parsed = NativeSourceEnvelopeSchema.safeParse(json(value));
   return parsed.success ? parsed.data : null;
@@ -315,7 +324,9 @@ export class ViewerRepository {
       const recalledBridge = recallOriginal ? bridgeNativeEnvelope(recallOriginal) : null;
       const recalledText = recallOriginal ? nativeMessageText(recallOriginal) : null;
       const recalledSticker = recallOriginal && recalledBridge?.kind === 'sticker' ? parseLineStickerDescriptor({ native: recallOriginal }) : null;
-      const versions = revisionsByMessage.get(messageId) ?? [];
+      const versions = editVersions(revisionsByMessage.get(messageId) ?? [], textContent);
+      const own = num(row.is_own) === 1;
+      const readCount = own ? nativeReadCount(raw) : null;
       const marker = messageEditMarkerFromRaw(raw);
       const lastVersion = versions.at(-1);
       const editedAt = marker.updatedTime !== null && Number.isFinite(marker.updatedTime) ? marker.updatedTime : lastVersion?.until ?? null;
@@ -375,6 +386,7 @@ export class ViewerRepository {
           sizeBytes: num(attachment.sizeBytes),
           status: attachmentStatus(attachment.status),
         })),
+        readCount: readCount !== null && readCount > 0 ? readCount : null,
       };
     });
     return { messages, olderCursor };

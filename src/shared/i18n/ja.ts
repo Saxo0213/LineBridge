@@ -56,6 +56,8 @@ export const JA = {
   'viewer.noMessagesForThisChatInTheDatabase': 'このチャットのメッセージはデータベースにありません',
   'viewer.arg0NoData': '{arg0}（データなし）',
   'viewer.messageEdited': '編集済み',
+  'viewer.read': '既読',
+  'viewer.readArg0': '既読{arg0}',
   'viewer.messageEditHistory': '編集履歴',
   'viewer.quotedMessage': '引用メッセージ',
   'viewer.replyToArg0Arg1': '{arg0} への返信：{arg1}',
