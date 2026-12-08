@@ -255,6 +255,55 @@ describe('open_chat decision over the open chats whose title matches', () => {
   });
 });
 
+describe('send result decision for one poll of the input box and the message list', () => {
+  const text = '測試訊息 Fake text';
+  const base = { command: 'decide_send_result', version: MEASURED_VERSION, text, beforeCount: 3, beforeLast: 'Fake Person A, 早安, 上午 9:00' };
+  const poll = (fields: object) => ({ ...base, ...fields });
+
+  it('reports sent when the input is empty and the new last item is this text sent by me', () => {
+    const responses = pure([
+      poll({ value: '', afterCount: 4, afterLast: `${text}, 上午 9:01`, timedOut: false }),
+      poll({ value: '', afterCount: 3, afterLast: `${text}, 上午 9:01, 已讀`, timedOut: false }),
+    ]);
+    expect(responses).toEqual([{ ok: true, result: 'sent' }, { ok: true, result: 'sent' }]);
+  });
+
+  it('keeps polling before the time limit while the result is not clear', () => {
+    const responses = pure([
+      poll({ value: text, afterCount: 3, afterLast: base.beforeLast, timedOut: false }),
+      poll({ value: '', afterCount: 3, afterLast: base.beforeLast, timedOut: false }),
+      poll({ value: '', afterCount: 4, afterLast: 'Fake Person A, 另一則, 上午 9:01', timedOut: false }),
+      poll({ value: null, afterCount: null, afterLast: null, timedOut: false }),
+    ]);
+    expect(responses).toEqual(Array.from({ length: 4 }, () => ({ ok: true, result: null })));
+  });
+
+  it('reports failed at the time limit when the input still holds the text', () => {
+    expect(pure([poll({ value: text, afterCount: 3, afterLast: base.beforeLast, timedOut: true })])).toEqual([{ ok: true, result: 'failed' }]);
+  });
+
+  it('reports unknown at the time limit for any other state, and never sent when the list did not change', () => {
+    const responses = pure([
+      poll({ value: '', afterCount: 3, afterLast: base.beforeLast, timedOut: true }),
+      poll({ value: 'someone typed', afterCount: 4, afterLast: `${text}, 上午 9:01`, timedOut: true }),
+      poll({ value: null, afterCount: null, afterLast: null, timedOut: true }),
+      poll({ value: '', afterCount: 3, beforeLast: `${text}, 上午 9:01`, afterLast: `${text}, 上午 9:01`, timedOut: true }),
+    ]);
+    expect(responses).toEqual(Array.from({ length: 4 }, () => ({ ok: true, result: 'unknown' })));
+  });
+
+  it('rejects a text with a line break and a missing timedOut flag', () => {
+    const responses = pure([
+      poll({ text: 'line 1\nline 2', value: '', afterCount: 3, timedOut: false }),
+      poll({ value: '', afterCount: 3 }),
+    ]);
+    expect(responses).toEqual([
+      { ok: false, code: 'uia_argument_invalid', argument: 'text' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'timedOut' },
+    ]);
+  });
+});
+
 describe('request and response contract', () => {
   it('answers one JSON line per non-blank request and echoes the id', () => {
     const responses = pure([
@@ -315,6 +364,13 @@ describe('UIA commands: checks that answer before LINE is looked up', () => {
         JSON.stringify({ command: 'read_messages', title: 'Fake Person A', count: 0 }),
         JSON.stringify({ command: 'read_messages', title: 'Fake Person A', count: 201 }),
         JSON.stringify({ command: 'check_version', version: MEASURED_VERSION }),
+        JSON.stringify({ command: 'check_state' }),
+        JSON.stringify({ command: 'set_text', title: 'Fake Person A', text: 'a\tb' }),
+        JSON.stringify({ command: 'set_text', title: 'Fake Person A', text: 'x'.repeat(10_001) }),
+        JSON.stringify({ command: 'send_enter', title: 'Fake Person A' }),
+        JSON.stringify({ command: 'check_result', title: 'Fake Person A', text: 'hello' }),
+        JSON.stringify({ command: 'check_result', title: 'Fake Person A', text: 'hello', beforeCount: 0, beforeLast: 5 }),
+        JSON.stringify({ command: 'check_result', title: 'Fake Person A', text: 'hello', beforeCount: 0, timeoutMs: 60_000 }),
       ],
       ['--whitelist', REAL_WHITELIST],
     );
@@ -329,6 +385,13 @@ describe('UIA commands: checks that answer before LINE is looked up', () => {
       { ok: false, code: 'uia_argument_invalid', argument: 'count' },
       { ok: false, code: 'uia_argument_invalid', argument: 'count' },
       { ok: false, code: 'uia_command_unknown' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'title' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'text' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'text' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'text' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'beforeCount' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'beforeLast' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'timeoutMs' },
     ]);
   });
 

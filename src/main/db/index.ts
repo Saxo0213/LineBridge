@@ -20,6 +20,8 @@ export type { ExternalSourceRecord } from './repositories/meta.js';
 export { PermissionRepository, PERMISSION_LEVELS, isPermissionLevel } from './repositories/permissions.js';
 export type { PermissionLevel, PermissionRecord } from './repositories/permissions.js';
 export { SettingsRepository, SETTINGS_KEYS } from './repositories/settings.js';
+export { SendLogRepository, SEND_LOG_STATES, isSendLogState } from './repositories/send-log.js';
+export type { SendLogEntry, SendLogRecord, SendLogState } from './repositories/send-log.js';
 export { MessageQueryRepository } from './repositories/message-query.js';
 export type { ActiveChatQuery, ConversationTargetQuery, MessageFilterInput, ReadableMessageAttachment, TargetMessageQuery,
   TargetMessageRow } from './repositories/message-query.js';

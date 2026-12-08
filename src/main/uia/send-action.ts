@@ -1,0 +1,112 @@
+// F3 T5.3「文字輸入」與「送出動作」元件（F3〈元件拆分〉、〈送出流程〉第 3、4 步；ARCHITECTURE：send-action.ts）。LineBridge 新寫。
+// - fillText：LineUia set_text。輸入框是空的才 SetValue，等 Value 等於文字；不相等就清空（不留下這次填的內容）。
+// - pressEnter：LineUia send_enter。輸入框是這段文字、鍵盤焦點在輸入框，才用 PostMessage 把 Enter 送到該視窗的頂層 hwnd；
+//   回傳送鍵前訊息清單的項目數與最後一項 Name，交給結果檢查比對。
+// 兩個步驟各呼叫一次 LineUia，彼此不互相呼叫，由系統組合（F3〈元件拆分〉）。只依賴 uia-client 的介面，不碰 db。
+// 送鍵前訊息清單的最後一項 Name 是聊天內容：只在系統內部傳給結果檢查，不回傳給 agent、不寫 log。
+import type { UiaClient, UiaResponse } from './uia-client.js';
+
+/**
+ * 文字輸入與送出動作的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。
+ * - `send_action_draft_present`：fillText 時輸入框已有文字，沒有填入（cause：uia_state_draft_present）。
+ * - `send_action_text_mismatch`：fillText 填入後輸入框不是這段文字；已嘗試清空（`cleared`）（cause：uia_text_mismatch、uia_text_set_failed）。
+ * - `send_action_input_mismatch`：pressEnter 時輸入框不是這段文字，沒有送鍵（cause：uia_send_input_mismatch）。
+ * - `send_action_focus_failed`：pressEnter 時鍵盤焦點移不到輸入框，沒有送鍵（cause：uia_send_focus_failed）。
+ * - `send_action_failed`：其他失敗（cause：例如 uia_state_chat_not_found、uia_send_window_invalid、uia_client_timeout）。
+ * - `send_action_bad_response`：LineUia 的成功回應缺少必要欄位。
+ * pressEnter 失敗時另外回傳 `mayHaveSent`：LineUia 回了自己的失敗代碼（送鍵前就檢查失敗）為 false；呼叫 LineUia 逾時、被取消、
+ * 回應格式不對、成功但欄位不對時，Enter 可能已經送出，為 true（呼叫者要當成結果不明，不可重試）。
+ */
+export const SEND_ACTION_ERROR_CODES = ['send_action_draft_present', 'send_action_text_mismatch', 'send_action_input_mismatch',
+  'send_action_focus_failed', 'send_action_failed', 'send_action_bad_response'] as const;
+export type SendActionErrorCode = typeof SEND_ACTION_ERROR_CODES[number];
+
+export interface SendActionConfig {
+  /** set_text 等 Value 變成文字的上限與輪詢間隔（毫秒；LineUia 的範圍 200～5000、25～1000）。 */
+  fillTimeoutMs: number;
+  fillPollMs: number;
+}
+
+/** 送鍵前的訊息清單（結果檢查的比對基準）。 */
+export interface MessageListSnapshot {
+  count: number;
+  /** 最後一項的 Name；清單是空的時為 null。 */
+  last: string | null;
+}
+
+export type FillTextResult =
+  | { ok: true; window: 'main' | 'separate'; lineVersion: string | null }
+  | { ok: false; code: SendActionErrorCode; cause?: string; cleared?: boolean; lineVersion?: string };
+
+export type PressEnterResult =
+  | { ok: true; window: 'main' | 'separate'; before: MessageListSnapshot; lineVersion: string | null }
+  | { ok: false; code: SendActionErrorCode; cause?: string; mayHaveSent: boolean; lineVersion?: string };
+
+export interface SendAction {
+  fillText(title: string, text: string, signal: AbortSignal): Promise<FillTextResult>;
+  pressEnter(title: string, text: string, signal: AbortSignal): Promise<PressEnterResult>;
+}
+
+/** uia-client 自己的失敗中，LineUia 程序可能已經送出 Enter 的那些（程序已啟動，但沒有拿到它的回應）。 */
+const UNCERTAIN_CLIENT_CODES: ReadonlySet<string> = new Set(['uia_client_timeout', 'uia_client_aborted', 'uia_client_bad_response']);
+
+/** 純函式：pressEnter 失敗時，Enter 是否可能已經送出。 */
+export function enterMayHaveSent(cause: string): boolean {
+  return UNCERTAIN_CLIENT_CODES.has(cause);
+}
+
+/** 純函式：set_text 的失敗代碼 → 這個元件的代碼。 */
+export function fillTextCode(cause: string): SendActionErrorCode {
+  if (cause === 'uia_state_draft_present') return 'send_action_draft_present';
+  if (cause === 'uia_text_mismatch' || cause === 'uia_text_set_failed') return 'send_action_text_mismatch';
+  return 'send_action_failed';
+}
+
+/** 純函式：send_enter 的失敗代碼 → 這個元件的代碼。 */
+export function pressEnterCode(cause: string): SendActionErrorCode {
+  if (cause === 'uia_send_input_mismatch') return 'send_action_input_mismatch';
+  if (cause === 'uia_send_focus_failed') return 'send_action_focus_failed';
+  return 'send_action_failed';
+}
+
+function versionOf(response: UiaResponse): string | undefined {
+  return typeof response.version === 'string' ? response.version : undefined;
+}
+
+function windowOf(response: UiaResponse): 'main' | 'separate' | null {
+  return response.window === 'main' || response.window === 'separate' ? response.window : null;
+}
+
+export function createSendAction(client: UiaClient, config: SendActionConfig): SendAction {
+  return {
+    async fillText(title, text, signal) {
+      const response = await client.request('set_text', { title, text, timeoutMs: config.fillTimeoutMs, pollMs: config.fillPollMs }, signal);
+      const lineVersion = versionOf(response);
+      const version = lineVersion ? { lineVersion } : {};
+      if (!response.ok) {
+        const cleared = typeof response.cleared === 'boolean' ? { cleared: response.cleared } : {};
+        return { ok: false, code: fillTextCode(response.code), cause: response.code, ...cleared, ...version };
+      }
+      const window = windowOf(response);
+      if (!window) return { ok: false, code: 'send_action_bad_response', ...version };
+      return { ok: true, window, lineVersion: lineVersion ?? null };
+    },
+
+    async pressEnter(title, text, signal) {
+      const response = await client.request('send_enter', { title, text }, signal);
+      const lineVersion = versionOf(response);
+      const version = lineVersion ? { lineVersion } : {};
+      if (!response.ok) {
+        return { ok: false, code: pressEnterCode(response.code), cause: response.code, mayHaveSent: enterMayHaveSent(response.code), ...version };
+      }
+      const window = windowOf(response);
+      const count = response.beforeCount;
+      const last = response.beforeLast;
+      if (!window || typeof count !== 'number' || !Number.isInteger(count) || count < 0 || (last !== null && typeof last !== 'string')) {
+        // LineUia 回了成功：Enter 已經送出，只是回應不完整。
+        return { ok: false, code: 'send_action_bad_response', mayHaveSent: true, ...version };
+      }
+      return { ok: true, window, before: { count, last }, lineVersion: lineVersion ?? null };
+    },
+  };
+}

@@ -14,6 +14,7 @@
       "filterButton": { "chain": "^AllInOneWindow/LcTitleBar/TabBar/LcScrollArea/QWidget/LcWidget/TabButton/LcCheckBox$" },
       "filterAllName": "全部",
       "draftInput": { "chain": "^AllInOneWindow/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/AutoSuggestTextArea$" },
+      "inputBox": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/AutoSuggestTextArea$", "controlType": "Edit" },
       "chatKind": { "class": "LcImage", "oneToOne": "撥號", "group": "開始通話" },
       "messageList": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView$" },
       "messageItem": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView/_$", "controlType": "Text" },

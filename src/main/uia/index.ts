@@ -9,3 +9,10 @@ export { collectPlainTexts, decideByContent, expectedMessageNames, formatDateLab
   recentTextMessages, verifyMessages } from './chat-content.js';
 export type { ChatContentExpectation, ChatContentFormat, ContentDecision, ExpectedMessage, ParsedPreview, PreviewExpectation, SameNameChat,
   StoredMessage } from './chat-content.js';
+// T5.3：狀態檢查、文字輸入＋送出動作、結果檢查（F3〈元件拆分〉），由系統組合。
+export { createStateChecker, STATE_CHECK_ERROR_CODES, stateCheckCode } from './state-check.js';
+export type { StateChecker, StateCheckErrorCode, StateCheckResult } from './state-check.js';
+export { createSendAction, enterMayHaveSent, fillTextCode, pressEnterCode, SEND_ACTION_ERROR_CODES } from './send-action.js';
+export type { FillTextResult, MessageListSnapshot, PressEnterResult, SendAction, SendActionConfig, SendActionErrorCode } from './send-action.js';
+export { createResultChecker, RESULT_CHECK_ERROR_CODES, SEND_RESULTS } from './result-check.js';
+export type { ResultChecker, ResultCheckConfig, ResultCheckErrorCode, ResultCheckResult, SendResult } from './result-check.js';
