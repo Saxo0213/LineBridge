@@ -8,7 +8,12 @@ files:
   - package.json
 asar: true
 extraResources:
-  # bridge.exe、LineUia.exe、SQLite3MC DLL（建置產物，不進版控）
+  # F1 reader：ExternalReaderBridge.exe、controller.mjs、sqlite3mc_x64.dll、manifest.json（建置產物，不進版控；資料夾內只能有這四個檔）
+  - from: resources/js-external-reader/v1
+    to: js-external-reader/v1
+    filter:
+      - '**/*'
+  # LineUia.exe（F3，建置產物，不進版控）
   - from: resources/bin
     to: bin
     filter:

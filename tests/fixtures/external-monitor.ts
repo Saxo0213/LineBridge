@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import type { NativeSourceEnvelope } from '../../src/shared/contracts/native-source.ts';
 import type { ExternalObservation } from '../../src/main/db/repositories/external-monitor.ts';
+import type { ImportRow } from '../../src/main/bridge/protocol.ts';
 
 type PlainField = string | number | Buffer | null;
 
@@ -75,6 +76,30 @@ export function nativeObservation(options: NativeTextOptions): ExternalObservati
       _contentMetadata: options.metadata === undefined || options.metadata === null ? null : JSON.stringify(options.metadata),
     }),
     ...options.extra,
+  };
+}
+
+/** A fake native reader row (ImportRow), shaped like the bridge's page rows; same ids and envelope as nativeObservation. */
+export function fakeImportRow(n: number, text: string | null, extra: Partial<ImportRow> = {}): ImportRow {
+  const id = fakeMessageId(n);
+  const createdTime = FAKE_BASE_TIME + n * 1000;
+  return {
+    observationId: `official-line-db:${id}`,
+    canonicalMessageId: null,
+    nativeConversationKind: 'group',
+    nativeConversationId: FAKE_GROUP_CHAT,
+    nativeMessageId: id,
+    chatType: 'group',
+    chatId: FAKE_GROUP_CHAT,
+    senderId: FAKE_SENDER,
+    kind: 'text',
+    createdTime: String(createdTime),
+    text,
+    readonlyForSending: false,
+    nativeContentType: 0,
+    nativePayload: { ...plainEnvelope({ _id: id, _chatId: FAKE_GROUP_CHAT, _from: FAKE_SENDER, _text: text, _contentType: 0,
+      _createdTime: createdTime, _contentMetadata: null }), table: '_message' },
+    ...extra,
   };
 }
 

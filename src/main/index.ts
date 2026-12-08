@@ -5,9 +5,9 @@ import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
-import { openDatabase } from './db/connection.js';
-import { migrate } from './db/migrate.js';
-import type { DatabaseSync } from './db/sqlite.js';
+import { ExternalMonitorRepository, MetaRepository, migrate, openDatabase, type DatabaseSync } from './db/index.js';
+import { createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason, mainExternalSourceProbeAdmission,
+  OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime, type OfficialSnapshotImporter } from './bridge/index.js';
 
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -19,6 +19,7 @@ const logger = createLogger(paths.logsDir);
 let settings: AppSettings = readSettings(paths.settingsFile);
 
 let database: DatabaseSync | null = null;
+let officialSync: ExternalMonitorRuntime | null = null;
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
@@ -148,6 +149,46 @@ function openAppDatabase(): DatabaseSync | null {
   }
 }
 
+/**
+ * F1 同步的組裝（LINEJS main.ts 約第 292–320 行的 importer／build trust 建立，加上 facade 啟動時的匯入或監控）。
+ * 只記錄原因碼與進度階段，不記錄任何訊息內容。
+ */
+async function startOfficialSync(db: DatabaseSync): Promise<void> {
+  const meta = new MetaRepository(db);
+  const buildTrust = new OfficialBuildTrustService({
+    read: () => Promise.resolve(meta.getOfficialBuildTrust()),
+    write: (state) => Promise.resolve(meta.setOfficialBuildTrust(state)),
+  });
+  const createImporter = (): Promise<OfficialSnapshotImporter> => createJsOfficialSnapshotImporter({ packaged: app.isPackaged,
+    appPath: app.getAppPath(), resourcesPath: process.resourcesPath, localAppData: process.env['LOCALAPPDATA'],
+    admission: mainExternalSourceProbeAdmission, buildTrust });
+  let importer: OfficialSnapshotImporter | undefined;
+  let importerFailure: ReturnType<typeof externalMonitorBootstrapReason> | undefined;
+  try {
+    importer = await createImporter();
+  } catch (err) {
+    importerFailure = externalMonitorBootstrapReason(err);
+    logger.warn('sync', 'reader bootstrap failed', { reason: importerFailure ?? null });
+  }
+  let lastStage: string | null = null;
+  officialSync = createExternalMonitorRuntime({
+    externalMonitor: new ExternalMonitorRepository(db),
+    ...(importer ? { officialSnapshotImporter: importer } : {}),
+    ...(importerFailure ? { officialSnapshotImporterFailure: importerFailure } : {}),
+    createOfficialSnapshotImporter: createImporter,
+    onProgress: (progress) => {
+      if (progress.stage === lastStage) return;
+      lastStage = progress.stage;
+      logger.info('sync', 'stage', { stage: progress.stage, committedRows: progress.committedRows, eligibleRows: progress.eligibleRows });
+    },
+    logger,
+  });
+  const started = await startOfficialLineSync(officialSync, meta);
+  // 失敗時 message 是 reader 的原因碼（不含訊息內容）。
+  logger.info('sync', 'start', started.ok ? { ok: true }
+    : { ok: false, code: started.code, reason: started.message.slice(0, 160), retryable: started.retryable });
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -158,9 +199,18 @@ if (!app.requestSingleInstanceLock()) {
   // 視窗都關閉時仍留在系統匣，只有從系統匣選單結束。
   app.on('window-all-closed', () => undefined);
 
-  app.on('will-quit', () => {
-    database?.close();
-    database = null;
+  // 先停止同步（abort 目前的匯入或監控、等它結束），再關閉 DB。
+  let shuttingDown = false;
+  app.on('will-quit', (event) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    event.preventDefault();
+    void (officialSync?.shutdown() ?? Promise.resolve()).catch(() => undefined).finally(() => {
+      officialSync = null;
+      database?.close();
+      database = null;
+      app.quit();
+    });
   });
 
   void app.whenReady().then(() => {
@@ -169,6 +219,11 @@ if (!app.requestSingleInstanceLock()) {
     const locale = resolveLocale();
     mainWindow = createWindow(locale);
     tray = createTray(locale);
+    if (database) {
+      startOfficialSync(database).catch((err: unknown) => {
+        logger.error('sync', 'start failed', { code: (err as Error).message.split(':')[0]?.slice(0, 64) ?? null });
+      });
+    }
   });
 }
 

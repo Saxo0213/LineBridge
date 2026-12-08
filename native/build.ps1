@@ -1,4 +1,4 @@
-# Builds the F1 native bridge (ExternalReaderBridge.exe) and stages the SQLite3MC DLL in resources\bin\.
+# Builds the F1 native bridge (ExternalReaderBridge.exe) and stages the SQLite3MC DLL in resources\js-external-reader\v1\.
 # Compiler arguments are copied from D:\LINEJS\apps\desktop\scripts\build-js-external-reader.mjs (csc part).
 # Build time only; the app never calls csc.exe at runtime (M2 T2.1).
 # ASCII only: Windows PowerShell 5.1 reads BOM-less files as ANSI.
@@ -8,7 +8,9 @@ if (-not [Environment]::Is64BitOperatingSystem) { throw 'The native bridge requi
 
 $nativeRoot = $PSScriptRoot
 $bridgeRoot = Join-Path $nativeRoot 'bridge'
-$outputRoot = Join-Path (Split-Path $nativeRoot -Parent) 'resources\bin'
+# Same layout as LINEJS dist\js-external-reader\v1: exactly ExternalReaderBridge.exe, controller.mjs, sqlite3mc_x64.dll, manifest.json
+# (bridge\resources.ts checks this). controller.mjs and manifest.json are written by native\build-reader.mjs.
+$outputRoot = Join-Path (Split-Path $nativeRoot -Parent) 'resources\js-external-reader\v1'
 
 $systemRoot = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
 $frameworkRoot = Join-Path $systemRoot 'Microsoft.NET\Framework64\v4.0.30319'

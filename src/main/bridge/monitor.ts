@@ -1,0 +1,336 @@
+// 來源：D:\LINEJS\apps\desktop\src\main\connected-facade.ts runDirectMonitor（約第 3293–3405 行）、resumeExternalMonitorOnStartup（約第 3649–3727 行）、
+//   resumeExternalMonitor／facade 的 recordExternalMonitorDiagnostic 包裝（約第 610–680 行）；runLifecycle 來源：D:\LINEJS\apps\desktop\src\main\services\line-service.ts（約第 1841–1846 行，無 signal 版本）
+// （照搬；刪除：accountId／ownMid 帳號查詢與 line_accounts／line_account_sources 選取 SQL（改由呼叫端傳入已選的來源）、
+//   modeRevision 與 fence.expectedModeRevision 檢查（mode_revision 已切除）、requestMonitorDispatch（Agent 回執）、todoJudge.kick（todo）、
+//   queueNewExternalAttachments／queueBridgeIdentityProof（download bridge）、options.audit（LineBridge 沒有 audit 服務）、track／inFlight（改為 owner.task）；
+//   改成 hook：collectNewExternalAttachmentsLocally、sweepRecoveredExternalAttachments（T2.4）、clearMonitorRetry／monitorRetryDelayMs 重設／scheduleMonitorRetry（T2.5）、
+//   options.publish、publishSnapshot（進度改為 onProgress callback）；
+//   LineBridge：ExternalInitialImportState 沒有 sourceIdentityDigest，比對改用呼叫端保存的 sourceIdentityDigest，見「LineBridge：」註解）
+// ensureOfficialSnapshotImporter 來源：同檔約第 621–642 行（照搬；options.audit 改為 logger 只記原因碼）
+/* eslint-disable @typescript-eslint/no-non-null-assertion -- 照搬 LINEJS 原文，保留其非空斷言 */
+import { randomUUID } from 'node:crypto';
+import type { ExternalChangedMessage, ExternalDirectPollInput, ExternalDirectPollResult, ExternalMonitorRepository } from '../db/repositories/external-monitor.js';
+import type { Logger } from '../logger.js';
+import { classifyExternalMonitorFailure, clearExternalMonitorDiagnostic, ExternalMonitorDiagnosticFailure, externalMonitorBootstrapReason, externalMonitorDatabaseFailure,
+  externalMonitorFailureDetail, externalMonitorProgressMessage, recordExternalMonitorDiagnostic as persistExternalMonitorDiagnostic,
+  safeErrorCode, type ExternalMonitorDiagnosticProducer, type ExternalMonitorFailureDetail, type ExternalMonitorFailurePhase } from './external-monitor-diagnostics.js';
+import { importCursor, sameJsonValue, toExternalObservation } from './normalize.js';
+import type { DirectMonitorPage, ImportCursor } from './protocol.js';
+import type { OfficialSnapshotImporter } from './runtime-importer.js';
+
+/** 來源：@line-agent/contracts LineAccountSummary['externalImportProgress']（D:\LINEJS\packages\contracts\src\ipc.ts 約第 401–408 行）。 */
+export type ExternalImportProgress = {
+  stage: 'checking_source' | 'closing_line_window' | 'copying_snapshot' | 'counting_rows' | 'importing_history' | 'syncing' | 'monitoring' | 'complete' | 'failed';
+  copiedBytes: string | null;
+  totalBytes: string | null;
+  committedRows: string;
+  eligibleRows: string | null;
+  message: string | null;
+};
+
+/**
+ * LineBridge：LINEJS 從 line_accounts／line_account_sources 讀出的已選來源（selected_source_id、generation、identity_digest、own_mid）。
+ * 一台機器只有一個帳號，這些值由呼叫端保存（F2：owner MID 存在 meta）。
+ */
+export type ExternalSourceSelection = {
+  ownMid: string;
+  sourceId: string;
+  generation: number;
+  sourceIdentityDigest: string;
+};
+
+/** T2.5：LINEJS facade 的 clearMonitorRetry、monitorRetryDelayMs 重設、scheduleMonitorRetry 呼叫點。 */
+export interface ExternalMonitorRetryHooks {
+  clear(): void;
+  /** LINEJS：每頁 commit 成功後 `monitorRetryDelayMs = MONITOR_RETRY_INITIAL_MS`。 */
+  resetDelay(): void;
+  schedule(code: string | null | undefined): void;
+}
+
+/** T2.4：LINEJS facade 在 page commit 之後呼叫的附件收集。錯誤不得影響監控。 */
+export interface ExternalAttachmentHooks {
+  /** LINEJS collectNewExternalAttachmentsLocally：第一輪完成後、這次 commit 改變的訊息。 */
+  collectNewExternalAttachmentsLocally(changed: readonly ExternalChangedMessage[]): Promise<void>;
+  /** LINEJS sweepRecoveredExternalAttachments：每次監控執行、第一輪完成時一次。 */
+  sweepRecoveredExternalAttachments(signal: AbortSignal): Promise<void>;
+}
+
+export interface ExternalMonitorRuntimeOptions {
+  externalMonitor: ExternalMonitorRepository;
+  /** LINEJS ConnectedFacadeOptions.officialSnapshotImporter：啟動時建立成功的 importer。 */
+  officialSnapshotImporter?: OfficialSnapshotImporter;
+  /** Reason code of a failed reader bootstrap. Used only when `officialSnapshotImporter` is missing. */
+  officialSnapshotImporterFailure?: ExternalMonitorFailureDetail;
+  /** Creates the importer again when the bootstrap failed. The runtime calls it at most once for each start. */
+  createOfficialSnapshotImporter?: () => Promise<OfficialSnapshotImporter>;
+  externalMonitorDiagnosticPath?: string;
+  /** LINEJS externalImportProgress.set + publishSnapshot。 */
+  onProgress?(progress: ExternalImportProgress): void;
+  /** LINEJS options.publish({ type: 'externalMonitorRoundComplete' })：一輪結束且有資料變動。 */
+  onRoundComplete?(): void;
+  attachments?: ExternalAttachmentHooks;
+  retry?: ExternalMonitorRetryHooks;
+  logger?: Logger;
+}
+
+export type ExternalMonitorRuntime = ReturnType<typeof createExternalMonitorRuntime>;
+
+/** Facade 狀態與 runDirectMonitor／resumeExternalMonitorOnStartup。初次匯入（beginExternalImport）在 initial-import.ts。 */
+export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOptions) {
+  const externalMonitor = options.externalMonitor;
+  const state = {
+    closing: false,
+    externalImportOwner: null as { abort: AbortController; task?: Promise<unknown> } | null,
+    externalImportProgress: null as ExternalImportProgress | null,
+    pendingMonitorRefresh: null as { sourceId: string; generation: number; pending: boolean } | null,
+  };
+  /**
+   * The official snapshot importer. A failed bootstrap does not stay for the whole app run: when it is missing at the time of a
+   * start, `ensureOfficialSnapshotImporter` calls the factory once for that start. A success is kept for later calls.
+   */
+  let officialImporter = options.officialSnapshotImporter;
+  let officialImporterFailure = options.officialSnapshotImporterFailure;
+  let officialImporterCreation: Promise<OfficialSnapshotImporter | undefined> | undefined;
+  function ensureOfficialSnapshotImporter(): Promise<OfficialSnapshotImporter | undefined> {
+    if (officialImporter || !options.createOfficialSnapshotImporter) return Promise.resolve(officialImporter);
+    const create = options.createOfficialSnapshotImporter;
+    officialImporterCreation ??= create().then((created) => { officialImporter = created; officialImporterFailure = undefined; return created; },
+      (error: unknown) => {
+        officialImporterFailure = externalMonitorBootstrapReason(error);
+        // LineBridge：LINEJS 寫 options.audit（切除），改寫 logger，只記原因碼。
+        options.logger?.warn('native-reader', 'bootstrap failed', { reason: officialImporterFailure ?? null });
+        return undefined;
+      }).finally(() => { officialImporterCreation = undefined; });
+    return officialImporterCreation;
+  }
+  let lifecycleTail: Promise<unknown> = Promise.resolve();
+  function runLifecycle<T>(operation: () => Promise<T>): Promise<T> {
+    const result = lifecycleTail.then(operation);
+    lifecycleTail = result.catch(() => undefined);
+    return result;
+  }
+  function setExternalImportProgress(progress: ExternalImportProgress): void {
+    state.externalImportProgress = progress;
+    options.onProgress?.(progress);
+  }
+  async function recordExternalMonitorDiagnostic(_errorCode: string | undefined,
+    ...args: Parameters<typeof persistExternalMonitorDiagnostic>): Promise<void> {
+    // LineBridge：LINEJS 先寫 options.audit（切除），再寫本機診斷檔；errorCode 只進 audit，所以這裡不使用。
+    await persistExternalMonitorDiagnostic(args[0], args[1], args[2], args[3], args[4], args[5]);
+  }
+
+  async function runDirectMonitor(input: {
+    ownMid: string; sourceId: string; generation: number;
+    sourceIdentityDigest: string; checkpoint: Record<string, unknown>; signal: AbortSignal;
+    setProgress(progress: ExternalImportProgress): void;
+  }): Promise<void> {
+    const importer = (await ensureOfficialSnapshotImporter())?.readOfficialMonitor;
+    let readerReady = false;
+    let diagnosticPhase: ExternalMonitorFailurePhase = 'facade_checkpoint_fence';
+    let readinessDiagnosticClear: Promise<void> | undefined;
+    const repository = async <T>(operation: () => T | Promise<T>): Promise<T> => {
+      try { return await operation(); } catch (error) {
+        const failure = externalMonitorDatabaseFailure(error, readerReady ? 'runtime' : 'startup');
+        throw new ExternalMonitorDiagnosticFailure(failure.code, failure.stage, failure.detail, diagnosticPhase, failure.errorCode);
+      }
+    };
+    if (!importer) throw new ExternalMonitorDiagnosticFailure('external_monitor_reader_startup_failed', 'startup',
+      officialImporterFailure, 'reader_resource_verification');
+    const committer: Pick<ExternalMonitorRepository, 'commitDirectPoll'> = externalMonitor;
+    let checkpoint = input.checkpoint;
+    // The first complete native polling round establishes the monitor high-water mark.
+    // Pages within that round remain archive-only, even when the reader paginates.
+    let firstMonitorRoundComplete = false;
+    const initialState = await repository(() => externalMonitor.getInitialImportState({ sourceId: input.sourceId,
+      generation: input.generation, signal: input.signal }));
+    // LineBridge：checkpoint 沒有 sourceIdentityDigest；來源身分由呼叫端保存的 input.sourceIdentityDigest 交給 reader 驗證。
+    if (!initialState?.initialImportComplete) {
+      throw new ExternalMonitorDiagnosticFailure('external_monitor_checkpoint_changed', 'startup', undefined, 'facade_checkpoint_fence');
+    }
+    input.setProgress({ stage: 'monitoring', copiedBytes: null, totalBytes: null,
+      committedRows: initialState.committedCount, eligibleRows: initialState.eligibleCount, message: null });
+    if (!state.pendingMonitorRefresh
+      || state.pendingMonitorRefresh.sourceId !== input.sourceId || state.pendingMonitorRefresh.generation !== input.generation) {
+      state.pendingMonitorRefresh = { sourceId: input.sourceId, generation: input.generation, pending: false };
+    }
+    const pendingMonitorRefresh = state.pendingMonitorRefresh;
+    try { await importer({
+      expectedMid: input.ownMid, sourceIdentityDigest: input.sourceIdentityDigest,
+      cursor: importCursor(checkpoint) as ImportCursor | null, signal: input.signal,
+      onPhase: (phase) => { diagnosticPhase = phase; },
+      onReady: () => {
+        if (input.signal.aborted) return;
+        readerReady = true;
+        readinessDiagnosticClear = clearExternalMonitorDiagnostic(options.externalMonitorDiagnosticPath);
+      },
+      onProgress: () => {
+        input.setProgress({ stage: 'monitoring', copiedBytes: null, totalBytes: null,
+          committedRows: initialState.committedCount, eligibleRows: initialState.eligibleCount, message: null });
+      },
+      onDirectoryPage: async (page, callbackSignal) => {
+        diagnosticPhase = 'directory_callback_ack';
+        const signal = callbackSignal ?? input.signal;
+        if (signal.aborted) throw new Error('Direct LINE monitoring cancelled.');
+        const stored = await repository(() => externalMonitor.storeNativeDirectoryPage({ sourceId: input.sourceId,
+          generation: input.generation, rows: page.rows, signal }));
+        // A changed name must reach the open window even when no message arrives.
+        if (stored.contactsChanged > 0 || stored.conversationsChanged > 0) pendingMonitorRefresh.pending = true;
+      },
+      onPage: async (page, callbackSignal) => {
+        diagnosticPhase = 'first_poll_callback_ack';
+        const signal = callbackSignal ?? input.signal;
+        if (signal.aborted) throw new Error('Direct LINE monitoring cancelled.');
+        if (page.rows.length > 100 || page.tailRows.length > 50 || (page.rows.length > 0 && !page.lastCursor)) {
+          throw new Error('Direct LINE source page is malformed.');
+        }
+        const fence = await repository(() => externalMonitor.readBatchFence({ sourceId: input.sourceId,
+          generation: input.generation, signal }));
+        if (!sameJsonValue(fence.expectedCheckpoint, checkpoint)) {
+          throw new Error('Direct LINE source checkpoint or authority changed.');
+        }
+        if (signal.aborted) throw new Error('Direct LINE monitoring cancelled.');
+        const poll = directPollInput({ sourceId: input.sourceId, generation: input.generation,
+          expectedCheckpoint: fence.expectedCheckpoint, checkpoint, batchId: `direct-${randomUUID()}`, page, signal });
+        const dispatchEligible = firstMonitorRoundComplete;
+        const committed: ExternalDirectPollResult = await repository(() => committer.commitDirectPoll(poll));
+        options.retry?.resetDelay();
+        // Only after the first full round (not the backlog) and only for rows that this commit changed.
+        if (dispatchEligible && !committed.replayed) {
+          if (options.attachments) void options.attachments.collectNewExternalAttachmentsLocally(committed.changedMessages).catch(() => undefined);
+        }
+        // The repository commits this cursor atomically with the page. Advance
+        // the local predecessor only after that transaction resolves.
+        checkpoint = poll.cursor;
+        if (!page.hasMore) {
+          // One time for each monitor run: the backlog of the first round gets its verification now.
+          if (!firstMonitorRoundComplete && options.attachments) void options.attachments.sweepRecoveredExternalAttachments(input.signal).catch(() => undefined);
+          firstMonitorRoundComplete = true;
+        }
+        if (!committed.replayed && committed.changedMessages.length > 0) pendingMonitorRefresh.pending = true;
+        if (!committed.replayed && committed.unreadChanged > 0) pendingMonitorRefresh.pending = true;
+        if (!page.hasMore && pendingMonitorRefresh.pending) {
+          options.onRoundComplete?.();
+          pendingMonitorRefresh.pending = false;
+        }
+        return importCursor(checkpoint);
+      },
+    }); } catch (error) {
+      await readinessDiagnosticClear;
+      const stage = readerReady ? 'runtime' : 'startup';
+      const phase = error instanceof ExternalMonitorDiagnosticFailure && error.phase ? error.phase : diagnosticPhase;
+      throw new ExternalMonitorDiagnosticFailure(classifyExternalMonitorFailure(error, stage), stage, externalMonitorFailureDetail(error), phase,
+        error instanceof ExternalMonitorDiagnosticFailure ? error.errorCode : safeErrorCode(error));
+    }
+  }
+
+  /** Shared by the startup resume and the retry timer. A failure schedules the next retry. */
+  function resumeExternalMonitor(selected: ExternalSourceSelection | null, producer: ExternalMonitorDiagnosticProducer): Promise<void> {
+    return resumeExternalMonitorOnStartup(selected, producer)
+      .catch((error: unknown) => {
+        const stage = error instanceof ExternalMonitorDiagnosticFailure ? error.stage : 'startup';
+        const code = classifyExternalMonitorFailure(error, stage);
+        void recordExternalMonitorDiagnostic(error instanceof ExternalMonitorDiagnosticFailure ? error.errorCode : safeErrorCode(error),
+          options.externalMonitorDiagnosticPath, stage, code, externalMonitorFailureDetail(error),
+          error instanceof ExternalMonitorDiagnosticFailure ? error.phase : 'facade_startup_selection', producer);
+        options.logger?.warn('external-monitor', producer === 'auto_retry' ? 'retry failed' : 'startup resume failed', { code });
+        options.retry?.schedule(code);
+      });
+  }
+
+  async function resumeExternalMonitorOnStartup(selected: ExternalSourceSelection | null,
+    producer: ExternalMonitorDiagnosticProducer = 'startup_resume'): Promise<void> {
+    if (!officialImporter?.readOfficialMonitor) return;
+    await runLifecycle(async () => {
+    if (state.closing || state.externalImportOwner) return;
+    // LineBridge：LINEJS 在這裡用 SQL 選出唯一的 PRIMARY_ADMIN 帳號與其已選來源；改由呼叫端傳入 selected。
+    if (!selected) return;
+    const candidate = selected;
+    const generation = Number(candidate.generation);
+    if (!Number.isSafeInteger(generation) || generation < 1) return;
+    let initialState: ReturnType<ExternalMonitorRepository['getInitialImportState']>;
+    try {
+      initialState = externalMonitor.getInitialImportState({ sourceId: candidate.sourceId, generation });
+    } catch (error) {
+      const diagnostic = externalMonitorDatabaseFailure(error, 'startup');
+      await recordExternalMonitorDiagnostic(diagnostic.errorCode, options.externalMonitorDiagnosticPath, diagnostic.stage, diagnostic.code,
+        undefined, 'facade_checkpoint_fence', producer);
+      setExternalImportProgress({ stage: 'failed', copiedBytes: null, totalBytes: null,
+        committedRows: '0', eligibleRows: null, message: diagnostic.code });
+      options.retry?.schedule(diagnostic.code);
+      return;
+    }
+    // LineBridge：checkpoint 沒有 sourceIdentityDigest，只檢查初次匯入已完成。
+    if (state.closing || state.externalImportOwner || !initialState?.initialImportComplete) return;
+    const resumedState = initialState;
+    const abort = new AbortController();
+    const owner: { abort: AbortController; task?: Promise<unknown> } = { abort };
+    state.externalImportOwner = owner;
+    const setProgress = (progress: ExternalImportProgress) => {
+      setExternalImportProgress(progress);
+    };
+    setProgress({ stage: 'monitoring', copiedBytes: null, totalBytes: null,
+      committedRows: resumedState.committedCount, eligibleRows: resumedState.eligibleCount, message: null });
+    const task = (async () => {
+      try {
+        let fence: ReturnType<ExternalMonitorRepository['readBatchFence']>;
+        try {
+          fence = externalMonitor.readBatchFence({ sourceId: candidate.sourceId,
+            generation, signal: abort.signal });
+        } catch (error) {
+          const failure = externalMonitorDatabaseFailure(error, 'startup');
+          throw new ExternalMonitorDiagnosticFailure(failure.code, failure.stage, failure.detail, 'facade_checkpoint_fence', failure.errorCode);
+        }
+        await runDirectMonitor({ ownMid: candidate.ownMid, sourceId: candidate.sourceId,
+          generation, sourceIdentityDigest: candidate.sourceIdentityDigest, checkpoint: fence.expectedCheckpoint ?? {}, signal: abort.signal, setProgress });
+      } catch (error) {
+        const failureStage = error instanceof ExternalMonitorDiagnosticFailure ? error.stage : 'startup';
+        const failureCode = abort.signal.aborted ? null : classifyExternalMonitorFailure(error, failureStage);
+        if (failureCode) await recordExternalMonitorDiagnostic(error instanceof ExternalMonitorDiagnosticFailure ? error.errorCode : safeErrorCode(error),
+          options.externalMonitorDiagnosticPath, failureStage, failureCode,
+          externalMonitorFailureDetail(error), error instanceof ExternalMonitorDiagnosticFailure ? error.phase : undefined, producer);
+        options.retry?.schedule(failureCode);
+        setProgress({ stage: abort.signal.aborted ? 'complete' : 'failed', copiedBytes: null, totalBytes: null,
+          committedRows: resumedState.committedCount, eligibleRows: resumedState.eligibleCount,
+          message: abort.signal.aborted || !failureCode ? 'External monitoring paused.'
+            : externalMonitorProgressMessage(failureCode, externalMonitorFailureDetail(error)) });
+      } finally {
+        if (state.externalImportOwner?.abort === abort) state.externalImportOwner = null;
+      }
+    })();
+    owner.task = task;
+    void task.catch(() => undefined);
+    });
+  }
+
+  /** LINEJS facade shutdown() 中與外部監控有關的部分：closing、clearMonitorRetry、abort 目前的匯入／監控。 */
+  async function shutdown(): Promise<void> {
+    state.closing = true;
+    options.retry?.clear();
+    const owner = state.externalImportOwner;
+    owner?.abort.abort();
+    await owner?.task?.catch(() => undefined);
+  }
+
+  return { state, options, runLifecycle, setExternalImportProgress, recordExternalMonitorDiagnostic, ensureOfficialSnapshotImporter,
+    officialImporter: () => officialImporter,
+    runDirectMonitor, resumeExternalMonitor, resumeExternalMonitorOnStartup, shutdown };
+}
+
+/**
+ * LINEJS runDirectMonitor onPage 內建立 `poll: ExternalDirectPollInput` 的那一段（照搬；只抽成函式供資料測試）。
+ * forward／tail rows 轉成 observation，tailWindow／unreadCounts 原樣複製，沒有新資料時 cursor 沿用目前 checkpoint。
+ */
+export function directPollInput(input: { sourceId: string; generation: number; expectedCheckpoint: Record<string, unknown> | null;
+  checkpoint: Record<string, unknown>; batchId: string; page: DirectMonitorPage; signal?: AbortSignal }): ExternalDirectPollInput {
+  const page = input.page;
+  const nextCursor = page.rows.length ? page.lastCursor! : importCursor(input.checkpoint);
+  return { sourceId: input.sourceId,
+    generation: input.generation,
+    expectedCheckpoint: input.expectedCheckpoint, batchId: input.batchId,
+    cursor: nextCursor ?? {}, forwardObservations: page.rows.map(toExternalObservation),
+    tailObservations: page.tailRows.map(toExternalObservation),
+    ...(page.tailWindow === undefined ? {} : { tailWindow: { upper: page.tailWindow.upper, lower: page.tailWindow.lower,
+      ids: [...page.tailWindow.ids] } }),
+    ...(page.unreadCounts === undefined ? {} : { unreadCounts: { entries: page.unreadCounts.entries.map(([id, n]): [string, number] => [id, n]) } }),
+    ...(input.signal === undefined ? {} : { signal: input.signal }) };
+}
