@@ -12,7 +12,7 @@
 //   find_chat {title}                            聊天清單中第一欄等於 title 的所有候選
 //   open_chat {index, title, timeoutMs?, pollMs?} 重新列舉、核對候選後 Invoke，再確認目前聊天室標題
 //   current_title                                目前開著的聊天室標題（主視窗與個別視窗 ChatWindow）
-// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、error_codes
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、decide_line、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
 // T5.1 限制：不送出、不碰輸入框、不開選單、不切分頁。唯一的 Invoke 對象是聊天清單項目
@@ -376,6 +376,20 @@ internal static class LineUia {
       codes["codes"] = ErrorCodes;
       return codes;
     }
+    if (command == "decide_line") {
+      // versions：每個 LINE 程序讀到的版本字串，讀不到的寫 null。
+      object raw;
+      object[] items = request.TryGetValue("versions", out raw) ? raw as object[] : null;
+      if (items == null || items.Length > 64) throw new UiaFailure("uia_argument_invalid").With("argument", "versions");
+      var perProcess = new List<string>();
+      foreach (object item in items) {
+        if (item != null && !(item is string)) throw new UiaFailure("uia_argument_invalid").With("argument", "versions");
+        perProcess.Add(item as string);
+      }
+      Dictionary<string, object> decided = Ok();
+      decided["version"] = DecideLineVersion(perProcess);
+      return decided;
+    }
     if (command != "check_version" && command != "parse_chat_item" && command != "match_title") throw new UiaFailure("uia_command_unknown");
     RequireWhitelist(whitelist, whitelistError);
     string version = RequireString(request, "version", 64);
@@ -499,18 +513,28 @@ internal static class LineUia {
     Process[] processes = Process.GetProcessesByName(processName);
     if (processes.Length == 0) throw new UiaFailure("uia_line_not_running");
     var line = new LineProcess();
-    var versions = new SortedSet<string>(StringComparer.Ordinal);
+    var perProcess = new List<string>();
     foreach (Process p in processes) {
       using (p) {
         line.ProcessIds.Add(p.Id);
-        string v = ReadFileVersion(p.Id);
-        if (v != null) versions.Add(v);
+        perProcess.Add(ReadFileVersion(p.Id));
       }
     }
-    if (versions.Count == 0) throw new UiaFailure("uia_line_version_unreadable");
-    if (versions.Count > 1) throw new UiaFailure("uia_line_version_ambiguous").With("versions", new List<string>(versions));
-    line.Version = versions.Min;
+    line.Version = DecideLineVersion(perProcess);
     return line;
+  }
+
+  // 純函式：每個 LINE 程序讀到的版本（讀不到為 null）→ 共同版本。T5.1 審查第 3 項：任何一個程序讀不到版本就拒絕，
+  // 不能因為其他程序的版本在白名單內，就操作版本未確認的 PID 的視窗。
+  internal static string DecideLineVersion(IList<string> perProcess) {
+    if (perProcess.Count == 0) throw new UiaFailure("uia_line_not_running");
+    var versions = new SortedSet<string>(StringComparer.Ordinal);
+    foreach (string v in perProcess) {
+      if (v == null) throw new UiaFailure("uia_line_version_unreadable");
+      versions.Add(v);
+    }
+    if (versions.Count > 1) throw new UiaFailure("uia_line_version_ambiguous").With("versions", new List<string>(versions));
+    return versions.Min;
   }
 
   // LINE.exe 的檔案版本（和 check.ps1 的 VersionInfo.FileVersion 相同，例如 26.6.0.4004）。不回傳路徑（含使用者名稱）。

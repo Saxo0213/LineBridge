@@ -84,6 +84,44 @@ describe('version whitelist decision', () => {
   });
 });
 
+describe('LINE process version decision', () => {
+  it('returns the shared version when every LINE process has the same readable version', () => {
+    expect(pure([{ command: 'decide_line', versions: [MEASURED_VERSION, MEASURED_VERSION] }])).toEqual([
+      { ok: true, version: MEASURED_VERSION },
+    ]);
+  });
+
+  it('refuses when any LINE process version is unreadable, even if the others are whitelisted', () => {
+    const responses = pure([
+      { command: 'decide_line', versions: [MEASURED_VERSION, null] },
+      { command: 'decide_line', versions: [null] },
+    ]);
+    expect(responses).toEqual([
+      { ok: false, code: 'uia_line_version_unreadable' },
+      { ok: false, code: 'uia_line_version_unreadable' },
+    ]);
+  });
+
+  it('refuses different versions and lists them', () => {
+    expect(pure([{ command: 'decide_line', versions: [UNKNOWN_VERSION, MEASURED_VERSION] }])).toEqual([
+      { ok: false, code: 'uia_line_version_ambiguous', versions: [MEASURED_VERSION, UNKNOWN_VERSION].sort() },
+    ]);
+  });
+
+  it('reports no LINE process, and rejects a malformed versions list', () => {
+    const responses = pure([
+      { command: 'decide_line', versions: [] },
+      { command: 'decide_line' },
+      { command: 'decide_line', versions: [1] },
+    ]);
+    expect(responses).toEqual([
+      { ok: false, code: 'uia_line_not_running' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'versions' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'versions' },
+    ]);
+  });
+});
+
 describe('chat list item name parsing', () => {
   for (const c of CHAT_ITEM_CASES) {
     it(c.label, () => {
