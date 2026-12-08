@@ -4,9 +4,16 @@ import { describe, expect, it } from 'vitest';
 import { createEventBus, listenerCauseOf, type DashboardEvent } from '../../src/main/events/index.ts';
 import { dashboardEventForRenderer, forwardDashboardEvents } from '../../src/main/ipc/index.ts';
 import { IPC_CHANNELS } from '../../src/shared/ipc-contract.ts';
-import { INITIAL_DASHBOARD_EVENT_STATE, reduceDashboardEvent } from '../../src/renderer/hooks/useDashboardEvents.ts';
-import { INITIAL_SYNC_SNAPSHOT } from '../../src/shared/dashboard-sync.ts';
-import { FAKE_DASHBOARD_EVENTS, FAKE_PENDING_B, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS } from '../fixtures/dashboard.ts';
+import { INITIAL_DASHBOARD_EVENT_STATE, reduceDashboardEvent, type DashboardAction } from '../../src/renderer/hooks/useDashboardEvents.ts';
+import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../../src/shared/dashboard-sync.ts';
+import { FAKE_DASHBOARD_EVENTS, FAKE_NEW_POLL, FAKE_NEW_STATUS, FAKE_OLD_POLL, FAKE_OLD_STATUS, FAKE_PENDING_B,
+  FAKE_SYNC_SNAPSHOT_AFTER_EVENTS } from '../fixtures/dashboard.ts';
+
+/** 所有排列（到達順序）。 */
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]];
+  return items.flatMap((item, index) => permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]));
+}
 
 describe('event bus', () => {
   it('gives every subscriber the emitted events, and none after it unsubscribes', () => {
@@ -61,37 +68,31 @@ describe('dashboard IPC', () => {
 
 describe('dashboard state in the renderer', () => {
   it('keeps the latest sync status, poll time and progress, the round time, the pending sends still waiting, and counts send_log rows', () => {
-    const afterSnapshot = reduceDashboardEvent(INITIAL_DASHBOARD_EVENT_STATE, { type: 'syncSnapshot', snapshot: INITIAL_SYNC_SNAPSHOT });
-    expect(FAKE_DASHBOARD_EVENTS.reduce(reduceDashboardEvent, afterSnapshot)).toEqual({
+    expect(FAKE_DASHBOARD_EVENTS.reduce(reduceDashboardEvent, INITIAL_DASHBOARD_EVENT_STATE)).toEqual({
       sync: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS,
       lastRoundAt: '2026-12-08T01:00:05.000Z',
       pending: [FAKE_PENDING_B],
       sendLogVersion: 2,
-      syncReplay: null,
     });
   });
 
   it('uses the snapshot read when the window opens when no sync event came before it', () => {
     const state = reduceDashboardEvent(INITIAL_DASHBOARD_EVENT_STATE, { type: 'syncSnapshot', snapshot: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS });
-    expect(state).toEqual({ ...INITIAL_DASHBOARD_EVENT_STATE, sync: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS, syncReplay: null });
+    expect(state).toEqual({ ...INITIAL_DASHBOARD_EVENT_STATE, sync: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS });
   });
 
-  it('keeps a newer event when an older snapshot arrives after it, and applies later events after the snapshot', () => {
-    const schemaChanged: DashboardEvent = { type: 'syncStatus', state: 'schema_changed', code: 'source_schema_unsupported', retryInMs: null };
-    const olderSnapshot = { ...FAKE_SYNC_SNAPSHOT_AFTER_EVENTS, status: { state: 'monitoring' as const, code: null, retryInMs: null } };
-    const polled: DashboardEvent = { type: 'syncPolled', at: '2026-12-08T02:00:00.000Z' };
-    const state = [schemaChanged, { type: 'syncSnapshot', snapshot: olderSnapshot } as const, polled]
-      .reduce(reduceDashboardEvent, INITIAL_DASHBOARD_EVENT_STATE);
-    expect(state.sync).toEqual({ ...FAKE_SYNC_SNAPSHOT_AFTER_EVENTS,
-      status: { state: 'schema_changed', code: 'source_schema_unsupported', retryInMs: null }, lastPollAt: '2026-12-08T02:00:00.000Z' });
-    expect(state.syncReplay).toBeNull();
-  });
-
-  it('keeps the event values and stops keeping events when the snapshot cannot be read', () => {
-    const polled: DashboardEvent = { type: 'syncPolled', at: '2026-12-08T02:00:00.000Z' };
-    const state = [polled, { type: 'syncSnapshotFailed' } as const].reduce(reduceDashboardEvent, INITIAL_DASHBOARD_EVENT_STATE);
-    expect(state).toEqual({ ...INITIAL_DASHBOARD_EVENT_STATE, sync: { ...INITIAL_SYNC_SNAPSHOT, lastPollAt: '2026-12-08T02:00:00.000Z' },
-      syncReplay: null });
+  it('ends with the newest values whatever order the events and the snapshots arrive in', () => {
+    const olderSnapshot = [FAKE_OLD_POLL, FAKE_OLD_STATUS].reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT);
+    const newerSnapshot = [FAKE_NEW_POLL, FAKE_NEW_STATUS].reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT);
+    const actions: DashboardAction[] = [FAKE_OLD_POLL, FAKE_NEW_POLL, FAKE_OLD_STATUS, FAKE_NEW_STATUS,
+      { type: 'syncSnapshot', snapshot: olderSnapshot }, { type: 'syncSnapshot', snapshot: newerSnapshot }];
+    const results = new Set(permutations(actions).map((order) => JSON.stringify(order.reduce(reduceDashboardEvent, INITIAL_DASHBOARD_EVENT_STATE).sync)));
+    expect([...results].map((value) => JSON.parse(value) as unknown)).toEqual([{
+      status: { state: 'schema_changed', code: 'source_schema_unsupported', retryInMs: null },
+      lastPollAt: '2026-12-08T02:00:00.000Z',
+      progress: null,
+      versions: { status: 13, lastPollAt: 11, progress: 0 },
+    }]);
   });
 
   it('keeps one card when the same pending send is created twice', () => {

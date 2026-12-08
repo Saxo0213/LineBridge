@@ -174,6 +174,9 @@ let quitting = false;
  */
 const eventBus: EventBus = createEventBus({ onListenerError: ({ code, type, cause }) => logger.warn('events', 'failed', { code, type, cause }) });
 
+/** T4.3：同步事件的序號（renderer 依它判斷事件與快照的新舊）。 */
+let syncSeq = 0;
+const nextSyncSeq = (): number => ++syncSeq;
 /** T4.3：同步狀態的最新值（視窗開啟時由 dashboard:getSyncSnapshot 讀取）。同步開始前就訂閱。 */
 let syncSnapshot: DashboardSyncSnapshot = INITIAL_SYNC_SNAPSHOT;
 eventBus.subscribe((event) => { syncSnapshot = reduceSyncSnapshot(syncSnapshot, event); });
@@ -358,7 +361,7 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     // syncStatus：寫 log（只記狀態與代碼），並發到 event bus（T4.1）。
     onStatus: (status) => {
       logger.info('sync', 'status', { state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });
-      eventBus.emit({ type: 'syncStatus', state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });
+      eventBus.emit({ type: 'syncStatus', seq: nextSyncSeq(), state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });
     },
   });
   syncSupervisor = supervisor;
@@ -378,14 +381,14 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     // T4.1：一輪監控結束而且有資料變動（LINEJS externalMonitorRoundComplete）。
     onRoundComplete: () => eventBus.emit({ type: 'syncRoundComplete', at: new Date().toISOString() }),
     // T4.3：每一輪 poll 結束（F6「最後一次 poll 的時間」）。
-    onPollComplete: () => eventBus.emit({ type: 'syncPolled', at: new Date().toISOString() }),
+    onPollComplete: () => eventBus.emit({ type: 'syncPolled', seq: nextSyncSeq(), at: new Date().toISOString() }),
     onProgress: (progress) => {
       supervisor.observeProgress(progress);
       // T4.3：進度事件只帶階段與數字（不帶 message）；同一階段裡限制頻率。
       const now = Date.now();
       if (!lastProgressEvent || lastProgressEvent.stage !== progress.stage || now - lastProgressEvent.at >= SYNC_PROGRESS_EVENT_INTERVAL_MS) {
         lastProgressEvent = { stage: progress.stage, at: now };
-        eventBus.emit({ type: 'syncProgress', stage: progress.stage, copiedBytes: progress.copiedBytes, totalBytes: progress.totalBytes,
+        eventBus.emit({ type: 'syncProgress', seq: nextSyncSeq(), stage: progress.stage, copiedBytes: progress.copiedBytes, totalBytes: progress.totalBytes,
           committedRows: progress.committedRows, eligibleRows: progress.eligibleRows });
       }
       if (progress.stage === lastStage) return;

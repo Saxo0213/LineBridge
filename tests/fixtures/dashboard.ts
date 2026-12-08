@@ -78,18 +78,18 @@ export const FAKE_PENDING_B = {
 };
 
 export const FAKE_DASHBOARD_EVENTS: DashboardEvent[] = [
-  { type: 'syncStatus', state: 'importing', code: null, retryInMs: null },
-  { type: 'syncProgress', stage: 'copying_snapshot', copiedBytes: '512', totalBytes: '2048', committedRows: '0', eligibleRows: null },
-  { type: 'syncProgress', stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '300', eligibleRows: '1200' },
-  { type: 'syncStatus', state: 'retrying', code: 'external_monitor_reader_failed:process_missing', retryInMs: 30_000 },
-  { type: 'syncPolled', at: '2026-12-08T00:59:58.000Z' },
+  { type: 'syncStatus', seq: 1, state: 'importing', code: null, retryInMs: null },
+  { type: 'syncProgress', seq: 2, stage: 'copying_snapshot', copiedBytes: '512', totalBytes: '2048', committedRows: '0', eligibleRows: null },
+  { type: 'syncProgress', seq: 3, stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '300', eligibleRows: '1200' },
+  { type: 'syncStatus', seq: 4, state: 'retrying', code: 'external_monitor_reader_failed:process_missing', retryInMs: 30_000 },
+  { type: 'syncPolled', seq: 5, at: '2026-12-08T00:59:58.000Z' },
   { type: 'syncRoundComplete', at: '2026-12-08T01:00:00.000Z' },
   { type: 'pendingSendCreated', ...FAKE_PENDING_A },
   { type: 'pendingSendCreated', ...FAKE_PENDING_B },
   { type: 'pendingSendResolved', id: 'fake-pending-a', state: 'approved' },
   { type: 'sendLogAppended', id: 41, state: 'queued' },
   { type: 'sendLogAppended', id: 42, state: 'sent' },
-  { type: 'syncPolled', at: '2026-12-08T01:00:04.000Z' },
+  { type: 'syncPolled', seq: 6, at: '2026-12-08T01:00:04.000Z' },
   { type: 'syncRoundComplete', at: '2026-12-08T01:00:05.000Z' },
 ];
 
@@ -98,4 +98,12 @@ export const FAKE_SYNC_SNAPSHOT_AFTER_EVENTS: DashboardSyncSnapshot = {
   status: { state: 'retrying', code: 'external_monitor_reader_failed:process_missing', retryInMs: 30_000 },
   lastPollAt: '2026-12-08T01:00:04.000Z',
   progress: { stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '300', eligibleRows: '1200' },
+  versions: { status: 4, lastPollAt: 6, progress: 3 },
 };
+
+/** T4.3 到達順序測試：較舊（seq 小）與較新（seq 大）的同步事件，以及只含其中一方的快照。 */
+export const FAKE_OLD_POLL = { type: 'syncPolled', seq: 10, at: '2026-12-08T01:00:00.000Z' } as const satisfies DashboardEvent;
+export const FAKE_NEW_POLL = { type: 'syncPolled', seq: 11, at: '2026-12-08T02:00:00.000Z' } as const satisfies DashboardEvent;
+export const FAKE_OLD_STATUS = { type: 'syncStatus', seq: 12, state: 'monitoring', code: null, retryInMs: null } as const satisfies DashboardEvent;
+export const FAKE_NEW_STATUS = { type: 'syncStatus', seq: 13, state: 'schema_changed', code: 'source_schema_unsupported',
+  retryInMs: null } as const satisfies DashboardEvent;

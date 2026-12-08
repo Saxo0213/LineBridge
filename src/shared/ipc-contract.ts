@@ -103,6 +103,7 @@ export type DashboardIpcResult<T> = { ok: true; value: T } | { ok: false; code: 
 /**
  * 儀表板事件（T4.1；ARCHITECTURE〈模組依賴方向〉「main 裡的單一 event bus」）。
  * - syncStatus：同步狀態（bridge supervisor 的 SyncStatus；code 是下層代碼，沒有時為 null）。
+ * - syncStatus、syncPolled、syncProgress 的 seq：main 依發出順序給的遞增序號（從 1 開始），用來判斷新舊（DashboardSyncSnapshot.versions）。
  * - syncRoundComplete：一輪監控結束而且有資料變動（儀表板收到後重新讀取聊天室列表）。
  * - syncPolled：一輪監控結束，不管有沒有資料變動（F6「最後一次 poll 的時間」）。
  * - syncProgress：匯入或監控的進度（F6「初次匯入進度」）；只有階段與數字，沒有訊息內容。
@@ -131,12 +132,16 @@ export interface DashboardSyncProgress {
   eligibleRows: string | null;
 }
 
-/** 同步狀態區塊的資料：main 依事件保存最新值，視窗開啟時讀一次，之後由事件更新。 */
+/**
+ * 同步狀態區塊的資料：main 依事件保存最新值，視窗開啟時讀一次，之後由事件更新。
+ * versions 是各欄位最後一次更新所用事件的 seq（沒有更新過為 0）：快照與事件到達的順序不固定，一律取 seq 較大的值。
+ */
 export interface DashboardSyncSnapshot {
   status: { state: DashboardSyncState; code: string | null; retryInMs: number | null } | null;
   /** 最後一次 poll 結束的時間（ISO）。 */
   lastPollAt: string | null;
   progress: DashboardSyncProgress | null;
+  versions: { status: number; lastPollAt: number; progress: number };
 }
 
 export interface DashboardPendingSend {
@@ -150,10 +155,10 @@ export interface DashboardPendingSend {
 }
 
 export type DashboardEvent =
-  | { type: 'syncStatus'; state: DashboardSyncState; code: string | null; retryInMs: number | null }
+  | { type: 'syncStatus'; seq: number; state: DashboardSyncState; code: string | null; retryInMs: number | null }
   | { type: 'syncRoundComplete'; at: string }
-  | { type: 'syncPolled'; at: string }
-  | ({ type: 'syncProgress' } & DashboardSyncProgress)
+  | { type: 'syncPolled'; seq: number; at: string }
+  | ({ type: 'syncProgress'; seq: number } & DashboardSyncProgress)
   | ({ type: 'pendingSendCreated' } & DashboardPendingSend)
   | { type: 'pendingSendResolved'; id: string; state: 'approved' | 'rejected' | 'expired' | 'failed' }
   | { type: 'sendLogAppended'; id: number; state: string };
