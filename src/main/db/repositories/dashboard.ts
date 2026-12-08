@@ -1,5 +1,5 @@
 // F6 儀表板（T4.2）：聊天室列表與單一聊天室的權限。LineBridge 新寫；聊天室名稱與訊息範圍沿用 message-query.ts 的 SQL。
-// 只讀 conversations、messages、permissions；寫入權限走 PermissionRepository.setLevel。
+// 只讀 conversations、messages、permissions、send_log（T4.3）；寫入權限走 PermissionRepository.setLevel。
 import type { SQLInputValue } from 'node:sqlite';
 import type { ChatType } from '../../../shared/contracts/account.js';
 import type { DatabaseSync } from '../sqlite.js';
@@ -16,6 +16,20 @@ export interface DashboardChatRecord {
   latestMessageAt: number | null;
   /** 設定過的等級；沒有設定過為 null。 */
   level: PermissionLevel | null;
+}
+
+/** 送出紀錄的一列（send_log 加上聊天室名稱，T4.3）。 */
+export interface DashboardSendLogRecord {
+  id: number;
+  chatType: string;
+  chatId: string;
+  /** 空字串表示 LINE 沒有提供名稱，或 DB 裡已沒有這個聊天室。 */
+  title: string;
+  text: string | null;
+  /** 毫秒。 */
+  requestedAt: number;
+  state: string;
+  error: string | null;
 }
 
 type Row = Record<string, unknown>;
@@ -51,6 +65,26 @@ export class DashboardRepository {
     const rows = this.db.prepare(`${SELECT_CHATS_SQL}
       ORDER BY c.unread_count DESC, COALESCE(latest_occurred_at, 0) DESC, c.chat_type ASC, c.chat_id ASC`).all() as Row[];
     return rows.map(toRecord);
+  }
+
+  /** 最近的 `limit` 筆送出紀錄，新到舊（F6：最近 50 筆 send_log）。 */
+  listSendLog(limit: number): DashboardSendLogRecord[] {
+    const rows = this.db.prepare(`SELECT s.id, s.chat_type, s.chat_id, COALESCE(${CONVERSATION_TITLE_SQL}, '') AS title,
+             s.text, s.requested_at, s.state, s.error
+      FROM send_log s
+      LEFT JOIN conversations c ON c.chat_type = s.chat_type AND c.chat_id = s.chat_id
+      ${PEER_CONTACT_JOIN}
+      ORDER BY s.id DESC LIMIT ?`).all(limit) as Row[];
+    return rows.map((row) => ({
+      id: Number(row.id),
+      chatType: String(row.chat_type),
+      chatId: String(row.chat_id),
+      title: typeof row.title === 'string' ? row.title : '',
+      text: typeof row.text === 'string' ? row.text : null,
+      requestedAt: Number(row.requested_at),
+      state: String(row.state),
+      error: typeof row.error === 'string' ? row.error : null,
+    }));
   }
 
   /** 一個聊天室；DB 裡沒有時回 null。 */

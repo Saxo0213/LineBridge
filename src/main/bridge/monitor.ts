@@ -5,7 +5,8 @@
 //   queueNewExternalAttachments／queueBridgeIdentityProof（download bridge）、options.audit（LineBridge 沒有 audit 服務）、track／inFlight（改為 owner.task）；
 //   改成 hook：collectNewExternalAttachmentsLocally、sweepRecoveredExternalAttachments（T2.4）、clearMonitorRetry／monitorRetryDelayMs 重設／scheduleMonitorRetry（T2.5）、
 //   options.publish、publishSnapshot（進度改為 onProgress callback）；
-//   LineBridge：ExternalInitialImportState 沒有 sourceIdentityDigest，比對改用呼叫端保存的 sourceIdentityDigest，見「LineBridge：」註解）
+//   LineBridge：ExternalInitialImportState 沒有 sourceIdentityDigest，比對改用呼叫端保存的 sourceIdentityDigest，見「LineBridge：」註解；
+//   新增 onPollComplete hook（T4.3：每一輪讀完最後一頁時通知，不改變監控邏輯））
 // ensureOfficialSnapshotImporter 來源：同檔約第 621–642 行（照搬；options.audit 改為 logger 只記原因碼）
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- 照搬 LINEJS 原文，保留其非空斷言 */
 import { randomUUID } from 'node:crypto';
@@ -69,6 +70,8 @@ export interface ExternalMonitorRuntimeOptions {
   onProgress?(progress: ExternalImportProgress): void;
   /** LINEJS options.publish({ type: 'externalMonitorRoundComplete' })：一輪結束且有資料變動。 */
   onRoundComplete?(): void;
+  /** LineBridge（T4.3，F6「最後一次 poll 的時間」）：每一輪監控讀完最後一頁時呼叫，不管有沒有資料變動。 */
+  onPollComplete?(): void;
   attachments?: ExternalAttachmentHooks;
   retry?: ExternalMonitorRetryHooks;
   /**
@@ -223,6 +226,8 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
           options.onRoundComplete?.();
           pendingMonitorRefresh.pending = false;
         }
+        // LineBridge（T4.3）：通知失敗不影響監控。
+        if (!page.hasMore) { try { options.onPollComplete?.(); } catch { /* advisory */ } }
         return importCursor(checkpoint);
       },
     }); } catch (error) {

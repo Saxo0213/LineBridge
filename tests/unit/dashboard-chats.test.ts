@@ -1,13 +1,12 @@
 // T4.2 儀表板：聊天室列表的查詢、權限預覽／執行的 IPC、畫面的純函式。只用假資料，只斷言輸入輸出。
 import { afterEach, describe, expect, it } from 'vitest';
-import { DashboardRepository, migrate, openDatabase, PermissionRepository, type DashboardChatRecord,
-  type DatabaseSync } from '../../src/main/db/index.ts';
+import type { DashboardChatRecord, DashboardRepository, DatabaseSync } from '../../src/main/db/index.ts';
 import { createDashboardIpcHandlers, type DashboardStore } from '../../src/main/ipc/index.ts';
 import { DashboardIpcError, unwrapDashboardResult } from '../../src/renderer/api.ts';
 import { chatKey, replaceChat, totalUnread } from '../../src/renderer/components/dashboard-model.ts';
 import type { DashboardChat } from '../../src/shared/ipc-contract.ts';
-import { FAKE_DASHBOARD_CHATS, FAKE_PENDING_A, seedDashboardUnread } from '../fixtures/dashboard.ts';
-import { at, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT, isoAt, seedReadFixture } from '../fixtures/mcp-read.ts';
+import { dashboardDeps, FAKE_DASHBOARD_CHATS, FAKE_PENDING_A, openDashboardFixture } from '../fixtures/dashboard.ts';
+import { at, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT, isoAt } from '../fixtures/mcp-read.ts';
 
 let db: DatabaseSync | null = null;
 afterEach(() => {
@@ -16,19 +15,9 @@ afterEach(() => {
 });
 
 function setup(): { repo: DashboardRepository; store: DashboardStore } {
-  const opened = openDatabase(':memory:');
-  db = opened;
-  migrate(opened);
-  seedReadFixture(opened);
-  seedDashboardUnread(opened);
-  const repo = new DashboardRepository(opened);
-  const permissions = new PermissionRepository(opened);
-  const store: DashboardStore = {
-    listChats: () => repo.listChats(),
-    getChat: (chatType, chatId) => repo.getChat(chatType, chatId),
-    setLevel: (chatType, chatId, level) => permissions.setLevel(chatType, chatId, level),
-  };
-  return { repo, store };
+  const opened = openDashboardFixture();
+  db = opened.db;
+  return opened;
 }
 
 describe('DashboardRepository', () => {
@@ -52,7 +41,7 @@ describe('DashboardRepository', () => {
 describe('createDashboardIpcHandlers', () => {
   it('lists chats with the default level applied', () => {
     const { store } = setup();
-    const result = createDashboardIpcHandlers({ store, listPending: () => [] }).listChats();
+    const result = createDashboardIpcHandlers(dashboardDeps(store)).listChats();
     expect(result.ok && result.value.map((chat) => [chat.chatId, chat.level, chat.levelIsDefault, chat.latestMessageAt])).toEqual([
       [FAKE_COMMUNITY_CHAT, 'read', true, null],
       [FAKE_DIRECT_CHAT, 'read', true, isoAt(6)],
@@ -62,14 +51,14 @@ describe('createDashboardIpcHandlers', () => {
   });
 
   it('returns an empty list without a DB, and the broker pending list as given', () => {
-    const handlers = createDashboardIpcHandlers({ store: null, listPending: () => [FAKE_PENDING_A] });
+    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [FAKE_PENDING_A]));
     expect(handlers.listChats()).toEqual({ ok: true, value: [] });
     expect(handlers.listPending()).toEqual({ ok: true, value: [FAKE_PENDING_A] });
   });
 
   it('previews a change without writing', () => {
     const { repo, store } = setup();
-    const handlers = createDashboardIpcHandlers({ store, listPending: () => [] });
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store));
     expect(handlers.previewPermission({ chatType: 'group', chatId: FAKE_GROUP_CHAT, level: 'confirm' })).toEqual({
       ok: true, value: { chatType: 'group', chatId: FAKE_GROUP_CHAT, title: 'Fake Group', from: 'read', to: 'confirm' } });
     expect(repo.getChat('group', FAKE_GROUP_CHAT)?.level).toBeNull();
@@ -78,7 +67,7 @@ describe('createDashboardIpcHandlers', () => {
   it('applies a confirmed change and returns the updated row', () => {
     const { repo, store } = setup();
     const changes: unknown[] = [];
-    const handlers = createDashboardIpcHandlers({ store, listPending: () => [] }, { onPermissionChanged: (change) => changes.push(change) });
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store), { onPermissionChanged: (change) => changes.push(change) });
     const result = handlers.applyPermission({ chatType: 'group', chatId: FAKE_GROUP_CHAT, from: 'read', to: 'auto' });
     expect(result.ok && [result.value.level, result.value.levelIsDefault]).toEqual(['auto', false]);
     expect(repo.getChat('group', FAKE_GROUP_CHAT)?.level).toBe('auto');
@@ -87,7 +76,7 @@ describe('createDashboardIpcHandlers', () => {
 
   it('does not write when the level changed after the preview', () => {
     const { repo, store } = setup();
-    const handlers = createDashboardIpcHandlers({ store, listPending: () => [] });
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store));
     expect(handlers.applyPermission({ chatType: 'group', chatId: FAKE_HIDDEN_CHAT, from: 'read', to: 'auto' }))
       .toEqual({ ok: false, code: 'dashboard_permission_changed', cause: null });
     expect(repo.getChat('group', FAKE_HIDDEN_CHAT)?.level).toBe('hidden');
@@ -101,7 +90,7 @@ describe('createDashboardIpcHandlers', () => {
   ] as const)('rejects invalid %s input %j', (kind, input, cause) => {
     const { store } = setup();
     const errors: unknown[] = [];
-    const handlers = createDashboardIpcHandlers({ store, listPending: () => [] }, { onError: (code, c) => errors.push([code, c]) });
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store), { onError: (code, c) => errors.push([code, c]) });
     const result = kind === 'preview' ? handlers.previewPermission(input) : handlers.applyPermission(input);
     expect(result).toEqual({ ok: false, code: 'dashboard_invalid_input', cause });
     expect(errors).toEqual([['dashboard_invalid_input', cause]]);
@@ -110,12 +99,12 @@ describe('createDashboardIpcHandlers', () => {
   it('reports a missing chat, a missing DB and a failed write by code', () => {
     const { store } = setup();
     const missing = { chatType: 'direct', chatId: FAKE_GROUP_CHAT, from: 'read', to: 'auto' };
-    expect(createDashboardIpcHandlers({ store, listPending: () => [] }).applyPermission(missing))
+    expect(createDashboardIpcHandlers(dashboardDeps(store)).applyPermission(missing))
       .toEqual({ ok: false, code: 'dashboard_chat_not_found', cause: null });
-    expect(createDashboardIpcHandlers({ store: null, listPending: () => [] }).previewPermission({ ...missing, level: 'read' }))
+    expect(createDashboardIpcHandlers(dashboardDeps(null)).previewPermission({ ...missing, level: 'read' }))
       .toEqual({ ok: false, code: 'dashboard_unavailable', cause: null });
     const failing: DashboardStore = { ...store, setLevel: () => { throw Object.assign(new Error('fake'), { code: 'ERR_SQLITE_ERROR' }); } };
-    expect(createDashboardIpcHandlers({ store: failing, listPending: () => [] })
+    expect(createDashboardIpcHandlers(dashboardDeps(failing))
       .applyPermission({ chatType: 'group', chatId: FAKE_GROUP_CHAT, from: 'read', to: 'auto' }))
       .toEqual({ ok: false, code: 'dashboard_write_failed', cause: 'ERR_SQLITE_ERROR' });
   });

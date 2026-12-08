@@ -1,7 +1,52 @@
-// T4.1 儀表板事件、T4.2 聊天室列表的假資料。聊天室 id 與送出內容都是假的。
-import type { DatabaseSync } from '../../src/main/db/index.ts';
-import type { DashboardChat, DashboardEvent } from '../../src/shared/ipc-contract.ts';
-import { FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT } from './mcp-read.ts';
+// T4.1 儀表板事件、T4.2 聊天室列表、T4.3 送出紀錄與同步狀態的假資料。聊天室 id 與送出內容都是假的。
+import { DashboardRepository, migrate, openDatabase, PermissionRepository, SendLogRepository, SettingsRepository,
+  type DatabaseSync, type SendLogEntry } from '../../src/main/db/index.ts';
+import type { DashboardIpcDeps, DashboardStore } from '../../src/main/ipc/index.ts';
+import { INITIAL_SYNC_SNAPSHOT } from '../../src/shared/dashboard-sync.ts';
+import type { DashboardChat, DashboardEvent, DashboardPendingSend, DashboardSyncSnapshot } from '../../src/shared/ipc-contract.ts';
+import { FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, seedReadFixture } from './mcp-read.ts';
+
+/** DB 裡沒有的聊天室（送出紀錄的名稱為空字串）。 */
+export const FAKE_MISSING_CHAT = 'cfake0000000000000000000000000000f';
+
+/** T4.3：send_log 的假資料（依寫入順序；送出紀錄新到舊）。 */
+export const FAKE_SEND_LOG: SendLogEntry[] = [
+  { chatType: 'group', chatId: FAKE_GROUP_CHAT, text: 'fake outgoing hello', requestedAt: 1_765_000_000_000, state: 'queued' },
+  { chatType: 'group', chatId: FAKE_GROUP_CHAT, text: 'fake outgoing hello', requestedAt: 1_765_000_000_000, state: 'sent' },
+  { chatType: 'direct', chatId: FAKE_DIRECT_CHAT, text: null, requestedAt: 1_765_000_001_000, state: 'failed', error: 'file_dialog_not_found' },
+  { chatType: 'group', chatId: FAKE_MISSING_CHAT, text: 'fake missing chat', requestedAt: 1_765_000_002_000, state: 'rejected' },
+];
+
+export function seedSendLog(db: DatabaseSync): void {
+  const repo = new SendLogRepository(db);
+  for (const entry of FAKE_SEND_LOG) repo.append(entry);
+}
+
+/** in-memory DB（seedReadFixture、未讀數、送出紀錄）與儀表板 store（和 src/main/index.ts createDashboardStore 相同的組合）。 */
+export function openDashboardFixture(): { db: DatabaseSync; repo: DashboardRepository; store: DashboardStore } {
+  const db = openDatabase(':memory:');
+  migrate(db);
+  seedReadFixture(db);
+  seedDashboardUnread(db);
+  seedSendLog(db);
+  const repo = new DashboardRepository(db);
+  const permissions = new PermissionRepository(db);
+  const settings = new SettingsRepository(db);
+  const store: DashboardStore = {
+    listChats: () => repo.listChats(),
+    getChat: (chatType, chatId) => repo.getChat(chatType, chatId),
+    setLevel: (chatType, chatId, level) => permissions.setLevel(chatType, chatId, level),
+    listSendLog: (limit) => repo.listSendLog(limit),
+    isSendStopped: () => settings.isSendStopped(),
+    setSendStopped: (stopped) => settings.setSendStopped(stopped),
+  };
+  return { db, repo, store };
+}
+
+export function dashboardDeps(store: DashboardStore | null, pending: DashboardPendingSend[] = [],
+  snapshot: DashboardSyncSnapshot = INITIAL_SYNC_SNAPSHOT): DashboardIpcDeps {
+  return { store, listPending: () => pending, getSyncSnapshot: () => snapshot };
+}
 
 /** T4.2：在 seedReadFixture 之上設定未讀數（direct 與 group 同數，用來確認同數時最新訊息在前）。 */
 export const FAKE_UNREAD = [
@@ -34,12 +79,23 @@ export const FAKE_PENDING_B = {
 
 export const FAKE_DASHBOARD_EVENTS: DashboardEvent[] = [
   { type: 'syncStatus', state: 'importing', code: null, retryInMs: null },
+  { type: 'syncProgress', stage: 'copying_snapshot', copiedBytes: '512', totalBytes: '2048', committedRows: '0', eligibleRows: null },
+  { type: 'syncProgress', stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '300', eligibleRows: '1200' },
   { type: 'syncStatus', state: 'retrying', code: 'external_monitor_reader_failed:process_missing', retryInMs: 30_000 },
+  { type: 'syncPolled', at: '2026-12-08T00:59:58.000Z' },
   { type: 'syncRoundComplete', at: '2026-12-08T01:00:00.000Z' },
   { type: 'pendingSendCreated', ...FAKE_PENDING_A },
   { type: 'pendingSendCreated', ...FAKE_PENDING_B },
   { type: 'pendingSendResolved', id: 'fake-pending-a', state: 'approved' },
   { type: 'sendLogAppended', id: 41, state: 'queued' },
   { type: 'sendLogAppended', id: 42, state: 'sent' },
+  { type: 'syncPolled', at: '2026-12-08T01:00:04.000Z' },
   { type: 'syncRoundComplete', at: '2026-12-08T01:00:05.000Z' },
 ];
+
+/** FAKE_DASHBOARD_EVENTS 全部套用後的同步狀態。 */
+export const FAKE_SYNC_SNAPSHOT_AFTER_EVENTS: DashboardSyncSnapshot = {
+  status: { state: 'retrying', code: 'external_monitor_reader_failed:process_missing', retryInMs: 30_000 },
+  lastPollAt: '2026-12-08T01:00:04.000Z',
+  progress: { stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '300', eligibleRows: '1200' },
+};

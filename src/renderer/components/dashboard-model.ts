@@ -1,6 +1,7 @@
-// T4.2 儀表板的純函式（總覽數字、權限選項、確認視窗的內容）。LineBridge 新寫。
+// T4.2、T4.3 儀表板的純函式（總覽數字、權限選項、確認視窗的內容、同步狀態與送出紀錄的文字）。LineBridge 新寫。
 import type { TextKey } from '../../shared/i18n/index.js';
-import { DASHBOARD_PERMISSION_LEVELS, type DashboardChat, type DashboardPermissionLevel } from '../../shared/ipc-contract.js';
+import { DASHBOARD_PERMISSION_LEVELS, type DashboardChat, type DashboardPermissionLevel, type DashboardSyncProgress,
+  type DashboardSyncStage, type DashboardSyncState } from '../../shared/ipc-contract.js';
 
 /** 總覽卡片：未讀總數（F6〈畫面區塊〉）。 */
 export function totalUnread(chats: readonly DashboardChat[]): number {
@@ -34,3 +35,57 @@ export function replaceChat(chats: readonly DashboardChat[], updated: DashboardC
   const key = chatKey(updated);
   return chats.map((chat) => (chatKey(chat) === key ? updated : chat));
 }
+
+export const SYNC_STATE_TEXT = {
+  starting: 'dashboard.syncStarting',
+  importing: 'dashboard.syncImporting',
+  monitoring: 'dashboard.syncMonitoring',
+  waiting_for_line: 'dashboard.syncWaitingForLine',
+  retrying: 'dashboard.syncRetrying',
+  schema_changed: 'dashboard.syncSchemaChanged',
+  stopped: 'dashboard.syncStopped',
+} as const satisfies Record<DashboardSyncState, TextKey>;
+
+export const SYNC_STAGE_TEXT = {
+  checking_source: 'dashboard.stageCheckingSource',
+  closing_line_window: 'dashboard.stageClosingLineWindow',
+  copying_snapshot: 'dashboard.stageCopyingSnapshot',
+  counting_rows: 'dashboard.stageCountingRows',
+  importing_history: 'dashboard.stageImportingHistory',
+  syncing: 'dashboard.stageSyncing',
+  monitoring: 'dashboard.stageMonitoring',
+  complete: 'dashboard.stageComplete',
+  failed: 'dashboard.stageFailed',
+} as const satisfies Record<DashboardSyncStage, TextKey>;
+
+/** 十進位字串 → BigInt；不是非負整數時為 null。 */
+function toCount(value: string | null): bigint | null {
+  return value !== null && /^\d{1,30}$/.test(value) ? BigInt(value) : null;
+}
+
+/**
+ * 純函式：匯入進度的百分比（0～100 的整數）。複製資料庫階段用位元組，匯入歷史訊息階段用訊息數；
+ * 其他階段、或總數未知或為 0 時回 null。
+ */
+export function progressPercent(progress: DashboardSyncProgress): number | null {
+  const [done, total] = progress.stage === 'copying_snapshot' ? [progress.copiedBytes, progress.totalBytes]
+    : progress.stage === 'importing_history' ? [progress.committedRows, progress.eligibleRows] : [null, null];
+  const doneCount = toCount(done);
+  const totalCount = toCount(total);
+  if (doneCount === null || totalCount === null || totalCount === 0n) return null;
+  const percent = (doneCount * 100n) / totalCount;
+  return Number(percent > 100n ? 100n : percent);
+}
+
+/** send_log.state 的顯示文字；不認得的狀態沒有對應（畫面直接顯示代碼）。 */
+export const SEND_LOG_STATE_TEXT: Readonly<Partial<Record<string, Extract<TextKey, `dashboard.state${string}`>>>> = {
+  queued: 'dashboard.stateQueued',
+  sent: 'dashboard.stateSent',
+  confirmed: 'dashboard.stateConfirmed',
+  failed: 'dashboard.stateFailed',
+  unknown: 'dashboard.stateUnknown',
+  skipped: 'dashboard.stateSkipped',
+  denied: 'dashboard.stateDenied',
+  rejected: 'dashboard.stateRejected',
+  expired: 'dashboard.stateExpired',
+};

@@ -17,6 +17,10 @@ const api: LineBridgeApi = {
     listPending: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardListPending),
     previewPermission: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardPreviewPermission, input),
     applyPermission: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardApplyPermission, input),
+    getSyncSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardGetSyncSnapshot),
+    listSendLog: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardListSendLog),
+    getSendStopped: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardGetSendStopped),
+    setSendStopped: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardSetSendStopped, input),
   },
 };
 

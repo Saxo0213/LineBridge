@@ -14,3 +14,16 @@
 .dashboard-empty { color: var(--secondary); }
 .dashboard-permission-effect { color: var(--secondary); }
 .dashboard-dialog-buttons { justify-content: flex-end; margin-top: 16px; }
+/* T4.3 同步狀態、送出紀錄、全域停送開關 */
+.dashboard-sync h2, .dashboard-send-log h2 { margin: 0 0 12px; font-size: 16px; }
+.dashboard-sync-list { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.dashboard-sync-list dt { color: var(--secondary); }
+.dashboard-sync-list dd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.dashboard-sync-detail { color: var(--secondary); font-size: 12px; }
+.dashboard-progress { width: 160px; }
+.dashboard-send-stop { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.dashboard-send-stop-state { display: flex; flex-direction: column; gap: 4px; }
+.dashboard-send-stop-on { border: 2px solid var(--danger); }
+.dashboard-stop-button-danger { background: var(--danger); color: #fff; }
+.dashboard-send-text { overflow-wrap: anywhere; max-width: 40ch; }
+.dashboard-code { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; }

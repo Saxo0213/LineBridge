@@ -1,12 +1,15 @@
-// F6 儀表板的 IPC（T4.1、T4.2）。
+// F6 儀表板的 IPC（T4.1～T4.3）。
+// - 同步狀態、送出紀錄（T4.3）：同步狀態由 src/main/index.ts 依事件保存，這裡只回傳；送出紀錄回最近 DASHBOARD_SEND_LOG_LIMIT 筆。
+// - 全域停送開關（T4.3）：F6〈變更確認〉的例外，按下就寫入，不分預覽與執行。
 // - 事件：把 main 的儀表板事件轉給 renderer（只轉 DASHBOARD_EVENT_TYPES 裡的類型）。訂閱函式由 src/main/index.ts 傳入，不 import events。
 // - 聊天室列表、待核准清單、權限變更。權限變更分成預覽與執行兩步（F6〈變更確認〉）：執行只在使用者確認後呼叫，
 //   而且預覽之後權限被改過就不寫入。renderer 傳來的參數一律先驗證；失敗時回錯誤代碼，不傳例外或自由文字。
 import { z } from 'zod';
 import { ChatTypeSchema } from '../../shared/contracts/account.js';
-import { DASHBOARD_EVENT_TYPES, DASHBOARD_PERMISSION_LEVELS, IPC_CHANNELS, type DashboardChat, type DashboardEvent,
-  type DashboardIpcErrorCode, type DashboardIpcResult, type DashboardPendingSend, type DashboardPermissionPreview } from '../../shared/ipc-contract.js';
-import type { DashboardChatRecord } from '../db/index.js';
+import { DASHBOARD_EVENT_TYPES, DASHBOARD_PERMISSION_LEVELS, DASHBOARD_SEND_LOG_LIMIT, IPC_CHANNELS, type DashboardChat, type DashboardEvent,
+  type DashboardIpcErrorCode, type DashboardIpcResult, type DashboardPendingSend, type DashboardPermissionPreview,
+  type DashboardSendLogEntry } from '../../shared/ipc-contract.js';
+import type { DashboardChatRecord, DashboardSendLogRecord } from '../db/index.js';
 import { effectiveLevel, parsePermissionChange } from '../permissions/index.js';
 import type { DashboardEventSink, DashboardEventSubscribe, DashboardIpcDeps, DashboardIpcHandlers, DashboardIpcOptions,
   IpcHandleTarget } from './index.js';
@@ -44,6 +47,14 @@ export function toDashboardChat(record: DashboardChatRecord): DashboardChat {
     level: effectiveLevel(record.level),
     levelIsDefault: record.level === null,
   };
+}
+
+const SendStoppedSchema = z.strictObject({ stopped: z.boolean() });
+
+/** 純函式：send_log 的一列 → 畫面的一列。 */
+export function toDashboardSendLogEntry(record: DashboardSendLogRecord): DashboardSendLogEntry {
+  return { id: record.id, chatType: record.chatType, chatId: record.chatId, title: record.title, text: record.text,
+    requestedAt: new Date(record.requestedAt).toISOString(), state: record.state, error: record.error };
 }
 
 /** 下層錯誤的代碼（例外的 code，或代碼形式的 message）；沒有時為 null。訊息文字不外傳。 */
@@ -107,6 +118,27 @@ export function createDashboardIpcHandlers(deps: DashboardIpcDeps, options: Dash
         return updated ? { ok: true, value: toDashboardChat(updated) } : fail('dashboard_chat_not_found', null);
       });
     },
+    getSyncSnapshot: () => run('dashboard_read_failed', () => ({ ok: true, value: deps.getSyncSnapshot() })),
+    listSendLog: () => run('dashboard_read_failed', () => ({ ok: true,
+      value: deps.store?.listSendLog(DASHBOARD_SEND_LOG_LIMIT).map(toDashboardSendLogEntry) ?? [] })),
+    getSendStopped: () => {
+      const store = deps.store;
+      if (!store) return fail('dashboard_unavailable', null);
+      return run('dashboard_read_failed', (): DashboardIpcResult<boolean> => ({ ok: true, value: store.isSendStopped() }));
+    },
+    setSendStopped: (input) => {
+      const parsed = SendStoppedSchema.safeParse(input);
+      if (!parsed.success) return fail('dashboard_invalid_input', null);
+      const store = deps.store;
+      if (!store) return fail('dashboard_unavailable', null);
+      try {
+        store.setSendStopped(parsed.data.stopped);
+      } catch (err) {
+        return fail('dashboard_write_failed', causeOf(err));
+      }
+      options.onSendStoppedChanged?.(parsed.data.stopped);
+      return run('dashboard_read_failed', (): DashboardIpcResult<boolean> => ({ ok: true, value: store.isSendStopped() }));
+    },
   };
 }
 
@@ -115,4 +147,8 @@ export function registerDashboardIpc(target: IpcHandleTarget, handlers: Dashboar
   target.handle(IPC_CHANNELS.dashboardListPending, () => handlers.listPending());
   target.handle(IPC_CHANNELS.dashboardPreviewPermission, (_event, input) => handlers.previewPermission(input));
   target.handle(IPC_CHANNELS.dashboardApplyPermission, (_event, input) => handlers.applyPermission(input));
+  target.handle(IPC_CHANNELS.dashboardGetSyncSnapshot, () => handlers.getSyncSnapshot());
+  target.handle(IPC_CHANNELS.dashboardListSendLog, () => handlers.listSendLog());
+  target.handle(IPC_CHANNELS.dashboardGetSendStopped, () => handlers.getSendStopped());
+  target.handle(IPC_CHANNELS.dashboardSetSendStopped, (_event, input) => handlers.setSendStopped(input));
 }

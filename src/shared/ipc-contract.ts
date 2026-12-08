@@ -15,7 +15,35 @@ export const IPC_CHANNELS = {
   dashboardListPending: 'dashboard:listPending',
   dashboardPreviewPermission: 'dashboard:previewPermission',
   dashboardApplyPermission: 'dashboard:applyPermission',
+  dashboardGetSyncSnapshot: 'dashboard:getSyncSnapshot',
+  dashboardListSendLog: 'dashboard:listSendLog',
+  dashboardGetSendStopped: 'dashboard:getSendStopped',
+  dashboardSetSendStopped: 'dashboard:setSendStopped',
 } as const;
+
+/** 送出紀錄顯示的筆數（F6〈畫面區塊〉：最近 50 筆 send_log）。 */
+export const DASHBOARD_SEND_LOG_LIMIT = 50;
+
+/** 送出紀錄的一列（send_log 的一列加上聊天室名稱）。 */
+export interface DashboardSendLogEntry {
+  id: number;
+  chatType: string;
+  chatId: string;
+  /** 空字串表示 LINE 沒有提供名稱，或 DB 裡已沒有這個聊天室。 */
+  title: string;
+  /** 要送出的文字；檔案或圖片為 null。 */
+  text: string | null;
+  /** 這一項的請求時間（ISO）。 */
+  requestedAt: string;
+  state: string;
+  /** 失敗原因的代碼。 */
+  error: string | null;
+}
+
+/** 全域停送開關（F5、F6）。不跳確認視窗（F6〈變更確認〉的例外：緊急停止要立即生效）。 */
+export interface DashboardSendStoppedInput {
+  stopped: boolean;
+}
 
 /** F5 的權限等級（和 src/main/db 的 PERMISSION_LEVELS 相同；shared 不能 import main）。 */
 export const DASHBOARD_PERMISSION_LEVELS = ['hidden', 'read', 'confirm', 'auto'] as const;
@@ -64,7 +92,7 @@ export interface DashboardApplyPermissionInput {
  * - dashboard_chat_not_found：DB 裡沒有這個聊天室。
  * - dashboard_permission_changed：預覽之後權限已經被改過，沒有寫入（畫面重新讀取後再改）。
  * - dashboard_read_failed、dashboard_write_failed：讀寫 DB 失敗；`cause` 保留下層代碼（沒有時為 null）。
- * - dashboard_unavailable：DB 沒有開啟，無法變更權限。
+ * - dashboard_unavailable：DB 沒有開啟，無法變更權限或讀寫停送開關（停送開關無法讀取時，MCP 端一律當成打開）。
  */
 export const DASHBOARD_IPC_ERROR_CODES = ['dashboard_invalid_input', 'dashboard_chat_not_found', 'dashboard_permission_changed',
   'dashboard_read_failed', 'dashboard_write_failed', 'dashboard_unavailable'] as const;
@@ -75,16 +103,41 @@ export type DashboardIpcResult<T> = { ok: true; value: T } | { ok: false; code: 
 /**
  * 儀表板事件（T4.1；ARCHITECTURE〈模組依賴方向〉「main 裡的單一 event bus」）。
  * - syncStatus：同步狀態（bridge supervisor 的 SyncStatus；code 是下層代碼，沒有時為 null）。
- * - syncRoundComplete：一輪監控結束而且有資料變動（F6「最後一次 poll 的時間」）。
+ * - syncRoundComplete：一輪監控結束而且有資料變動（儀表板收到後重新讀取聊天室列表）。
+ * - syncPolled：一輪監控結束，不管有沒有資料變動（F6「最後一次 poll 的時間」）。
+ * - syncProgress：匯入或監控的進度（F6「初次匯入進度」）；只有階段與數字，沒有訊息內容。
  * - pendingSendCreated：建立待核准送出（F5、T4.5 的卡片）。items 是要送出的項目，只給本機的儀表板顯示，不寫 log。
  * - pendingSendResolved：待核准送出結束等待（核准、拒絕、逾時，或寫入失敗）。
  * - sendLogAppended：send_log 新增一列（id 與狀態；儀表板收到後重新讀取送出紀錄）。
  */
-export const DASHBOARD_EVENT_TYPES = ['syncStatus', 'syncRoundComplete', 'pendingSendCreated', 'pendingSendResolved', 'sendLogAppended'] as const;
+export const DASHBOARD_EVENT_TYPES = ['syncStatus', 'syncRoundComplete', 'syncPolled', 'syncProgress', 'pendingSendCreated',
+  'pendingSendResolved', 'sendLogAppended'] as const;
 export type DashboardEventType = (typeof DASHBOARD_EVENT_TYPES)[number];
 
 /** 和 src/main/bridge/supervisor.ts 的 SyncState 相同（shared 不能 import main）。 */
 export type DashboardSyncState = 'starting' | 'importing' | 'monitoring' | 'waiting_for_line' | 'retrying' | 'schema_changed' | 'stopped';
+
+/** 和 src/main/bridge/monitor.ts 的 ExternalImportProgress.stage 相同。 */
+export const DASHBOARD_SYNC_STAGES = ['checking_source', 'closing_line_window', 'copying_snapshot', 'counting_rows', 'importing_history',
+  'syncing', 'monitoring', 'complete', 'failed'] as const;
+export type DashboardSyncStage = (typeof DASHBOARD_SYNC_STAGES)[number];
+
+/** 匯入進度（ExternalImportProgress 去掉 message）。數字是十進位字串（可能超過 Number 的安全範圍）；沒有時為 null。 */
+export interface DashboardSyncProgress {
+  stage: DashboardSyncStage;
+  copiedBytes: string | null;
+  totalBytes: string | null;
+  committedRows: string;
+  eligibleRows: string | null;
+}
+
+/** 同步狀態區塊的資料：main 依事件保存最新值，視窗開啟時讀一次，之後由事件更新。 */
+export interface DashboardSyncSnapshot {
+  status: { state: DashboardSyncState; code: string | null; retryInMs: number | null } | null;
+  /** 最後一次 poll 結束的時間（ISO）。 */
+  lastPollAt: string | null;
+  progress: DashboardSyncProgress | null;
+}
 
 export interface DashboardPendingSend {
   id: string;
@@ -99,6 +152,8 @@ export interface DashboardPendingSend {
 export type DashboardEvent =
   | { type: 'syncStatus'; state: DashboardSyncState; code: string | null; retryInMs: number | null }
   | { type: 'syncRoundComplete'; at: string }
+  | { type: 'syncPolled'; at: string }
+  | ({ type: 'syncProgress' } & DashboardSyncProgress)
   | ({ type: 'pendingSendCreated' } & DashboardPendingSend)
   | { type: 'pendingSendResolved'; id: string; state: 'approved' | 'rejected' | 'expired' | 'failed' }
   | { type: 'sendLogAppended'; id: number; state: string };
@@ -200,5 +255,13 @@ export interface LineBridgeApi {
     previewPermission(input: DashboardPermissionChange): Promise<DashboardIpcResult<DashboardPermissionPreview>>;
     /** 執行權限變更（使用者在確認視窗按「確認」後才呼叫）。 */
     applyPermission(input: DashboardApplyPermissionInput): Promise<DashboardIpcResult<DashboardChat>>;
+    /** 同步狀態的最新值（視窗開啟時讀一次）。 */
+    getSyncSnapshot(): Promise<DashboardIpcResult<DashboardSyncSnapshot>>;
+    /** 最近 DASHBOARD_SEND_LOG_LIMIT 筆送出紀錄（新到舊）。DB 沒有開啟時回空陣列。 */
+    listSendLog(): Promise<DashboardIpcResult<DashboardSendLogEntry[]>>;
+    /** 全域停送開關是否打開。 */
+    getSendStopped(): Promise<DashboardIpcResult<boolean>>;
+    /** 打開或關閉全域停送開關（立即生效，不跳確認視窗）；回傳寫入後讀回的值。 */
+    setSendStopped(input: DashboardSendStoppedInput): Promise<DashboardIpcResult<boolean>>;
   };
 }

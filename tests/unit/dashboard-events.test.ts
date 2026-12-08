@@ -5,7 +5,7 @@ import { createEventBus, listenerCauseOf, type DashboardEvent } from '../../src/
 import { dashboardEventForRenderer, forwardDashboardEvents } from '../../src/main/ipc/index.ts';
 import { IPC_CHANNELS } from '../../src/shared/ipc-contract.ts';
 import { INITIAL_DASHBOARD_EVENT_STATE, reduceDashboardEvent } from '../../src/renderer/hooks/useDashboardEvents.ts';
-import { FAKE_DASHBOARD_EVENTS, FAKE_PENDING_B } from '../fixtures/dashboard.ts';
+import { FAKE_DASHBOARD_EVENTS, FAKE_PENDING_B, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS } from '../fixtures/dashboard.ts';
 
 describe('event bus', () => {
   it('gives every subscriber the emitted events, and none after it unsubscribes', () => {
@@ -59,13 +59,18 @@ describe('dashboard IPC', () => {
 });
 
 describe('dashboard state in the renderer', () => {
-  it('keeps the latest sync status and round time, the pending sends still waiting, and counts send_log rows', () => {
+  it('keeps the latest sync status, poll time and progress, the round time, the pending sends still waiting, and counts send_log rows', () => {
     expect(FAKE_DASHBOARD_EVENTS.reduce(reduceDashboardEvent, INITIAL_DASHBOARD_EVENT_STATE)).toEqual({
-      sync: { state: 'retrying', code: 'external_monitor_reader_failed:process_missing', retryInMs: 30_000 },
+      sync: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS,
       lastRoundAt: '2026-12-08T01:00:05.000Z',
       pending: [FAKE_PENDING_B],
       sendLogVersion: 2,
     });
+  });
+
+  it('replaces the sync state with the snapshot read when the window opens', () => {
+    const state = reduceDashboardEvent(INITIAL_DASHBOARD_EVENT_STATE, { type: 'syncSnapshot', snapshot: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS });
+    expect(state).toEqual({ ...INITIAL_DASHBOARD_EVENT_STATE, sync: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS });
   });
 
   it('keeps one card when the same pending send is created twice', () => {

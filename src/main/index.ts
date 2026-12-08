@@ -5,6 +5,8 @@ import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
+import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-sync.js';
+import type { DashboardSyncSnapshot } from '../shared/ipc-contract.js';
 import { AttachmentRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
   PermissionRepository, SendLogRepository, SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
 import { createDashboardIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerViewerIpc,
@@ -172,6 +174,12 @@ let quitting = false;
  */
 const eventBus: EventBus = createEventBus({ onListenerError: ({ code, type, cause }) => logger.warn('events', 'failed', { code, type, cause }) });
 
+/** T4.3：同步狀態的最新值（視窗開啟時由 dashboard:getSyncSnapshot 讀取）。同步開始前就訂閱。 */
+let syncSnapshot: DashboardSyncSnapshot = INITIAL_SYNC_SNAPSHOT;
+eventBus.subscribe((event) => { syncSnapshot = reduceSyncSnapshot(syncSnapshot, event); });
+/** T4.3：同一個階段裡的匯入進度事件最多每隔這麼久發一次（階段改變時立即發）。 */
+const SYNC_PROGRESS_EVENT_INTERVAL_MS = 500;
+
 /** 打包後圖示在 resources\icons（electron-builder extraResources）；開發時在專案的 resources/icons。 */
 const iconsDir = app.isPackaged ? join(process.resourcesPath, 'icons') : join(app.getAppPath(), 'resources', 'icons');
 
@@ -337,6 +345,7 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
   // LINEJS facade 啟動時：一次背景 sweep，重試 queued／failed／expired 的外部附件（T2.4 驗收 2）。
   attachments.startOfficialCacheSweep();
   let lastStage: string | null = null;
+  let lastProgressEvent: { stage: string; at: number } | null = null;
   // T2.5：supervisor 和 runtime 互相需要對方，用 closure 取得已建立的 runtime。
   const supervisor = new SyncSupervisor({
     retryInitialMs: SYNC_CONFIG.retryInitialMs,
@@ -368,8 +377,17 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     externalMonitorDiagnosticPath: join(paths.logsDir, SYNC_CONFIG.diagnosticFile),
     // T4.1：一輪監控結束而且有資料變動（LINEJS externalMonitorRoundComplete）。
     onRoundComplete: () => eventBus.emit({ type: 'syncRoundComplete', at: new Date().toISOString() }),
+    // T4.3：每一輪 poll 結束（F6「最後一次 poll 的時間」）。
+    onPollComplete: () => eventBus.emit({ type: 'syncPolled', at: new Date().toISOString() }),
     onProgress: (progress) => {
       supervisor.observeProgress(progress);
+      // T4.3：進度事件只帶階段與數字（不帶 message）；同一階段裡限制頻率。
+      const now = Date.now();
+      if (!lastProgressEvent || lastProgressEvent.stage !== progress.stage || now - lastProgressEvent.at >= SYNC_PROGRESS_EVENT_INTERVAL_MS) {
+        lastProgressEvent = { stage: progress.stage, at: now };
+        eventBus.emit({ type: 'syncProgress', stage: progress.stage, copiedBytes: progress.copiedBytes, totalBytes: progress.totalBytes,
+          committedRows: progress.committedRows, eligibleRows: progress.eligibleRows });
+      }
       if (progress.stage === lastStage) return;
       lastStage = progress.stage;
       // 失敗階段的 message 通常是原因碼；LINEJS 的 fallback 是自由文字，轉成 sync_import_failed。
@@ -447,14 +465,21 @@ function startThumbKeyProbe(db: DatabaseSync, meta: MetaRepository, buildTrust: 
   stopThumbProbe = buildTrust.onChange(runThumbProbe);
 }
 
-/** T4.2：儀表板的讀寫（聊天室列表、權限）。權限寫入走 PermissionRepository（IPC 專用的 setLevel）。 */
+/**
+ * T4.2、T4.3：儀表板的讀寫（聊天室列表、權限、送出紀錄、全域停送開關）。
+ * 權限寫入走 PermissionRepository（IPC 專用的 setLevel），停送開關走 SettingsRepository；MCP 每次呼叫都重新讀取，所以立即生效。
+ */
 function createDashboardStore(db: DatabaseSync): DashboardStore {
   const chats = new DashboardRepository(db);
   const permissions = new PermissionRepository(db);
+  const settingsStore = new SettingsRepository(db);
   return {
     listChats: () => chats.listChats(),
     getChat: (chatType, chatId) => chats.getChat(chatType, chatId),
     setLevel: (chatType, chatId, level) => permissions.setLevel(chatType, chatId, level),
+    listSendLog: (limit) => chats.listSendLog(limit),
+    isSendStopped: () => settingsStore.isSendStopped(),
+    setSendStopped: (stopped) => settingsStore.setSendStopped(stopped),
   };
 }
 
@@ -669,14 +694,17 @@ if (!app.requestSingleInstanceLock()) {
     registerViewerIpc(ipcMain, createViewerIpcHandlers(database ? new ViewerRepository(database) : null, {
       onError: (code, cause) => logger.warn('viewer', 'failed', { code, cause }),
     }));
-    // T4.2 儀表板：聊天室列表、待核准清單、權限變更（預覽與執行兩步）。權限寫入後 MCP 下一次呼叫就讀到新的等級。
+    // T4.2、T4.3 儀表板：聊天室列表、待核准清單、權限變更（預覽與執行兩步）、同步狀態、送出紀錄、全域停送開關。
+    // 權限與停送開關寫入後，MCP 下一次呼叫就讀到新的值。
     registerDashboardIpc(ipcMain, createDashboardIpcHandlers({
       store: database ? createDashboardStore(database) : null,
       listPending: () => approvalBroker?.listPending() ?? [],
+      getSyncSnapshot: () => syncSnapshot,
     }, {
       onError: (code, cause) => logger.warn('dashboard', 'failed', { code, cause }),
       // 只記聊天室類型與等級，不記聊天室 id 或名稱。
       onPermissionChanged: ({ chatType, from, to }) => logger.info('dashboard', 'permission', { chatType, from, to }),
+      onSendStoppedChanged: (stopped) => logger.info('dashboard', 'send stopped', { stopped }),
     }));
     // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。
     startMcpServer().catch((err: unknown) => {
