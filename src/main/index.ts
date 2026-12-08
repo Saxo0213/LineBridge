@@ -695,6 +695,7 @@ async function startMcpServer(): Promise<void> {
     const targetMessages = messagesOf(found, UIA_CONFIG.expectationScanLimit);
     const groupFlag = (chatType: string): boolean | null => UIA_CONFIG.listGroupFlag[chatType] ?? null;
     return {
+      chatType: found.chatType,
       target: previewExpectation(targetMessages),
       targetIsGroup: groupFlag(found.chatType),
       // 其他同名聊天室的純文字訊息取到開啟後會讀的項目數：開著的若是它們，畫面上可能出現的訊息都要排除（F3〈同名聊天室〉第 3 項）。

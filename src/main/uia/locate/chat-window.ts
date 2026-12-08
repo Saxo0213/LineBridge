@@ -178,7 +178,9 @@ function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse
 export function createChatWindowFinder(client: UiaClient, config: ChatWindowConfig): ChatWindowFinder {
   return {
     async find(title, signal, expectation) {
-      const found = await client.request('find_chat', { title, pollMs: config.pollMs }, signal);
+      // T9.2：有目標的 chatType 時傳給 LineUia，清單 Name 依白名單的聊天室種類解析（F3〈元件拆分〉）。
+      const kind = expectation?.chatType !== undefined ? { chatType: expectation.chatType } : {};
+      const found = await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
       if (!found.ok) return failed(found.code === 'uia_chat_not_found' ? 'chat_window_not_found' : 'chat_window_find_failed', found);
       const candidates = parseCandidates(found.candidates);
       if (!candidates) return failed('chat_window_bad_response', found);
@@ -187,7 +189,7 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       const contentVerified = expectation !== undefined && !(candidates.length === 1 && expectation.others.length === 0);
 
       const opened = await client.request('open_chat', { title, index: chosen.index, ...(chosen.itemName !== undefined ? { itemName: chosen.itemName } : {}),
-        timeoutMs: config.openTimeoutMs, pollMs: config.pollMs }, signal);
+        timeoutMs: config.openTimeoutMs, pollMs: config.pollMs, ...kind }, signal);
       const lineVersion = versionOf(opened) ?? versionOf(found) ?? null;
       let result: ChatWindowResult;
       if (!opened.ok) {

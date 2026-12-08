@@ -19,14 +19,23 @@ internal static partial class LineUia {
   /// 聊天清單項目 Name（「名稱, 預覽, 日期」；有未讀時「名稱, 未讀數, 預覽, 日期」；群組多「N人」欄）
   /// 第一欄等於 title 時回傳解析結果，否則回 null。title 本身可以含分隔字串。
   /// 這裡不拆預覽；find_chat 另外回傳原始 Name（itemName），預覽由呼叫者照 F3〈同名聊天室〉剝出比對。
+  /// T9.2：呼叫者傳入聊天室種類（kind）時，人數欄格式與結尾多出的欄數（社群說明）照白名單的種類設定；
+  /// 欄數不夠拿掉結尾欄時，名稱不確定（ChatName = null）。kind 為 null 時照 nameFormat（T9.2 之前的行為）。
+  /// 種類沒有自己的人數欄（個人）時仍用 nameFormat 的人數欄：清單上其他聊天室（例如同名群組）的「N人」照樣辨認，
+  /// 同名排除與名稱不確定的判斷和沒傳種類時相同。
   /// </summary>
-  internal static ChatItemInfo ParseChatItem(string name, string title, NameFormat f) {
+  internal static ChatItemInfo ParseChatItem(string name, string title, NameFormat f, ChatTypeKind kind) {
     if (name == null || title == null) return null;
     var info = new ChatItemInfo();
     if (name == title) { info.ExactName = true; info.ChatName = title; return info; }
     string prefix = title + f.Separator;
     if (!name.StartsWith(prefix, StringComparison.Ordinal)) return null;
     string[] fields = name.Substring(prefix.Length).Split(new string[] { f.Separator }, StringSplitOptions.None);
+    Regex memberCount = kind == null || kind.ListMemberCount == null ? f.MemberCount : kind.ListMemberCount;
+    if (kind != null && kind.ListTrailingFields > 0) {
+      if (fields.Length <= kind.ListTrailingFields) return info;
+      Array.Resize(ref fields, fields.Length - kind.ListTrailingFields);
+    }
     int last = fields.Length - 1;
     // T8.2：英文介面的日期「December 8, 2026」本身含分隔字串，佔兩欄。先決定日期佔幾欄，再判斷未讀數：
     // 最後兩欄合起來符合 SplitDateLabel，而且前面至少還有一欄 → 日期佔兩欄。
@@ -41,8 +50,14 @@ internal static partial class LineUia {
     }
     int memberAt = -1;
     for (int i = start; i < fields.Length - (dateSpan - 1); i++) {
-      int? members = CountOf(f.MemberCount, fields[i]);
+      int? members = CountOf(memberCount, fields[i]);
       if (members.HasValue) { info.MemberCount = members; memberAt = i; break; }
+    }
+    // T9.2：社群的人數欄是純數字（「名稱, 84, 預覽, 日期, 說明」），和未讀數同格式。第一欄被當成未讀數、後面又沒有人數欄時，
+    // 第一欄是人數。nameFormat 與群組的人數欄有「人」，不會和未讀數同時成立，這段不影響。
+    if (memberAt < 0 && start == 1) {
+      int? members = CountOf(memberCount, fields[0]);
+      if (members.HasValue) { info.UnreadCount = null; info.MemberCount = members; memberAt = 0; start = 0; }
     }
     if (dateSpan == 2) info.DateLabel = splitDate;
     else if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];
@@ -196,12 +211,12 @@ internal static partial class LineUia {
     return true;
   }
 
-  static Dictionary<string, object> FindChat(Profile profile, Scene scene, string title, string version) {
+  static Dictionary<string, object> FindChat(Profile profile, Scene scene, string title, ChatTypeKind kind, string version) {
     List<Node> items = ChatListItems(profile, scene);
     var candidates = new List<object>();
     for (int i = 0; i < items.Count; i++) {
       string itemName = LiveName(items[i]);
-      ChatItemInfo info = ParseChatItem(itemName, title, profile.Format);
+      ChatItemInfo info = ParseChatItem(itemName, title, profile.Format, kind);
       if (info == null) continue;
       var c = new Dictionary<string, object>();
       c["index"] = i;
@@ -217,12 +232,12 @@ internal static partial class LineUia {
   }
 
   static Dictionary<string, object> OpenChat(Profile profile, Scene scene, LineProcess line, int index, string title, string itemName,
-      int timeoutMs, int pollMs) {
+      ChatTypeKind kind, int timeoutMs, int pollMs) {
     // 清單是虛擬化的（uia-capabilities §4、§12.6）：用這次重新列舉的結果核對，不沿用 find_chat 時的元素。
     List<Node> items = ChatListItems(profile, scene);
     if (index >= items.Count) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
     Node item = items[index];
-    RequireOpenableCandidate(LiveName(item), title, itemName, profile, items.Count);
+    RequireOpenableCandidate(LiveName(item), title, itemName, profile, kind, items.Count);
     object pattern;
     if (!item.HasInvoke || !item.Element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) throw new UiaFailure("uia_invoke_unavailable");
     // 開啟前已經有標題相符的聊天室開著（主視窗或個別視窗）：Invoke 後無法分辨相符的是這次開啟的候選，
@@ -233,7 +248,7 @@ internal static partial class LineUia {
     int preexisting = DecideBeforeOpen(TitleMatches(before, title, profile));
     if (preexisting >= 0) throw new UiaFailure("uia_open_title_preexisting").With("window", before[preexisting].Window);
     // Invoke 前最後再讀一次 Name 並完整核對：同一列可能已經換成別的聊天室。
-    RequireOpenableCandidate(LiveName(item), title, itemName, profile, items.Count);
+    RequireOpenableCandidate(LiveName(item), title, itemName, profile, kind, items.Count);
     try {
       ((InvokePattern)pattern).Invoke();
     } catch (ElementNotAvailableException) {
@@ -272,9 +287,9 @@ internal static partial class LineUia {
   // 候選核對：Name 還是 title 的候選，而且聊天室名稱確定等於 title。名稱邊界不確定（chatName 為 null，例如「N人」欄前面
   // 還有欄位：可能是未命名群組的成員，也可能是含分隔字串的預覽）或名稱比 title 長 → 不 Invoke、不切換畫面。
   // T5.2：有 itemName 時（呼叫者用預覽確認過那一列），Name 必須和它完全相同；同名聊天室換了位置或預覽變了都不 Invoke。
-  static void RequireOpenableCandidate(string name, string title, string itemName, Profile profile, int itemCount) {
+  static void RequireOpenableCandidate(string name, string title, string itemName, Profile profile, ChatTypeKind kind, int itemCount) {
     if (itemName != null && name != itemName) throw new UiaFailure("uia_candidate_changed").With("itemCount", itemCount);
-    ChatItemInfo candidate = ParseChatItem(name, title, profile.Format);
+    ChatItemInfo candidate = ParseChatItem(name, title, profile.Format, kind);
     if (candidate == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", itemCount);
     if (candidate.ChatName != title) throw new UiaFailure("uia_candidate_name_mismatch");
   }

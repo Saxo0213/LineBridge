@@ -50,6 +50,8 @@ export interface SameNameChat {
 
 /** 系統從 DB 取得的預期值（F3〈同名聊天室〉第 1 項）。 */
 export interface ChatContentExpectation {
+  /** T9.2：目標聊天室的 DB chatType。找聊天室窗把它傳給 LineUia find_chat／open_chat，依白名單的種類設定解析清單 Name。 */
+  chatType?: string;
   target: PreviewExpectation;
   /** 目標聊天室在 LINE 清單上的群組標記；null 表示不確定，不用來排除候選。 */
   targetIsGroup: boolean | null;

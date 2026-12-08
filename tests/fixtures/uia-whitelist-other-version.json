@@ -24,6 +24,8 @@
       "imageDraftValue": "￼\n",
       "fileDialog": { "class": "#32770", "title": "開啟", "openId": 1, "cancelId": 2, "fileNameId": 1148, "openText": "開啟(&O)", "cancelText": "取消" },
       "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$", "timeLabel": "^(上午|下午) \\d{1,2}:\\d{2}$", "readLabel": "^已讀( \\d+)?$" },
+      "chatTypes": { "direct": "personal", "group": "group", "room": "group", "community": "community", "thread": "community" },
+      "chatTypeKinds": { "personal": { "listMemberCount": null, "listTrailingFields": 0 }, "group": { "listMemberCount": "^(\\d+)人$", "listTrailingFields": 0 }, "community": { "listMemberCount": "^(\\d+)$", "listTrailingFields": 1 } },
       "checkpoints": [
         {
           "id": "CH-01", "window": "main", "appliesIf": null,

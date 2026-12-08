@@ -276,6 +276,95 @@ export function invalidNameWhitelists(realWhitelistJson: string): [string, strin
   ];
 }
 
+/**
+ * T9.2：把真實白名單的聊天室種類區塊（chatTypes、chatTypeKinds）改掉，做成不合格的白名單。
+ * 回傳 [說明, 改過的白名單 JSON]。
+ */
+export function invalidChatTypeWhitelists(realWhitelistJson: string): [string, string][] {
+  const variant = (label: string, edit: (profile: Record<string, unknown>) => void): [string, string] => {
+    const root = JSON.parse(realWhitelistJson) as { versions: Record<string, Record<string, unknown>> };
+    const profile = root.versions[MEASURED_VERSION];
+    if (!profile) throw new Error('fixture: measured version missing');
+    edit(profile);
+    return [label, JSON.stringify(root)];
+  };
+  return [
+    variant('no chat type block', (p) => { delete p['chatTypes']; }),
+    variant('no chat type kinds', (p) => { delete p['chatTypeKinds']; }),
+    variant('a chat type mapped to a kind that is not listed', (p) => {
+      p['chatTypes'] = { direct: 'personal', group: 'fake-missing-kind' };
+    }),
+    variant('a kind without listTrailingFields', (p) => {
+      p['chatTypeKinds'] = { personal: { listMemberCount: null }, group: { listMemberCount: '^(\\d+)人$', listTrailingFields: 0 } };
+      p['chatTypes'] = { direct: 'personal', group: 'group' };
+    }),
+    variant('a member count pattern without a number group', (p) => {
+      p['chatTypeKinds'] = { personal: { listMemberCount: '^\\d+人$', listTrailingFields: 0 } };
+      p['chatTypes'] = { direct: 'personal' };
+    }),
+  ];
+}
+
+/**
+ * T9.2：呼叫者傳入聊天室種類（DB chatType）時的聊天清單項目 Name 與預期的解析結果（實測格式：uia-chat-types.md §1）。
+ * 社群：「名稱, N, 預覽, 日期, 社群說明」（人數沒有「人」，結尾多社群說明）；thread 和 community 同一種類，room 和 group 同一種類。
+ * 個人沒有自己的人數欄：同一份清單上的同名群組照樣認得「N人」（和不傳種類時相同）。
+ */
+export const CHAT_TYPE_ITEM_CASES: { label: string; chatType: string; title: string; name: string; expected: Record<string, unknown> }[] = [
+  {
+    label: 'community: the bare number after the name is the member count and the trailing description is dropped',
+    chatType: 'community',
+    title: 'Fake Community C',
+    name: 'Fake Community C, 84, fake preview, 2026年12月8日, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, dateLabel: '2026年12月8日' },
+  },
+  {
+    label: 'community: an unread count before the member count',
+    chatType: 'community',
+    title: 'Fake Community C',
+    name: 'Fake Community C, 2, 84, fake preview, 上午 9:41, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, unreadCount: 2, dateLabel: '上午 9:41' },
+  },
+  {
+    label: 'thread uses the community format',
+    chatType: 'thread',
+    title: 'Fake Community C',
+    name: 'Fake Community C, 84, fake preview, 2026年12月8日, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, dateLabel: '2026年12月8日' },
+  },
+  {
+    label: 'community: too few fields to drop the description leaves the name uncertain',
+    chatType: 'community',
+    title: 'Fake Community C',
+    name: 'Fake Community C, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: null },
+  },
+  {
+    label: 'direct: same as without a chat type',
+    chatType: 'direct',
+    title: 'Fake Person A',
+    name: 'Fake Person A, 2, fake preview text, 上午 9:41',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', unreadCount: 2, dateLabel: '上午 9:41' },
+  },
+  {
+    label: 'direct: a same-name group on the list still shows its N人 field',
+    chatType: 'direct',
+    title: 'Fake Group B',
+    name: 'Fake Group B, 3人, fake preview, 2026年12月7日',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, dateLabel: '2026年12月7日' },
+  },
+  {
+    label: 'room uses the group format',
+    chatType: 'room',
+    title: 'Fake Group B',
+    name: 'Fake Group B, 3人, fake preview, 2026年12月7日',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, dateLabel: '2026年12月7日' },
+  },
+];
+/** 白名單沒有的 chatType，與不是字串的 chatType。 */
+export const UNKNOWN_CHAT_TYPE = 'fake_unknown_type';
+export const NON_STRING_CHAT_TYPE = 3;
+
 /** T8.2：各語言介面下自己送出的訊息項目結尾（時間欄[, 已讀欄]），送出結果判斷要認得。 */
 export const OWN_MESSAGE_SUFFIXES: readonly string[] = [
   '上午 9:01', '下午 12:01, 已讀', '下午 1:05, 已讀 3',

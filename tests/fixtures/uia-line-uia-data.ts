@@ -3,13 +3,16 @@ import { FAKE_MEDIA_MESSAGES, IMAGE_DRAFT_VALUE } from './send-file.ts';
 import {
   CHAT_ITEM_CASES,
   CHAT_KIND_CASES,
+  CHAT_TYPE_ITEM_CASES,
   EXPECTED_NOT_OWN_SUFFIX_RESPONSES,
   EXPECTED_OWN_SUFFIX_RESPONSES,
   MEASURED_VERSION,
+  NON_STRING_CHAT_TYPE,
   NOT_OWN_MESSAGE_SUFFIXES,
   OWN_MESSAGE_SUFFIXES,
   TITLE_CASES,
   UIA_ERROR_CODES,
+  UNKNOWN_CHAT_TYPE,
   UNKNOWN_VERSION,
 } from './uia.ts';
 
@@ -73,6 +76,19 @@ export const CHAT_ITEM_CONTRACT_CASES: (ContractCase & { label: string })[] = CH
   requests: [{ command: 'parse_chat_item', version: MEASURED_VERSION, title: c.title, name: c.name }],
   expected: [{ ok: true, ...c.expected }],
 }));
+// T9.2：呼叫者傳入聊天室種類（chatType）。
+export const CHAT_TYPE_ITEM_CONTRACT_CASES: (ContractCase & { label: string })[] = CHAT_TYPE_ITEM_CASES.map((c) => ({
+  label: c.label,
+  requests: [{ command: 'parse_chat_item', version: MEASURED_VERSION, title: c.title, name: c.name, chatType: c.chatType }],
+  expected: [{ ok: true, ...c.expected }],
+}));
+export const CHAT_TYPE_INVALID_CASE: ContractCase = {
+  requests: [
+    { command: 'parse_chat_item', version: MEASURED_VERSION, title: NAME, name: NAME, chatType: UNKNOWN_CHAT_TYPE },
+    { command: 'parse_chat_item', version: MEASURED_VERSION, title: NAME, name: NAME, chatType: NON_STRING_CHAT_TYPE },
+  ],
+  expected: [invalidArg('chatType'), invalidArg('chatType')],
+};
 export const TITLE_MATCH_CASE: ContractCase = {
   requests: TITLE_CASES.map((c) => ({ command: 'match_title', version: MEASURED_VERSION, current: c.current, expected: c.expected })),
   expected: TITLE_CASES.map((c) => ({ ok: true, match: c.match })),

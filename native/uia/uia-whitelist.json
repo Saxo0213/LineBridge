@@ -19,6 +19,12 @@
       "messageList": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView$" },
       "messageItem": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView/_$", "controlType": "Text" },
       "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)(?:人| people|명)$", "timeLabel": "^(?:(?:上午|下午|午前|午後|오전|오후) \\d{1,2}:\\d{2}|\\d{1,2}:\\d{2} (?:AM|PM))$", "readLabel": "^(?:已讀|Read|既読|읽음)( \\d+)?$", "splitDateLabel": "^(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2}, \\d{4}$" },
+      "chatTypes": { "direct": "personal", "group": "group", "room": "group", "community": "community", "thread": "community" },
+      "chatTypeKinds": {
+        "personal": { "listMemberCount": null, "listTrailingFields": 0 },
+        "group": { "listMemberCount": "^(\\d+)(?:人| people|명)$", "listTrailingFields": 0 },
+        "community": { "listMemberCount": "^(\\d+)$", "listTrailingFields": 1 }
+      },
       "sendFileButton": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/LcButton$", "controlType": "Button", "sameClassIndex": 0 },
       "sendFileName": ["傳送檔案", "Send file", "ファイル送信", "파일 전송"],
       "alertWindow": { "chain": "^(AllInOneWindow|ChatWindow)/AlertWindow$" },

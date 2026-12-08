@@ -18,6 +18,7 @@ import {
   ABORTED_PARAMS,
   CHECK_VERSION_COMMAND,
   CONTENT_NAME_UNCERTAIN_CASE,
+  CONTENT_CHAT_TYPE_CASE,
   CONTENT_OPEN_CASE,
   CONTENT_PREEXISTING_CASES,
   CONTENT_SHARED_MESSAGE_CASE,
@@ -130,6 +131,10 @@ describe('createChatWindowFinder', () => {
 describe('createChatWindowFinder with message content (F3 同名聊天室)', () => {
   it('opens the candidate whose preview matches, then checks the message list', async () => {
     expect(await findWithContent(CONTENT_OPEN_CASE)).toEqual(CONTENT_OPEN_CASE.expected);
+  });
+
+  it('passes the target chat type to find_chat and open_chat (T9.2)', async () => {
+    expect(await findWithContent(CONTENT_CHAT_TYPE_CASE)).toEqual(CONTENT_CHAT_TYPE_CASE.expected);
   });
 
   it('does not open when the checked row now shows a different chat (rows swapped after find_chat)', async () => {

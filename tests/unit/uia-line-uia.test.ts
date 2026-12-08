@@ -11,6 +11,7 @@ import {
   EXPECTED_WHITELIST_INVALID_RESPONSES,
   LINE_UIA_EXE,
   OTHER_VERSION_WHITELIST,
+  invalidChatTypeWhitelists,
   invalidNameWhitelists,
   REAL_WHITELIST,
 } from '../fixtures/uia.ts';
@@ -22,6 +23,8 @@ import {
   CHAT_ITEM_CONTRACT_CASES,
   CHAT_KIND_CASE,
   CHAT_KIND_INVALID_CASE,
+  CHAT_TYPE_INVALID_CASE,
+  CHAT_TYPE_ITEM_CONTRACT_CASES,
   CHECK_MEASURED_SUPPORTED,
   CHECK_MEASURED_VERSION,
   DECIDE_LINE_AMBIGUOUS_CASE,
@@ -148,6 +151,13 @@ describe('version whitelist decision', () => {
     writeFileSync(file, json);
     expect(pure([CHECK_MEASURED_VERSION], file)).toEqual(EXPECTED_WHITELIST_INVALID_RESPONSES);
   });
+
+  // T9.2：聊天室種類區塊不合格時整份白名單不能用。
+  it.each(invalidChatTypeWhitelists(readFileSync(REAL_WHITELIST, 'utf8')))('refuses a whitelist with %s', (label, json) => {
+    const file = join(scratch, invalidNamesWhitelistFile(label));
+    writeFileSync(file, json);
+    expect(pure([CHECK_MEASURED_VERSION], file)).toEqual(EXPECTED_WHITELIST_INVALID_RESPONSES);
+  });
 });
 
 describe('LINE process version decision', () => {
@@ -174,6 +184,18 @@ describe('chat list item name parsing', () => {
       expectPure(c);
     });
   }
+});
+
+describe('chat list item name parsing by the chat type the caller passes (T9.2)', () => {
+  for (const c of CHAT_TYPE_ITEM_CONTRACT_CASES) {
+    it(c.label, () => {
+      expectPure(c);
+    });
+  }
+
+  it('rejects a chat type the whitelist does not list, and a chat type that is not a string', () => {
+    expectPure(CHAT_TYPE_INVALID_CASE);
+  });
 });
 
 describe('current title matching', () => {

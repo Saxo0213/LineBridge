@@ -118,6 +118,20 @@ export const CONTENT_OPEN_CASE: ContentFinderCase = {
     lineVersion: MEASURED_VERSION,
   },
 };
+/**
+ * T9.2：預期值帶目標的 chatType 時，find_chat／open_chat 收到同一個 chatType。假的 LineUia 只在收到 chatType 時回候選與開啟結果，
+ * 沒收到時回 uia_argument_invalid（找聊天室窗回 chat_window_find_failed）。
+ */
+export const FAKE_CHAT_TYPE = 'direct';
+const withChatType = (response: UiaResponse | ((params: Record<string, unknown>) => UiaResponse)) => (params: Record<string, unknown>): UiaResponse =>
+  params.chatType !== FAKE_CHAT_TYPE ? { ok: false, code: 'uia_argument_invalid', argument: 'chatType' }
+    : typeof response === 'function' ? response(params) : response;
+export const CONTENT_CHAT_TYPE_CASE: ContentFinderCase = {
+  table: { find_chat: withChatType(TWINS), open_chat: withChatType(openRow({ 1: contentItem(1, 'fake hello').itemName })),
+    read_messages: messages([FAKE_DATE_LABEL, `${WINDOW_NAME}, fake hello, 上午 7:26`]) },
+  expectation: { ...WINDOW_EXPECTATION, chatType: FAKE_CHAT_TYPE },
+  expected: CONTENT_OPEN_CASE.expected,
+};
 /** find_chat 之後兩列互換：檢查過的那一列現在是另一個聊天室。 */
 export const CONTENT_SWAPPED_CASE: ContentFinderCase = {
   table: { find_chat: TWINS, open_chat: openRow({ 1: contentItem(1, 'fake bye').itemName, 2: contentItem(2, 'fake hello').itemName }),

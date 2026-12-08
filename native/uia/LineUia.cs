@@ -55,6 +55,8 @@
 // （篩選鈕「全部」、標題列通話鈕「撥號／開始通話」）。
 // T5.2（F3〈同名聊天室〉）：find_chat 的候選另外回傳清單項目原始 Name（itemName，含預覽），read_messages 回傳訊息項目的 Name。
 // 這些文字只寫到回給呼叫者的 stdout，由呼叫者在系統內部和 DB 比對；LineUia 本身不解讀、不保存。
+// T9.2：find_chat、open_chat、parse_chat_item 可以帶 chatType（DB 的 direct、group、room、community、thread）：清單 Name 的人數欄與結尾欄
+// 照白名單 chatTypes／chatTypeKinds 的種類設定解析（社群「名稱, N, 預覽, 日期, 社群說明」）。沒帶時照 nameFormat；白名單沒有的 chatType 回參數錯誤。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -184,6 +186,15 @@ internal static partial class LineUia {
     public Regex SplitDateLabel; // T8.2：含分隔字串的日期欄（英文「December 8, 2026」）；沒有設定時為 null
   }
 
+  /// <summary>
+  /// T9.2 依聊天室種類（個人、群組、社群）不同的聊天清單 Name 格式（白名單 chatTypeKinds；實測 uia-chat-types.md §1）。
+  /// 呼叫者傳入 DB 的 chatType，經白名單 chatTypes 對應到種類；沒有傳時用 nameFormat 的格式（T9.2 之前的行為）。
+  /// </summary>
+  internal sealed class ChatTypeKind {
+    public Regex ListMemberCount;    // 人數欄（第 1 組是數字）；這個種類沒有人數欄時為 null（解析時仍用 nameFormat 辨認其他聊天室的「N人」）
+    public int ListTrailingFields;   // 日期欄之後多出的欄數（社群的說明）
+  }
+
   internal sealed class Profile {
     public string Version;
     public string MainWindowClass;
@@ -202,6 +213,7 @@ internal static partial class LineUia {
     public Selector MessageList;      // 聊天室的訊息清單（LcListView）
     public Selector MessageItem;      // 訊息清單的項目（Text，資訊全部在 Name）
     public NameFormat Format;
+    public Dictionary<string, ChatTypeKind> ChatTypes;  // T9.2：DB chatType → 種類的格式（白名單 chatTypes、chatTypeKinds）
     public Selector SendFileButton;   // T6.3：輸入框工具列「傳送檔案」鈕（LcButton，同類第 0 個）
     public HashSet<string> SendFileName;  // 「傳送檔案」鈕的 Name（LINE 介面固定文字；T8.2 各語言）
     public Selector AlertWindow;      // T6.3：LINE 的提示視窗（貼上格式詢問、檔案超過上限、格式不支援），owned window
@@ -270,6 +282,7 @@ internal static partial class LineUia {
         p.Format.ReadLabel = Rx(Str(f, "readLabel"));
         string splitDate = OptStr(f, "splitDateLabel");
         p.Format.SplitDateLabel = splitDate == null ? null : Rx(splitDate);
+        p.ChatTypes = ChatTypeKinds(v);
         p.SendFileButton = Sel(Obj(v, "sendFileButton"));
         p.SendFileName = Names(v, "sendFileName");
         p.AlertWindow = Sel(Obj(v, "alertWindow"));
@@ -326,6 +339,35 @@ internal static partial class LineUia {
         list.Versions[p.Version] = p;
       }
       return list;
+    }
+
+    /// <summary>
+    /// T9.2 chatTypes（DB chatType → 種類名稱）與 chatTypeKinds（種類名稱 → listMemberCount、listTrailingFields）。
+    /// 兩個都不能是空的；chatTypes 對應到的種類都要在 chatTypeKinds 裡。listMemberCount 是 null 表示沒有人數欄。
+    /// </summary>
+    static Dictionary<string, ChatTypeKind> ChatTypeKinds(Dictionary<string, object> v) {
+      Dictionary<string, object> types = Obj(v, "chatTypes");
+      Dictionary<string, object> kinds = Obj(v, "chatTypeKinds");
+      if (types.Count == 0 || kinds.Count == 0) throw Invalid();
+      var parsed = new Dictionary<string, ChatTypeKind>(StringComparer.Ordinal);
+      foreach (KeyValuePair<string, object> entry in kinds) {
+        Dictionary<string, object> k = entry.Value as Dictionary<string, object>;
+        if (k == null || entry.Key.Length == 0) throw Invalid();
+        var kind = new ChatTypeKind();
+        string member = OptStr(k, "listMemberCount");
+        kind.ListMemberCount = member == null ? null : CountRx(member);
+        kind.ListTrailingFields = OptInt(k, "listTrailingFields");
+        if (kind.ListTrailingFields < 0) throw Invalid();
+        parsed[entry.Key] = kind;
+      }
+      var result = new Dictionary<string, ChatTypeKind>(StringComparer.Ordinal);
+      foreach (KeyValuePair<string, object> entry in types) {
+        string kindName = entry.Value as string;
+        ChatTypeKind kind;
+        if (entry.Key.Length == 0 || kindName == null || !parsed.TryGetValue(kindName, out kind)) throw Invalid();
+        result[entry.Key] = kind;
+      }
+      return result;
     }
 
     static UiaFailure Invalid() { return new UiaFailure("uia_whitelist_invalid"); }
@@ -572,8 +614,9 @@ internal static partial class LineUia {
     if (command == "parse_chat_item") {
       string name = RequireString(request, "name", MaxNameChars);
       string title = RequireString(request, "title", MaxNameChars);
+      string chatType = OptionalText(request, "chatType");
       Profile p = RequireProfile(whitelist, version);
-      ChatItemInfo info = ParseChatItem(name, title, p.Format);
+      ChatItemInfo info = ParseChatItem(name, title, p.Format, ChatTypeOf(chatType, p));
       Dictionary<string, object> r = Ok();
       r["candidate"] = info != null;
       if (info != null) InfoFields(r, info);
@@ -629,9 +672,11 @@ internal static partial class LineUia {
       pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
       settleMs = OptionalInt(request, "settleMs", 500, 10000, 1500);
     }
+    string chatType = null;
     if (command == "find_chat" || command == "open_chat") {
       title = RequireString(request, "title", MaxNameChars);
       pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
+      chatType = OptionalText(request, "chatType");
     }
     if (command == "read_messages") {
       title = RequireString(request, "title", MaxNameChars);
@@ -648,6 +693,7 @@ internal static partial class LineUia {
     LineProcess line = DetectLine(whitelist.ProcessName);
     try {
       Profile profile = RequireProfile(whitelist, line.Version);
+      ChatTypeKind chatKind = ChatTypeOf(chatType, profile);  // 白名單沒有這個 chatType 時，在讀 LINE 畫面之前回參數錯誤
       Scene scene = Observe(line, profile);
       List<object> checkpoints = CheckStructure(profile, scene);
       if (command == "version") {
@@ -658,8 +704,10 @@ internal static partial class LineUia {
         return r;
       }
       // find_chat、open_chat 都先把篩選切回「全部」，兩次列舉的清單才一致，也不會漏掉同名候選。
-      if (command == "find_chat") return FindChat(profile, EnsureAllFilter(profile, scene, line, pollMs), title, line.Version);
-      if (command == "open_chat") return OpenChat(profile, EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, timeoutMs, pollMs);
+      if (command == "find_chat") return FindChat(profile, EnsureAllFilter(profile, scene, line, pollMs), title, chatKind, line.Version);
+      if (command == "open_chat") {
+        return OpenChat(profile, EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, chatKind, timeoutMs, pollMs);
+      }
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
       if (command == "set_text") return SetText(profile, scene, title, text, timeoutMs, pollMs, line.Version);
@@ -745,6 +793,14 @@ internal static partial class LineUia {
     string s = v as string;
     if (s == null || s.Length > MaxRequestChars) throw new UiaFailure("uia_argument_invalid").With("argument", key);
     return s;
+  }
+
+  /// <summary>T9.2 呼叫者傳入的 DB chatType 對應到的種類格式；沒有傳時為 null（用 nameFormat）。白名單沒有這個 chatType 時回參數錯誤。</summary>
+  static ChatTypeKind ChatTypeOf(string chatType, Profile p) {
+    if (chatType == null) return null;
+    ChatTypeKind kind;
+    if (!p.ChatTypes.TryGetValue(chatType, out kind)) throw new UiaFailure("uia_argument_invalid").With("argument", "chatType");
+    return kind;
   }
 
   static int OptionalInt(Dictionary<string, object> request, string key, int min, int max, int fallback) {
