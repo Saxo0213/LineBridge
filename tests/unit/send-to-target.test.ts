@@ -29,7 +29,7 @@ const OUTCOME_BY_TEXT: Record<string, 'sent' | 'fill_failed' | 'enter_lost' | 'e
   'Fake unknown': 'unknown',
 };
 
-const BEFORE = { count: 3, last: 'Fake Person A, 早安, 上午 9:00' };
+const BEFORE = { count: 3, last: 'Fake Person A, 早安, 上午 9:00', tail: ['Fake Person A, 早安, 上午 9:00'] };
 
 const fakePorts: SendTextPorts = {
   fillText: (_title, text) => Promise.resolve(OUTCOME_BY_TEXT[text] === 'fill_failed' ? { ok: false, code: 'uia_text_set_failed' } : { ok: true }),

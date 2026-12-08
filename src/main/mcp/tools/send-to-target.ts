@@ -120,7 +120,7 @@ export interface SendTextPorts {
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
 }
 
-type Before = { count: number; last: string | null };
+type Before = { count: number; last: string | null; tail: string[] };
 
 /** T6.3 送圖片、送檔案的元件介面（uia clipboard、file-dialog、send-action、result-check 與 system send-file-check 同形）。 */
 export interface SendMediaPorts {

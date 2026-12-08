@@ -35,11 +35,12 @@ export interface ResultChecker {
   /** `before` 是送出動作回傳的送鍵前訊息清單。 */
   check(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal): Promise<ResultCheckResult>;
   /**
-   * T6.3：圖片、檔案的結果檢查（LineUia check_result media）。sent＝輸入框是空的、訊息清單在最後新增一項，而且觀察滿
-   * alertWatchMs 都沒有 LINE 提示視窗；出現提示視窗（超過上限、格式不支援）就關閉，回 failed（`alert`）。
+   * T6.3：圖片、檔案的結果檢查（LineUia check_result media）。sent＝輸入框是空的、訊息清單剛好插入一項（可以插在尾端固定的
+   * 送失敗項目前面，比對 `before.tail`），而且觀察滿 alertWatchMs 都沒有 LINE 提示視窗；出現提示視窗（超過上限、格式不支援）
+   * 就關閉，回 failed（`alert`）；關不掉回 unknown（`alertOpen`）。
    * 圖片：時限到了草稿還在就清空，清單沒變才是 failed。其他都是 unknown。
    */
-  checkMedia(title: string, media: 'image' | 'file', before: { count: number; last: string | null }, signal: AbortSignal):
+  checkMedia(title: string, media: 'image' | 'file', before: { count: number; tail: string[] }, signal: AbortSignal):
     Promise<MediaResultCheckResult>;
 }
 
@@ -54,7 +55,8 @@ export interface MediaResultCheckConfig {
 }
 
 export type MediaResultCheckResult =
-  | { ok: true; result: SendResult; cleared: boolean; /** 看過並關閉了 LINE 提示視窗。 */ alert: boolean; lineVersion: string | null }
+  | { ok: true; result: SendResult; cleared: boolean; /** 看過 LINE 提示視窗。 */ alert: boolean;
+    /** 提示視窗關不掉、還開著（結果是 unknown，要使用者處理）。 */ alertOpen: boolean; lineVersion: string | null }
   | { ok: false; code: ResultCheckErrorCode; cause?: string; lineVersion?: string };
 
 function isSendResult(value: unknown): value is SendResult {
@@ -64,16 +66,18 @@ function isSendResult(value: unknown): value is SendResult {
 export function createResultChecker(client: UiaClient, config: ResultCheckConfig, media: MediaResultCheckConfig): ResultChecker {
   return {
     async checkMedia(title, kind, before, signal) {
-      const response = await client.request('check_result', { title, media: kind, beforeCount: before.count, beforeLast: before.last,
+      const response = await client.request('check_result', { title, media: kind, beforeCount: before.count, beforeTail: before.tail,
         timeoutMs: media.timeoutMs, pollMs: media.pollMs, settleMs: media.settleMs,
         alertWatchMs: kind === 'image' ? media.imageAlertWatchMs : media.fileAlertWatchMs }, signal);
       const lineVersion = typeof response.version === 'string' ? response.version : undefined;
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) return { ok: false, code: 'result_check_failed', cause: uiaCauseOf(response), ...version };
-      if (!isSendResult(response.result) || typeof response.cleared !== 'boolean' || typeof response.alert !== 'boolean') {
+      if (!isSendResult(response.result) || typeof response.cleared !== 'boolean' || typeof response.alert !== 'boolean'
+        || typeof response.alertOpen !== 'boolean') {
         return { ok: false, code: 'result_check_bad_response', ...version };
       }
-      return { ok: true, result: response.result, cleared: response.cleared, alert: response.alert, lineVersion: lineVersion ?? null };
+      return { ok: true, result: response.result, cleared: response.cleared, alert: response.alert, alertOpen: response.alertOpen,
+        lineVersion: lineVersion ?? null };
     },
     async check(title, text, before, signal) {
       const response = await client.request('check_result', { title, text, beforeCount: before.count, beforeLast: before.last,

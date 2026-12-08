@@ -30,7 +30,7 @@ export interface FileDialogConfig {
 }
 
 export type SendFileResult =
-  | { ok: true; window: 'main' | 'separate'; before: { count: number; last: string | null }; lineVersion: string | null }
+  | { ok: true; window: 'main' | 'separate'; before: { count: number; last: string | null; tail: string[] }; lineVersion: string | null }
   | { ok: false; code: FileDialogErrorCode; cause?: string; mayHaveSent: boolean; lineVersion?: string };
 
 export interface FileDialogSender {
@@ -67,11 +67,13 @@ export function createFileDialogSender(client: UiaClient, config: FileDialogConf
       const window = response.window === 'main' || response.window === 'separate' ? response.window : null;
       const count = response.beforeCount;
       const last = response.beforeLast;
-      if (!window || typeof count !== 'number' || !Number.isInteger(count) || count < 0 || (last !== null && typeof last !== 'string')) {
+      const tail = response.beforeTail;
+      if (!window || typeof count !== 'number' || !Number.isInteger(count) || count < 0 || (last !== null && typeof last !== 'string')
+        || !Array.isArray(tail) || tail.length > 8 || !tail.every((item) => typeof item === 'string')) {
         // LineUia 回了成功：已經按了「開啟」，只是回應不完整。
         return { ok: false, code: 'file_dialog_bad_response', mayHaveSent: true, ...version };
       }
-      return { ok: true, window, before: { count, last }, lineVersion: lineVersion ?? null };
+      return { ok: true, window, before: { count, last, tail: tail as string[] }, lineVersion: lineVersion ?? null };
     },
   };
 }

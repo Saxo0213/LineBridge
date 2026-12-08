@@ -32,6 +32,13 @@ export interface MessageListSnapshot {
   count: number;
   /** 最後一項的 Name；清單是空的時為 null。 */
   last: string | null;
+  /** T6.3：最後幾項（LineUia 最多 8 項）的 Name，由舊到新；圖片、檔案的結果檢查用。 */
+  tail: string[];
+}
+
+/** 純函式：LineUia 回應的 beforeTail（字串陣列）；格式不對回 null。 */
+export function tailOf(value: unknown): string[] | null {
+  return Array.isArray(value) && value.length <= 8 && value.every((item) => typeof item === 'string') ? value as string[] : null;
 }
 
 export type FillTextResult =
@@ -90,11 +97,12 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
     const window = windowOf(response);
     const count = response.beforeCount;
     const last = response.beforeLast;
-    if (!window || typeof count !== 'number' || !Number.isInteger(count) || count < 0 || (last !== null && typeof last !== 'string')) {
+    const tail = tailOf(response.beforeTail);
+    if (!window || typeof count !== 'number' || !Number.isInteger(count) || count < 0 || (last !== null && typeof last !== 'string') || !tail) {
       // LineUia 回了成功：Enter 已經送出，只是回應不完整。
       return { ok: false, code: 'send_action_bad_response', mayHaveSent: true, ...version };
     }
-    return { ok: true, window, before: { count, last }, lineVersion: lineVersion ?? null };
+    return { ok: true, window, before: { count, last, tail }, lineVersion: lineVersion ?? null };
   };
   return {
     async fillText(title, text, signal) {

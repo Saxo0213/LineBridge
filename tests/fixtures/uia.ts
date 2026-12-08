@@ -69,6 +69,7 @@ export const UIA_ERROR_CODES = [
   'uia_send_post_failed',
   // T6.3 送圖片、送檔案
   'uia_alert_preexisting',
+  'uia_alert_close_failed',
   'uia_file_unreadable',
   'uia_image_unreadable',
   'uia_clipboard_busy',

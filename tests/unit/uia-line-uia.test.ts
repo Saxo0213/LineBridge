@@ -328,8 +328,11 @@ describe('send result decision for one poll of the input box and the message lis
 });
 
 describe('image and file result decision for one poll (T6.3)', () => {
-  const base = { command: 'decide_media_result', version: MEASURED_VERSION, beforeCount: 3, beforeLast: 'Fake Person A, 早安, 上午 9:00' };
-  const appended = { afterCount: 4, afterPrev: base.beforeLast, afterLast: 'Fake Person B, 圖片, 上午 9:01' };
+  const older = 'Fake Person A, 早安, 上午 9:00';
+  const failedFile = 'Fake Person B, 檔案, 上午 8:00';
+  const mine = 'Fake Person B, 圖片, 上午 9:01';
+  const base = { command: 'decide_media_result', version: MEASURED_VERSION, beforeCount: 3, beforeTail: [older] };
+  const appended = { afterCount: 4, afterTail: [older, mine] };
   const poll = (fields: object) => ({ ...base, alertSeen: false, watchDone: false, timedOut: false, ...fields });
   const imageDraft = '￼\n';
 
@@ -338,8 +341,29 @@ describe('image and file result decision for one poll (T6.3)', () => {
       poll({ media: 'file', value: '', ...appended }),
       poll({ media: 'file', value: '', ...appended, watchDone: true }),
       poll({ media: 'image', value: '', ...appended, watchDone: true }),
+      poll({ media: 'image', value: '', beforeCount: 0, beforeTail: [], afterCount: 1, afterTail: [mine], watchDone: true }),
     ]);
-    expect(responses).toEqual([{ ok: true, result: null }, { ok: true, result: 'sent' }, { ok: true, result: 'sent' }]);
+    expect(responses).toEqual([{ ok: true, result: null }, { ok: true, result: 'sent' }, { ok: true, result: 'sent' }, { ok: true, result: 'sent' }]);
+  });
+
+  it('takes an item inserted before failed items that stay at the end of the list as sent (T6.3 real test)', () => {
+    const responses = pure([
+      poll({ media: 'image', value: '', beforeTail: [older, failedFile], afterCount: 4, afterTail: [older, mine, failedFile], watchDone: true }),
+      poll({ media: 'file', value: '', beforeTail: [older, failedFile, failedFile], afterCount: 4,
+        afterTail: [older, mine, failedFile, failedFile], watchDone: true }),
+    ]);
+    expect(responses).toEqual([{ ok: true, result: 'sent' }, { ok: true, result: 'sent' }]);
+  });
+
+  it('does not take a scrolled, replaced or two-item change as one inserted item', () => {
+    const responses = pure([
+      poll({ media: 'file', value: '', beforeTail: [older, failedFile], afterCount: 4, afterTail: [failedFile, mine, older], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: '', beforeTail: [older, failedFile], afterCount: 3, afterTail: [failedFile, mine], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: '', beforeTail: [older, failedFile], afterCount: 5, afterTail: [older, mine, failedFile], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: '', beforeTail: [older, failedFile], afterCount: 4, afterTail: [mine, 'Fake other', failedFile], timedOut: true,
+        watchDone: true }),
+    ]);
+    expect(responses).toEqual(Array.from({ length: 4 }, () => ({ ok: true, result: 'unknown' })));
   });
 
   it('reports failed as soon as a LINE alert was seen, even when an item was appended (oversize leaves a failed item)', () => {
@@ -348,27 +372,31 @@ describe('image and file result decision for one poll (T6.3)', () => {
 
   it('reports failed at the time limit only for an image draft still in the input, and unknown otherwise', () => {
     const responses = pure([
-      poll({ media: 'image', value: imageDraft, afterCount: 3, afterLast: base.beforeLast, timedOut: true, watchDone: true }),
-      poll({ media: 'file', value: imageDraft, afterCount: 3, afterLast: base.beforeLast, timedOut: true, watchDone: true }),
-      poll({ media: 'file', value: '', afterCount: 3, afterLast: base.beforeLast, timedOut: true, watchDone: true }),
+      poll({ media: 'image', value: imageDraft, afterCount: 3, afterTail: [older], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: imageDraft, afterCount: 3, afterTail: [older], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: '', afterCount: 3, afterTail: [older], timedOut: true, watchDone: true }),
       poll({ media: 'image', value: null, afterCount: null, timedOut: true, watchDone: true }),
-      poll({ media: 'image', value: '', afterCount: 3, afterPrev: 'Fake older', afterLast: base.beforeLast, timedOut: true, watchDone: true }),
     ]);
     expect(responses).toEqual([
       { ok: true, result: 'failed' }, { ok: true, result: 'unknown' }, { ok: true, result: 'unknown' }, { ok: true, result: 'unknown' },
-      { ok: true, result: 'unknown' },
     ]);
   });
 
-  it('rejects a missing or unknown media and missing flags', () => {
+  it('rejects a missing or unknown media, a bad tail and missing flags', () => {
     const responses = pure([
       poll({ value: '', ...appended }),
       poll({ media: 'video', value: '', ...appended }),
+      poll({ media: 'file', value: '', ...appended, beforeTail: [1] }),
+      poll({ media: 'file', value: '', ...appended, beforeTail: Array.from({ length: 9 }, () => older) }),
+      poll({ media: 'file', value: '', afterCount: 4 }),
       { ...base, media: 'file', value: '', ...appended, alertSeen: false, timedOut: false },
     ]);
     expect(responses).toEqual([
       { ok: false, code: 'uia_argument_invalid', argument: 'media' },
       { ok: false, code: 'uia_argument_invalid', argument: 'media' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'beforeTail' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'beforeTail' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'afterTail' },
       { ok: false, code: 'uia_argument_invalid', argument: 'watchDone' },
     ]);
   });
@@ -477,7 +505,7 @@ describe('UIA commands: checks that answer before LINE is looked up', () => {
       { ok: false, code: 'uia_file_unreadable' },
       { ok: false, code: 'uia_argument_invalid', argument: 'dialogTimeoutMs' },
       { ok: false, code: 'uia_argument_invalid', argument: 'media' },
-      { ok: false, code: 'uia_argument_invalid', argument: 'beforeCount' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'beforeTail' },
       { ok: false, code: 'uia_argument_invalid', argument: 'alertWatchMs' },
     ]);
   });

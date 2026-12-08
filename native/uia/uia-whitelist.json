@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "notes": "F3 version whitelist for LineUia.exe. chain = ClassNames from the top-level window joined by '/', empty ClassName written as '_' (same rule as uia-survey/tools/check.ps1). path = ClassName[sibling index] joined by '/'. Checkpoints are the subset of uia-survey/tools/checkpoints.json critical items used by implemented components (T5.1: CH-01..CH-04, SP-03, SP-04; T5.3: CH-05, SP-05 input box). T6.3: sendFileButton, alertWindow, imageDraftValue and fileDialog come from the T6.1/T6.2 measurements (docs/reference/file-send-experiments.md; fileDialog texts measured 2026-12-08 on the test computer).",
+  "notes": "F3 version whitelist for LineUia.exe. chain = ClassNames from the top-level window joined by '/', empty ClassName written as '_' (same rule as uia-survey/tools/check.ps1). path = ClassName[sibling index] joined by '/'. Checkpoints are the subset of uia-survey/tools/checkpoints.json critical items used by implemented components (T5.1: CH-01..CH-04, SP-03, SP-04; T5.3: CH-05, SP-05 input box). T6.3: sendFileButton, alertWindow, imageDraftValue and fileDialog come from the T6.1/T6.2 measurements (docs/reference/file-send-experiments.md; fileDialog texts measured 2026-12-08 on the test computer). T6-01..T6-05 come from uia-survey/tools/checkpoints.json and apply only while a file dialog or an AlertWindow is open (T6-05: minCount 1, the measured paste-format popup has 2 buttons but the oversize alert has 1).",
   "processName": "LINE",
   "versions": {
     "26.6.0.4004": {
@@ -49,6 +49,31 @@
           "id": "CH-05", "window": "main", "appliesIf": "^AllInOneWindow/.*/ChatMessagePanel$",
           "select": { "chain": "^AllInOneWindow/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/AutoSuggestTextArea$" },
           "expect": { "count": 1, "controlType": "Edit" }
+        },
+        {
+          "id": "T6-01", "window": "main", "appliesIf": "^AllInOneWindow/#32770$",
+          "select": { "chain": "^AllInOneWindow/#32770$" },
+          "expect": { "count": 1 }
+        },
+        {
+          "id": "T6-02", "window": "main", "appliesIf": "^AllInOneWindow/#32770$",
+          "select": { "chain": "^AllInOneWindow/#32770/ComboBoxEx32/ComboBox/Edit$" },
+          "expect": { "count": 1, "controlType": "Pane" }
+        },
+        {
+          "id": "T6-03", "window": "main", "appliesIf": "^AllInOneWindow/#32770$",
+          "select": { "chain": "^AllInOneWindow/#32770/Button$" },
+          "expect": { "minCount": 2 }
+        },
+        {
+          "id": "T6-04", "window": "main", "appliesIf": "^AllInOneWindow/#32770/.*/UIItem$",
+          "select": { "chain": "^AllInOneWindow/#32770/.*/UIItem$", "controlType": "ListItem" },
+          "expect": { "minCount": 1, "patternsInclude": ["InvokePattern"] }
+        },
+        {
+          "id": "T6-05", "window": "main", "appliesIf": "^AllInOneWindow/AlertWindow/LcWidget/LcButton$",
+          "select": { "chain": "^AllInOneWindow/AlertWindow/LcWidget/LcButton$" },
+          "expect": { "minCount": 1, "controlType": "Button" }
         },
         {
           "id": "SP-03", "window": "chat", "appliesIf": null,

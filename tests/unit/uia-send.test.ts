@@ -104,12 +104,13 @@ describe('send action (Enter)', () => {
   const action = (entry: TableEntry) => createSendAction(tableClient({ send_enter: entry }), { fillTimeoutMs: 1500, fillPollMs: 100 });
 
   it('returns the message list before the key, including an empty list', async () => {
-    expect(await action({ ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 12, beforeLast: 'Fake Person B, 早安, 上午 9:00' })
+    const tail = ['Fake Person A, 早, 上午 8:00', 'Fake Person B, 早安, 上午 9:00'];
+    expect(await action({ ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 12, beforeLast: 'Fake Person B, 早安, 上午 9:00', beforeTail: tail })
       .pressEnter(NAME, TEXT, signal)).toEqual({
-      ok: true, window: 'main', before: { count: 12, last: 'Fake Person B, 早安, 上午 9:00' }, lineVersion: MEASURED_VERSION,
+      ok: true, window: 'main', before: { count: 12, last: 'Fake Person B, 早安, 上午 9:00', tail }, lineVersion: MEASURED_VERSION,
     });
-    expect(await action({ ok: true, window: 'separate', beforeCount: 0, beforeLast: null }).pressEnter(NAME, TEXT, signal)).toEqual({
-      ok: true, window: 'separate', before: { count: 0, last: null }, lineVersion: null,
+    expect(await action({ ok: true, window: 'separate', beforeCount: 0, beforeLast: null, beforeTail: [] }).pressEnter(NAME, TEXT, signal)).toEqual({
+      ok: true, window: 'separate', before: { count: 0, last: null, tail: [] }, lineVersion: null,
     });
   });
 
@@ -130,7 +131,10 @@ describe('send action (Enter)', () => {
     for (const cause of ['uia_client_timeout', 'uia_client_aborted', 'uia_client_bad_response']) {
       expect(await action({ ok: false, code: cause }).pressEnter(NAME, TEXT, signal)).toEqual({ ok: false, code: 'send_action_failed', cause, mayHaveSent: true });
     }
-    expect(await action({ ok: true, window: 'main', beforeCount: -1, beforeLast: null }).pressEnter(NAME, TEXT, signal)).toEqual({
+    expect(await action({ ok: true, window: 'main', beforeCount: -1, beforeLast: null, beforeTail: [] }).pressEnter(NAME, TEXT, signal)).toEqual({
+      ok: false, code: 'send_action_bad_response', mayHaveSent: true,
+    });
+    expect(await action({ ok: true, window: 'main', beforeCount: 1, beforeLast: 'Fake', beforeTail: [1] }).pressEnter(NAME, TEXT, signal)).toEqual({
       ok: false, code: 'send_action_bad_response', mayHaveSent: true,
     });
     expect(enterMayHaveSent('uia_send_focus_failed')).toBe(false);
@@ -160,18 +164,21 @@ describe('result check', () => {
   });
 
   it('checks an image or a file with its own alert watch time and reports whether an alert was closed (T6.3)', async () => {
-    const entry: TableEntry = (p) => (p.title === NAME && p.text === undefined && p.beforeCount === 12 && p.beforeLast === before.last
-      && p.timeoutMs === 15000 && p.pollMs === 250 && p.settleMs === 1500
+    const mediaBefore = { count: 12, tail: ['Fake Person A, 早, 上午 8:00', before.last] };
+    const entry: TableEntry = (p) => (p.title === NAME && p.text === undefined && p.beforeCount === 12
+      && JSON.stringify(p.beforeTail) === JSON.stringify(mediaBefore.tail) && p.timeoutMs === 15000 && p.pollMs === 250 && p.settleMs === 1500
       && ((p.media === 'image' && p.alertWatchMs === 3000) || (p.media === 'file' && p.alertWatchMs === 12000))
-      ? { ok: true, version: MEASURED_VERSION, result: p.media === 'file' ? 'failed' : 'sent', cleared: false, alert: p.media === 'file' }
+      ? { ok: true, version: MEASURED_VERSION, result: p.media === 'file' ? 'failed' : 'sent', cleared: false, alert: p.media === 'file', alertOpen: false }
       : fail('uia_argument_invalid'));
-    expect(await checker(entry).checkMedia(NAME, 'image', before, signal)).toEqual({
-      ok: true, result: 'sent', cleared: false, alert: false, lineVersion: MEASURED_VERSION,
+    expect(await checker(entry).checkMedia(NAME, 'image', mediaBefore, signal)).toEqual({
+      ok: true, result: 'sent', cleared: false, alert: false, alertOpen: false, lineVersion: MEASURED_VERSION,
     });
-    expect(await checker(entry).checkMedia(NAME, 'file', before, signal)).toEqual({
-      ok: true, result: 'failed', cleared: false, alert: true, lineVersion: MEASURED_VERSION,
+    expect(await checker(entry).checkMedia(NAME, 'file', mediaBefore, signal)).toEqual({
+      ok: true, result: 'failed', cleared: false, alert: true, alertOpen: false, lineVersion: MEASURED_VERSION,
     });
-    expect(await checker({ ok: true, result: 'sent', cleared: false }).checkMedia(NAME, 'file', before, signal)).toEqual({
+    expect(await checker({ ok: true, result: 'unknown', cleared: false, alert: true, alertOpen: true }).checkMedia(NAME, 'file', mediaBefore, signal))
+      .toEqual({ ok: true, result: 'unknown', cleared: false, alert: true, alertOpen: true, lineVersion: null });
+    expect(await checker({ ok: true, result: 'sent', cleared: false, alert: false }).checkMedia(NAME, 'file', mediaBefore, signal)).toEqual({
       ok: false, code: 'result_check_bad_response',
     });
   });
@@ -197,6 +204,7 @@ describe('image paste (T6.3)', () => {
       [fail('uia_paste_alert', { cleared: true }), { code: 'clipboard_paste_failed', cause: 'uia_paste_alert', cleared: true }],
       [fail('uia_paste_mismatch', { cleared: false }), { code: 'clipboard_paste_failed', cause: 'uia_paste_mismatch', cleared: false }],
       [fail('uia_alert_preexisting'), { code: 'clipboard_paste_failed', cause: 'uia_alert_preexisting' }],
+      [fail('uia_alert_close_failed'), { code: 'clipboard_paste_failed', cause: 'uia_alert_close_failed' }],
       [{ ok: false, code: 'uia_client_spawn_failed', cause: 'ENOENT' }, { code: 'clipboard_failed', cause: 'uia_client_spawn_failed:ENOENT' }],
     ];
     for (const [response, expected] of cases) {
@@ -210,9 +218,9 @@ describe('image paste (T6.3)', () => {
 
   it('presses Enter on an image draft without a text', async () => {
     const entry: TableEntry = (p) => (p.title === NAME && p.media === 'image' && p.text === undefined
-      ? { ok: true, window: 'main', beforeCount: 4, beforeLast: null } : fail('uia_argument_invalid'));
+      ? { ok: true, window: 'main', beforeCount: 4, beforeLast: 'Fake failed file', beforeTail: ['Fake a', 'Fake failed file'] } : fail('uia_argument_invalid'));
     expect(await createSendAction(tableClient({ send_enter: entry }), { fillTimeoutMs: 1500, fillPollMs: 100 }).pressImageEnter(NAME, signal))
-      .toEqual({ ok: true, window: 'main', before: { count: 4, last: null }, lineVersion: null });
+      .toEqual({ ok: true, window: 'main', before: { count: 4, last: 'Fake failed file', tail: ['Fake a', 'Fake failed file'] }, lineVersion: null });
   });
 });
 
@@ -221,9 +229,11 @@ describe('file dialog (T6.3)', () => {
 
   it('passes the path and limits, and returns the message list before Open', async () => {
     const entry: TableEntry = (p) => (p.title === NAME && p.path === FILE_PATH && p.dialogTimeoutMs === 5000 && p.pollMs === 50
-      ? { ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 7, beforeLast: 'Fake Person B, 早安, 上午 9:00' } : fail('uia_argument_invalid'));
+      ? { ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 7, beforeLast: 'Fake Person B, 早安, 上午 9:00',
+        beforeTail: ['Fake Person B, 早安, 上午 9:00'] } : fail('uia_argument_invalid'));
     expect(await sender(entry).sendFile(NAME, FILE_PATH, signal)).toEqual({
-      ok: true, window: 'main', before: { count: 7, last: 'Fake Person B, 早安, 上午 9:00' }, lineVersion: MEASURED_VERSION,
+      ok: true, window: 'main', before: { count: 7, last: 'Fake Person B, 早安, 上午 9:00', tail: ['Fake Person B, 早安, 上午 9:00'] },
+      lineVersion: MEASURED_VERSION,
     });
   });
 

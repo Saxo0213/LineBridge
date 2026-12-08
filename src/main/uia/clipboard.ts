@@ -12,7 +12,7 @@ import { uiaCauseOf, type UiaClient, type UiaResponse } from './uia-client.js';
  * - `clipboard_busy`：剪貼簿被別的程式佔用或在貼上前被改掉（cause：uia_clipboard_busy、uia_clipboard_changed）。
  * - `clipboard_image_unreadable`：檔案讀不到或不是能解碼的圖片（cause：uia_file_unreadable、uia_image_unreadable）。
  * - `clipboard_paste_failed`：焦點、前景不對，或貼上後輸入框不是圖片草稿、LINE 跳出提示視窗
- *   （cause：uia_paste_focus_failed、uia_paste_mismatch、uia_paste_alert、uia_alert_preexisting）。
+ *   （cause：uia_paste_focus_failed、uia_paste_mismatch、uia_paste_alert、uia_alert_preexisting、uia_alert_close_failed（提示視窗還開著））。
  * - `clipboard_failed`：其他失敗（cause：例如 uia_state_chat_not_found、uia_client_timeout）。
  * - `clipboard_bad_response`：LineUia 的成功回應缺少必要欄位。
  */
@@ -39,7 +39,8 @@ export function pasteImageCode(cause: string): ClipboardErrorCode {
   if (cause === 'uia_state_draft_present') return 'clipboard_draft_present';
   if (cause === 'uia_clipboard_busy' || cause === 'uia_clipboard_changed') return 'clipboard_busy';
   if (cause === 'uia_file_unreadable' || cause === 'uia_image_unreadable') return 'clipboard_image_unreadable';
-  if (cause === 'uia_paste_focus_failed' || cause === 'uia_paste_mismatch' || cause === 'uia_paste_alert' || cause === 'uia_alert_preexisting') {
+  if (cause === 'uia_paste_focus_failed' || cause === 'uia_paste_mismatch' || cause === 'uia_paste_alert' || cause === 'uia_alert_preexisting'
+    || cause === 'uia_alert_close_failed') {
     return 'clipboard_paste_failed';
   }
   return 'clipboard_failed';

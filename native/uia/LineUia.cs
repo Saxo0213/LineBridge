@@ -36,9 +36,11 @@
 //   send_file {title, path, dialogTimeoutMs?, pollMs?} 檔案 (b)：輸入框是空的 → Invoke「傳送檔案」→ 等這個視窗擁有的 #32770 →
 //                                                只用 Win32 操作直接子層：核對開啟／取消鈕（class、ctrlId、父視窗、文字）、檔名欄寫入後讀回 →
 //                                                BM_CLICK 開啟。任何一項核對失敗就對 #32770 送 WM_CLOSE，不猜；不碰檔案清單
-//   check_result {title, media:"image"|"file", beforeCount, beforeLast, alertWatchMs?, ...}
-//                                                圖片、檔案的結果檢查：輸入框是空的、訊息清單新增一項，而且 alertWatchMs 內沒有 AlertWindow，才是 sent；
-//                                                出現 AlertWindow 就關閉，回 failed（alert:true）
+//   send_enter、send_file 另外回傳 beforeTail（訊息清單最後 8 項的 Name）。
+//   check_result {title, media:"image"|"file", beforeCount, beforeTail, alertWatchMs?, ...}
+//                                                圖片、檔案的結果檢查：輸入框是空的、訊息清單剛好插入一項（可以插在尾端固定的送失敗項目前面），
+//                                                而且 alertWatchMs 內沒有 AlertWindow，才是 sent；出現 AlertWindow 就關閉，回 failed（alert:true）；
+//                                                關不掉回 unknown（alertOpen:true）
 //   這三個指令會改剪貼簿（paste_image，事後還原）、送 Ctrl+V（SendInput，送前確認前景）、按選檔視窗的「開啟」（會送出）。
 // --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
@@ -108,6 +110,7 @@ internal static class LineUia {
     "uia_send_target_changed",      // send_enter：等焦點後重新定位，已經不是同一個視窗或同一個輸入框，不送鍵
     "uia_send_post_failed",         // send_enter：PostMessage WM_KEYDOWN 失敗（沒有送出按鍵）
     "uia_alert_preexisting",        // paste_image、send_file：動作前已經有 LINE 提示視窗（AlertWindow）開著，不動它、不送
+    "uia_alert_close_failed",       // paste_image：貼上後跳出的提示視窗關不掉（WindowPattern.Close 後仍在）；沒有送出，視窗留著要使用者處理
     "uia_file_unreadable",          // paste_image、send_file：路徑不是現存的檔案，或讀不到
     "uia_image_unreadable",         // paste_image：檔案不是能解碼的圖片
     "uia_clipboard_busy",           // paste_image：剪貼簿一直被別的程式開著，打不開（沒有改剪貼簿）
@@ -593,13 +596,15 @@ internal static class LineUia {
       string media = OptionalMedia(request, true);
       if (media == null) throw new UiaFailure("uia_argument_invalid").With("argument", "media");
       int beforeCount = RequireInt(request, "beforeCount", 0, MaxListIndex);
-      string beforeLast = OptionalText(request, "beforeLast");
+      List<string> beforeTail = RequireTail(request, "beforeTail", MediaTailSize);
       string value = OptionalText(request, "value");
       object rawAfter;
       int? afterCount = null;
-      if (request.TryGetValue("afterCount", out rawAfter) && rawAfter != null) afterCount = RequireInt(request, "afterCount", 0, MaxListIndex);
-      string afterPrev = OptionalText(request, "afterPrev");
-      string afterLast = OptionalText(request, "afterLast");
+      List<string> afterTail = null;
+      if (request.TryGetValue("afterCount", out rawAfter) && rawAfter != null) {
+        afterCount = RequireInt(request, "afterCount", 0, MaxListIndex);
+        afterTail = RequireTail(request, "afterTail", MediaTailSize + 1);
+      }
       bool[] flags = new bool[3];
       string[] flagNames = new string[] { "alertSeen", "watchDone", "timedOut" };
       for (int i = 0; i < 3; i++) {
@@ -609,7 +614,7 @@ internal static class LineUia {
       }
       Profile p = RequireProfile(whitelist, version);
       Dictionary<string, object> r = Ok();
-      r["result"] = DecideMediaResult(value, media == "image" ? p.ImageDraftValue : null, beforeCount, beforeLast, afterCount, afterPrev, afterLast,
+      r["result"] = DecideMediaResult(value, media == "image" ? p.ImageDraftValue : null, beforeCount, beforeTail, afterCount, afterTail,
         flags[0], flags[1], flags[2]);
       return r;
     }
@@ -672,6 +677,7 @@ internal static class LineUia {
         && command != "paste_image" && command != "send_file") throw new UiaFailure("uia_command_unknown");
     // 先檢查參數，參數不對就不碰 LINE。
     string title = null, itemName = null, text = null, beforeLast = null, media = null, filePath = null;
+    List<string> beforeTail = null;
     int index = 0, timeoutMs = 0, pollMs = 0, count = 0, beforeCount = 0, settleMs = 0, alertWatchMs = 0;
     if (command == "check_state" || command == "set_text" || command == "send_enter" || command == "check_result"
         || command == "paste_image" || command == "send_file") {
@@ -692,6 +698,7 @@ internal static class LineUia {
       timeoutMs = OptionalInt(request, "timeoutMs", 200, 5000, 1500);
       pollMs = OptionalInt(request, "pollMs", 25, 1000, 100);
     }
+    if (command == "check_result" && media != null) beforeTail = RequireTail(request, "beforeTail", MediaTailSize);
     if (command == "check_result") {
       beforeCount = RequireInt(request, "beforeCount", 0, MaxListIndex);
       beforeLast = OptionalText(request, "beforeLast");
@@ -735,7 +742,7 @@ internal static class LineUia {
       if (command == "set_text") return SetText(profile, scene, title, text, timeoutMs, pollMs, line.Version);
       if (command == "send_enter") return SendEnter(profile, scene, line, title, media == "image" ? profile.ImageDraftValue : text);
       if (command == "check_result" && media != null) {
-        return CheckMediaResult(profile, line, title, media, beforeCount, beforeLast, Math.Max(timeoutMs, alertWatchMs + 2 * pollMs), pollMs, settleMs, alertWatchMs);
+        return CheckMediaResult(profile, line, title, media, beforeCount, beforeTail, Math.Max(timeoutMs, alertWatchMs + 2 * pollMs), pollMs, settleMs, alertWatchMs);
       }
       if (command == "check_result") return CheckResult(profile, line, title, text, beforeCount, beforeLast, timeoutMs, pollMs, settleMs);
       if (command == "paste_image") return PasteImage(profile, scene, line, title, filePath, timeoutMs, pollMs);
@@ -792,6 +799,20 @@ internal static class LineUia {
     if (!rooted) throw new UiaFailure("uia_argument_invalid").With("argument", "path");
     if (!File.Exists(s)) throw new UiaFailure("uia_file_unreadable");
     return s;
+  }
+
+  // T6.3：訊息清單最後幾項的 Name（字串陣列，0～maxCount 項，由舊到新）。
+  static List<string> RequireTail(Dictionary<string, object> request, string key, int maxCount) {
+    object v;
+    object[] items = request.TryGetValue(key, out v) ? v as object[] : null;
+    if (items == null || items.Length > maxCount) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    var tail = new List<string>();
+    foreach (object item in items) {
+      string s = item as string;
+      if (s == null || s.Length > MaxRequestChars) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+      tail.Add(s);
+    }
+    return tail;
   }
 
   // 可以是 null 或字串（例如訊息清單是空的，沒有最後一項）。
@@ -1473,6 +1494,7 @@ internal static class LineUia {
     if (!String.Equals(InputValue(now), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
     string beforePrev, beforeLast;
     int beforeCount = MessageSnapshot(profile, now.Chat.Tree, out beforePrev, out beforeLast);
+    List<string> beforeTail = MessageTail(profile, now.Chat.Tree, MediaTailSize);
     if (!PostMessageW(window, WmKeyDown, (IntPtr)VkReturn, (IntPtr)ReturnDownLParam)) throw new UiaFailure("uia_send_post_failed");
     PostMessageW(window, WmKeyUp, (IntPtr)VkReturn, (IntPtr)ReturnUpLParam);
     Dictionary<string, object> r = Ok();
@@ -1480,6 +1502,7 @@ internal static class LineUia {
     r["window"] = now.Chat.Window;
     r["beforeCount"] = beforeCount;
     r["beforeLast"] = beforeLast;
+    r["beforeTail"] = beforeTail;
     return r;
   }
 
@@ -1597,24 +1620,42 @@ internal static class LineUia {
 
   // 剪貼簿備份：HGLOBAL 的格式複製位元組，EMF 用 CopyEnhMetaFile。CF_BITMAP、CF_METAFILEPICT、CF_PALETTE 由 Windows 從 DIB／EMF 合成，
   // 不另外備份；owner-display、GDI 物件、私有格式無法複製，記在 Dropped（還原後少了這些格式）。
+  // Sequence：備份時（持有剪貼簿時取得）的版本；放圖片前核對，不同代表備份已過期，不動剪貼簿。
   sealed class ClipboardBackup {
     public readonly List<KeyValuePair<uint, byte[]>> Data = new List<KeyValuePair<uint, byte[]>>();
     public IntPtr Emf = IntPtr.Zero;
     public int Dropped;
+    public uint Sequence;
   }
 
-  static void OpenClipboardWait() {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int width, int height,
+    IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+  [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr window);
+  static readonly IntPtr HwndMessage = new IntPtr(-3);
+  const int AlertCloseWaitMs = 2000;
+
+  // 剪貼簿的 owner：自己建立的 message-only 視窗。OpenClipboard(NULL) 後 EmptyClipboard 會讓 owner 變成 NULL，SetClipboardData 依文件會失敗
+  // （T6.3 第 1 輪審查 P1）；用自己的 hwnd 當 owner，之後也用「owner 還是這個 hwnd」確認剪貼簿還是自己寫的（別的程式寫入就會換 owner）。
+  static IntPtr CreateClipboardOwner() {
+    IntPtr window = CreateWindowExW(0, "STATIC", "LineUiaClipboard", 0, 0, 0, 0, 0, HwndMessage, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+    if (window == IntPtr.Zero) throw new UiaFailure("uia_clipboard_busy");
+    return window;
+  }
+
+  static void OpenClipboardWait(IntPtr owner) {
     Stopwatch watch = Stopwatch.StartNew();
-    while (!OpenClipboard(IntPtr.Zero)) {
+    while (!OpenClipboard(owner)) {
       if (watch.ElapsedMilliseconds >= ClipboardOpenWaitMs) throw new UiaFailure("uia_clipboard_busy");
       Thread.Sleep(20);
     }
   }
 
-  static ClipboardBackup BackupClipboard() {
+  static ClipboardBackup BackupClipboard(IntPtr owner) {
     var backup = new ClipboardBackup();
-    OpenClipboardWait();
+    OpenClipboardWait(owner);
     try {
+      backup.Sequence = GetClipboardSequenceNumber();
       uint format = 0;
       while ((format = EnumClipboardFormats(format)) != 0) {
         if (format == CfBitmap || format == CfMetafilePict || format == CfPalette) continue;
@@ -1660,34 +1701,57 @@ internal static class LineUia {
     return true;
   }
 
-  // 只放自己的圖片（CF_DIB 與 PNG）。回傳放入後的 sequence number；之後剪貼簿被別人改過，sequence 就會不同。
-  static uint PutImage(byte[] dib, byte[] png) {
-    OpenClipboardWait();
-    try {
-      if (!EmptyClipboard() || !PutGlobal(CfDib, dib) || !PutGlobal(RegisterClipboardFormatW("PNG"), png)) throw new UiaFailure("uia_clipboard_busy");
-    } finally {
-      CloseClipboard();
+  // 已經持有剪貼簿、而且剛 EmptyClipboard 之後：把備份放回去。EMF 交給剪貼簿後就不再屬於自己。
+  static bool WriteBackup(ClipboardBackup backup) {
+    bool ok = true;
+    foreach (KeyValuePair<uint, byte[]> e in backup.Data) ok &= PutGlobal(e.Key, e.Value);
+    if (backup.Emf != IntPtr.Zero) {
+      if (SetClipboardData(CfEnhMetafile, backup.Emf) == IntPtr.Zero) { ok = false; DeleteEnhMetaFile(backup.Emf); }
+      backup.Emf = IntPtr.Zero;
     }
-    return GetClipboardSequenceNumber();
+    return ok;
   }
 
-  // 還原：sequence 還是放入圖片後的值（沒有別的程式寫過）、owner 是空的（自己用 NULL owner 寫入）才還原；否則剪貼簿已經是別人的新內容，不動。
-  static bool RestoreClipboard(ClipboardBackup backup, uint ours) {
-    if (GetClipboardSequenceNumber() != ours || GetClipboardOwner() != IntPtr.Zero) { ReleaseBackup(backup); return false; }
-    try { OpenClipboardWait(); } catch (UiaFailure) { ReleaseBackup(backup); return false; }
-    bool ok = true;
+  /// <summary>
+  /// 只放自己的圖片（CF_DIB 與 PNG），回傳放入後的 sequence number（自己是 owner 時才有意義）。
+  /// - 開啟後先核對 sequence 還是備份時的版本；不同（備份後別人寫過）就不動剪貼簿，丟 uia_clipboard_changed，modified 為 false。
+  /// - EmptyClipboard 之後放入失敗：在同一次持有中把備份放回去，丟 uia_clipboard_busy；modified 為 true、restoredInline 表示是否放回成功。
+  /// </summary>
+  static uint PutImage(IntPtr owner, ClipboardBackup backup, byte[] dib, byte[] png, out bool modified, out bool restoredInline) {
+    modified = false;
+    restoredInline = false;
+    OpenClipboardWait(owner);
     try {
-      if (GetClipboardSequenceNumber() != ours) { ReleaseBackup(backup); return false; }
-      if (!EmptyClipboard()) { ReleaseBackup(backup); return false; }
-      foreach (KeyValuePair<uint, byte[]> e in backup.Data) ok &= PutGlobal(e.Key, e.Value);
-      if (backup.Emf != IntPtr.Zero) {
-        if (SetClipboardData(CfEnhMetafile, backup.Emf) == IntPtr.Zero) { ok = false; DeleteEnhMetaFile(backup.Emf); }
-        backup.Emf = IntPtr.Zero;
+      if (GetClipboardSequenceNumber() != backup.Sequence) throw new UiaFailure("uia_clipboard_changed");
+      if (!EmptyClipboard()) throw new UiaFailure("uia_clipboard_busy");
+      modified = true;
+      if (!PutGlobal(CfDib, dib) || !PutGlobal(RegisterClipboardFormatW("PNG"), png)) {
+        restoredInline = EmptyClipboard() && WriteBackup(backup);
+        throw new UiaFailure("uia_clipboard_busy").With("restored", restoredInline);
       }
     } finally {
       CloseClipboard();
     }
-    return ok;
+    uint ours = GetClipboardSequenceNumber();
+    if (GetClipboardOwner() != owner) throw new UiaFailure("uia_clipboard_changed");
+    return ours;
+  }
+
+  // 剪貼簿還是自己放的：owner 是自己的視窗，而且 sequence 是放入後的值。
+  static bool StillOurs(IntPtr owner, uint ours) {
+    return GetClipboardOwner() == owner && GetClipboardSequenceNumber() == ours;
+  }
+
+  // 還原：剪貼簿還是自己放的才還原；否則已經是別人的新內容，不動。
+  static bool RestoreClipboard(IntPtr owner, ClipboardBackup backup, uint ours) {
+    if (!StillOurs(owner, ours)) { ReleaseBackup(backup); return false; }
+    try { OpenClipboardWait(owner); } catch (UiaFailure) { ReleaseBackup(backup); return false; }
+    try {
+      if (!StillOurs(owner, ours) || !EmptyClipboard()) { ReleaseBackup(backup); return false; }
+      return WriteBackup(backup);
+    } finally {
+      CloseClipboard();
+    }
   }
 
   static void ReleaseBackup(ClipboardBackup backup) {
@@ -1734,13 +1798,25 @@ internal static class LineUia {
   }
 
   // 用 WindowPattern.Close 關閉提示視窗，不選任何按鈕（格式不支援的視窗有「傳送」：按了會壓縮後送出）。
-  static void CloseAlerts(List<Node> alerts) {
+  // 關閉後重新觀察，AlertCloseWaitMs 內提示視窗都消失才回 true；沒有消失（沒有 WindowPattern、Close 失敗）回 false，呼叫者要回報（第 1 輪審查 P2）。
+  static bool CloseAlerts(Profile profile, LineProcess line, List<Node> alerts) {
     foreach (Node n in alerts) {
       try {
         object pattern;
         if (n.Element.TryGetCurrentPattern(WindowPattern.Pattern, out pattern)) ((WindowPattern)pattern).Close();
-      } catch (Exception) {
+      } catch (ElementNotAvailableException) {
+      } catch (InvalidOperationException) {
       }
+    }
+    Stopwatch watch = Stopwatch.StartNew();
+    while (true) {
+      try {
+        if (Alerts(profile, Observe(line, profile)).Count == 0) return true;
+      } catch (UiaFailure) {
+      } catch (ElementNotAvailableException) {
+      }
+      if (watch.ElapsedMilliseconds >= AlertCloseWaitMs) return false;
+      Thread.Sleep(100);
     }
   }
 
@@ -1765,20 +1841,22 @@ internal static class LineUia {
     IntPtr window = TopWindowHandle(t, line);
     byte[] dib, png;
     EncodeImage(path, out dib, out png);
-    ClipboardBackup backup = BackupClipboard();
+    IntPtr owner = CreateClipboardOwner();
+    ClipboardBackup backup = null;
     uint ours = 0;
     bool placed = false;
     bool restored = false;
     try {
+      backup = BackupClipboard(owner);
+      bool modified, restoredInline;
       try {
-        ours = PutImage(dib, png);
-        placed = true;
+        ours = PutImage(owner, backup, dib, png, out modified, out restoredInline);
       } catch (UiaFailure) {
-        // 放到一半失敗：剪貼簿可能已被清空，照樣還原（還沒有別人寫過時）。
-        ours = GetClipboardSequenceNumber();
-        placed = true;
+        // 沒有改過剪貼簿，或已在同一次持有中放回備份：不要再認領目前的剪貼簿（第 1 輪審查 P1）。
+        ReleaseBackup(backup);
         throw;
       }
+      placed = true;
       AutomationElement input = t.Input.Element;
       if (!input.Current.HasKeyboardFocus) {
         try { input.SetFocus(); } catch (InvalidOperationException) { throw new UiaFailure("uia_paste_focus_failed"); }
@@ -1792,14 +1870,14 @@ internal static class LineUia {
       if (TopWindowHandle(now, line) != window || !Automation.Compare(now.Input.Element, input)) throw new UiaFailure("uia_send_target_changed");
       if (InputValue(now).Length != 0) throw new UiaFailure("uia_state_draft_present");
       if (!now.Input.Element.Current.HasKeyboardFocus || GetForegroundWindow() != window) throw new UiaFailure("uia_paste_focus_failed");
-      if (GetClipboardSequenceNumber() != ours || GetClipboardOwner() != IntPtr.Zero) throw new UiaFailure("uia_clipboard_changed");
+      if (!StillOurs(owner, ours)) throw new UiaFailure("uia_clipboard_changed");
       PressCtrlV();
       Stopwatch watch = Stopwatch.StartNew();
       while (true) {
         Scene seen = Observe(line, profile);
         List<Node> alerts = Alerts(profile, seen);
         if (alerts.Count > 0) {
-          CloseAlerts(alerts);
+          if (!CloseAlerts(profile, line, alerts)) throw new UiaFailure("uia_alert_close_failed");
           throw new UiaFailure("uia_paste_alert").With("cleared", ClearOwnText(LocateInput(profile, Observe(line, profile), title), profile.ImageDraftValue));
         }
         InputTarget current = LocateInput(profile, seen, title);
@@ -1809,7 +1887,8 @@ internal static class LineUia {
         Thread.Sleep(pollMs);
       }
     } finally {
-      if (placed) restored = RestoreClipboard(backup, ours); else ReleaseBackup(backup);
+      if (placed) restored = RestoreClipboard(owner, backup, ours);
+      DestroyWindow(owner);
     }
     Dictionary<string, object> r = Ok();
     r["version"] = line.Version;
@@ -1886,6 +1965,7 @@ internal static class LineUia {
     }
     string beforePrev, beforeLast;
     int beforeCount = MessageSnapshot(profile, t.Chat.Tree, out beforePrev, out beforeLast);
+    List<string> beforeTail = MessageTail(profile, t.Chat.Tree, MediaTailSize);
     try {
       ((InvokePattern)invokePattern).Invoke();
     } catch (ElementNotAvailableException) {
@@ -1926,52 +2006,99 @@ internal static class LineUia {
     r["window"] = t.Chat.Window;
     r["beforeCount"] = beforeCount;
     r["beforeLast"] = beforeLast;
+    r["beforeTail"] = beforeTail;
     return r;
   }
 
+  // 圖片、檔案的結果檢查比對訊息清單最後幾項（MediaTailSize）。送失敗的檔案項目會固定在清單最後（T6.3 實測），新訊息插在它前面。
+  const int MediaTailSize = 8;
+
+  // 訊息清單最後 size 項的 Name（由舊到新；不足 size 項時是全部）。
+  static List<string> MessageTail(Profile profile, WindowTree tree, int size) {
+    List<Node> lists = tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.MessageList, n); });
+    if (lists.Count != 1) throw new UiaFailure("uia_message_list_not_found").With("matched", lists.Count);
+    var items = new List<Node>();
+    foreach (Node child in lists[0].Children) if (Matches(profile.MessageItem, child)) items.Add(child);
+    var tail = new List<string>();
+    for (int i = Math.Max(0, items.Count - size); i < items.Count; i++) tail.Add(LiveName(items[i]));
+    return tail;
+  }
+
   /// <summary>
-  /// 圖片、檔案的結果檢查一輪的判斷（純函式）。draftValue＝圖片草稿（檔案為 null）。
+  /// 訊息清單是否剛好插入了一項（純函式，圖片、檔案用）：項目數剛好多一項，送出前的最後幾項（beforeTail）在送出後的最後幾項（afterTail，
+  /// 要多一項）裡面，去掉某一個位置的一項後完全相同。新項目通常在最後；清單尾端有固定的送失敗項目時，新項目插在它們前面（T6.3 實測）。
+  /// 捲動或虛擬化換掉內容時尾端不會吻合，不算插入。
+  /// </summary>
+  internal static bool InsertedOne(int beforeCount, List<string> beforeTail, int afterCount, List<string> afterTail) {
+    if (beforeTail == null || afterTail == null || afterCount != beforeCount + 1 || afterTail.Count != beforeTail.Count + 1) return false;
+    if (beforeTail.Count > beforeCount) return false;
+    for (int skip = afterTail.Count - 1; skip >= 0; skip--) {
+      bool same = true;
+      for (int i = 0, j = 0; i < afterTail.Count; i++) {
+        if (i == skip) continue;
+        if (!String.Equals(afterTail[i], beforeTail[j], StringComparison.Ordinal)) { same = false; break; }
+        j++;
+      }
+      if (same) return true;
+    }
+    return false;
+  }
+
+  /// <summary>
+  /// 圖片、檔案的結果檢查一輪的判斷（純函式）。draftValue＝圖片草稿（檔案為 null）。afterTail＝送出後最後 MediaTailSize + 1 項。
   /// - failed：出現過 AlertWindow（已關閉）。超過上限時清單會多一個 UIA 和成功相同的失敗項目，所以提示視窗優先（T6.2）。
-  /// - sent：輸入框是空的、訊息清單在最後新增了一項（Appended），而且已經觀察滿 alertWatchMs（watchDone）沒有提示視窗。
+  /// - sent：輸入框是空的、訊息清單剛好插入一項（InsertedOne），而且已經觀察滿 alertWatchMs（watchDone）沒有提示視窗。
   ///   圖片、檔案的訊息項目 Name 格式沒有實測，不比對內容；同一瞬間對方傳來一則時可能誤判，F3 寫明。
   /// - 時限到了：圖片草稿還在輸入框是 failed（CheckMediaResult 還要清空並觀察），其他是 unknown。
   /// </summary>
-  internal static string DecideMediaResult(string value, string draftValue, int beforeCount, string beforeLast, int? afterCount, string afterPrev,
-      string afterLast, bool alertSeen, bool watchDone, bool timedOut) {
+  internal static string DecideMediaResult(string value, string draftValue, int beforeCount, List<string> beforeTail, int? afterCount,
+      List<string> afterTail, bool alertSeen, bool watchDone, bool timedOut) {
     if (alertSeen) return "failed";
-    if (value != null && value.Length == 0 && afterCount.HasValue && Appended(beforeCount, beforeLast, afterCount.Value, afterPrev, afterLast)) {
+    if (value != null && value.Length == 0 && afterCount.HasValue && InsertedOne(beforeCount, beforeTail, afterCount.Value, afterTail)) {
       return watchDone ? "sent" : null;
     }
     if (!timedOut) return null;
     return draftValue != null && value != null && String.Equals(value, draftValue, StringComparison.Ordinal) ? "failed" : "unknown";
   }
 
-  static Dictionary<string, object> CheckMediaResult(Profile profile, LineProcess line, string title, string media, int beforeCount, string beforeLast,
+  static bool SameTail(List<string> a, List<string> b) {
+    if (a == null || b == null || a.Count != b.Count) return false;
+    for (int i = 0; i < a.Count; i++) if (!String.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
+    return true;
+  }
+
+  static Dictionary<string, object> CheckMediaResult(Profile profile, LineProcess line, string title, string media, int beforeCount, List<string> beforeTail,
       int timeoutMs, int pollMs, int settleMs, int alertWatchMs) {
     string draftValue = media == "image" ? profile.ImageDraftValue : null;
     Stopwatch watch = Stopwatch.StartNew();
-    string result;
-    bool alertSeen = false;
+    string result = null;
+    bool alertSeen = false, alertOpen = false;
     InputTarget last = null;
     while (true) {
       long elapsed = watch.ElapsedMilliseconds;
-      string value = null, afterPrev = null, afterLast = null;
+      string value = null, afterPrev, afterLast;
       int? afterCount = null;
+      List<string> afterTail = null;
       last = null;
       try {
         Scene scene = Observe(line, profile);
         List<Node> alerts = Alerts(profile, scene);
-        if (alerts.Count > 0) { CloseAlerts(alerts); alertSeen = true; }
+        if (alerts.Count > 0) {
+          alertSeen = true;
+          // 關不掉：提示視窗還開著（可能有「傳送」鈕），結果不明，不再觀察（第 1 輪審查 P2）。
+          if (!CloseAlerts(profile, line, alerts)) { alertOpen = true; result = "unknown"; break; }
+        }
         InputTarget t = LocateInput(profile, scene, title);
         value = InputValue(t);
         afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterPrev, out afterLast);
+        afterTail = MessageTail(profile, t.Chat.Tree, beforeTail.Count + 1);
         last = t;
       } catch (UiaFailure) {
         value = null;
       } catch (ElementNotAvailableException) {
         value = null;
       }
-      result = DecideMediaResult(value, draftValue, beforeCount, beforeLast, afterCount, afterPrev, afterLast, alertSeen,
+      result = DecideMediaResult(value, draftValue, beforeCount, beforeTail, afterCount, afterTail, alertSeen,
         elapsed >= alertWatchMs, elapsed >= timeoutMs);
       if (result != null) break;
       Thread.Sleep(pollMs);
@@ -1986,18 +2113,21 @@ internal static class LineUia {
           InputTarget t = LocateInput(profile, Observe(line, profile), title);
           string afterPrev, afterLast;
           int afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterPrev, out afterLast);
-          if (InputValue(t).Length == 0 && afterCount == beforeCount && String.Equals(afterLast, beforeLast, StringComparison.Ordinal)) result = "failed";
+          if (InputValue(t).Length == 0 && afterCount == beforeCount && SameTail(MessageTail(profile, t.Chat.Tree, beforeTail.Count), beforeTail)) {
+            result = "failed";
+          }
         } catch (UiaFailure) {
         } catch (ElementNotAvailableException) {
         }
       }
     }
-    if (alertSeen && last != null && draftValue != null) cleared = ClearOwnText(last, draftValue);
+    if (alertSeen && !alertOpen && last != null && draftValue != null) cleared = ClearOwnText(last, draftValue);
     Dictionary<string, object> r = Ok();
     r["version"] = line.Version;
     r["result"] = result;
     r["cleared"] = cleared;
     r["alert"] = alertSeen;
+    r["alertOpen"] = alertOpen;
     return r;
   }
 }
