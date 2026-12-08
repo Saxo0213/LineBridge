@@ -1,6 +1,7 @@
 // T5.2 F3〈同名聊天室〉：用訊息內容確認同名聊天室。給定假的清單項目 Name、訊息 Name 與 DB 預期值，斷言判斷結果。
 import { describe, expect, it } from 'vitest';
 import {
+  collectPlainTexts,
   decideByContent,
   expectedMessageNames,
   formatDateLabel,
@@ -27,7 +28,7 @@ function expectation(targetText: string | null, others: PreviewExpectation[] = [
   return {
     target: targetText === null ? { kind: 'unknown' } : { kind: 'text', text: targetText, occurredAt: localIso(7, 26) },
     targetIsGroup,
-    others: others.map((preview) => ({ isGroup: otherIsGroup, preview, recent: [] })),
+    others: others.map((preview) => ({ isGroup: otherIsGroup, preview, recent: [], recentComplete: true })),
     recent: [],
   };
 }
@@ -58,6 +59,27 @@ describe('parsePreview', () => {
     expect(parsePreview('Fake Person B, fake hello, 2026年12月8日', TITLE, F)).toBeNull();
     expect(parsePreview(item('fake hello', '上午 7:26'), TITLE, F)).toBeNull();
     expect(parsePreview(item('fake hello'), TITLE, F)).toBeNull();
+  });
+});
+
+describe('collectPlainTexts (paged DB rows, newest first)', () => {
+  // 假的分頁資料：每列 key 是它在整體中的位置；readPage(after) 回傳 after 之後的 pageSize 列。
+  const pages = (rows: StoredMessage[], pageSize: number) => (after: number | undefined) =>
+    rows.map((record, key) => ({ record, key })).slice(after === undefined ? 0 : after + 1).slice(0, pageSize);
+
+  it('skips recalled texts and pages back until it has enough plain texts', () => {
+    const rows = [stored({ text: 'fake 1' }), ...Array.from({ length: 29 }, () => stored({ recalled: true })), stored({ text: 'fake shared' })];
+    const result = collectPlainTexts(pages(rows, 10), 2, 10, 20);
+    expect(result).toEqual({ recentComplete: true, recent: [
+      { own: false, senderName: TITLE, text: 'fake 1', occurredAt: localIso(7, 26) },
+      { own: false, senderName: TITLE, text: 'fake shared', occurredAt: localIso(7, 26) },
+    ] });
+  });
+
+  it('is complete when the rows run out, and incomplete when the page limit is reached first', () => {
+    expect(collectPlainTexts(pages([stored({ text: 'fake 1' })], 10), 5, 10, 20)).toMatchObject({ recentComplete: true });
+    const recalledOnly = Array.from({ length: 50 }, () => stored({ recalled: true }));
+    expect(collectPlainTexts(pages(recalledOnly, 10), 5, 10, 3)).toEqual({ recent: [], recentComplete: false });
   });
 });
 
@@ -144,9 +166,11 @@ describe('expectedMessageNames and verifyMessages (after opening)', () => {
   });
 
   it('ignores a match that another same-name chat would also show', () => {
-    const sameName = { isGroup: true, preview: { kind: 'none' as const }, recent: [other] };
-    expect(verifyMessages(['Fake Person A, fake hello, 上午 7:26'], { recent: [other], others: [sameName] }, F)).toBe(false);
-    expect(verifyMessages(['Fake Person A, fake hello, 上午 7:26', 'fake, reply, 下午 1:05'], { recent: [other, own], others: [sameName] }, F))
-      .toBe(true);
+    const sameName = { isGroup: true, preview: { kind: 'none' as const }, recent: [other], recentComplete: true };
+    const shown = ['Fake Person A, fake hello, 上午 7:26', 'fake, reply, 下午 1:05'];
+    expect(verifyMessages([shown[0] ?? ''], { recent: [other], others: [sameName] }, F)).toBe(false);
+    expect(verifyMessages(shown, { recent: [other, own], others: [sameName] }, F)).toBe(true);
+    // 其他同名聊天室的訊息沒有取完整：無法排除，不通過。
+    expect(verifyMessages(shown, { recent: [other, own], others: [{ ...sameName, recentComplete: false }] }, F)).toBe(false);
   });
 });

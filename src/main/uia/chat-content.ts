@@ -44,6 +44,8 @@ export interface SameNameChat {
   preview: PreviewExpectation;
   /** 這個聊天室最新的純文字訊息（新到舊）：開啟後比對時，和它們相同的 Name 不能當成目標的證據。 */
   recent: readonly ExpectedMessage[];
+  /** `recent` 已取到要求的則數，或這個聊天室的純文字訊息已經全部取完；false 時開啟後比對一律不通過。 */
+  recentComplete: boolean;
 }
 
 /** 系統從 DB 取得的預期值（F3〈同名聊天室〉第 1 項）。 */
@@ -86,6 +88,23 @@ export function recentTextMessages(messages: readonly StoredMessage[], limit: nu
   return messages.filter(isPlainText).slice(0, limit).map((message) => ({
     own: message.direction === 'outbound', senderName: message.senderName, text: message.text, occurredAt: message.occurredAt,
   }));
+}
+
+/**
+ * 純文字訊息新到舊取 `count` 則：收回等不是純文字的不算，往前分頁補足（`readPage(after)` 回傳下一頁與各列的 keyset 位置）。
+ * 讀到某頁不足 `pageSize` 列代表已取完（complete）；讀了 `maxPages` 頁仍不足就回 complete = false。
+ */
+export function collectPlainTexts<K>(readPage: (after: K | undefined) => ReadonlyArray<{ record: StoredMessage; key: K }>,
+  count: number, pageSize: number, maxPages: number): { recent: ExpectedMessage[]; recentComplete: boolean } {
+  const recent: ExpectedMessage[] = [];
+  let after: K | undefined;
+  for (let page = 0; page < maxPages; page += 1) {
+    const rows = readPage(after);
+    recent.push(...recentTextMessages(rows.map((row) => row.record), count - recent.length));
+    if (recent.length >= count || rows.length < pageSize) return { recent, recentComplete: true };
+    after = rows[rows.length - 1]?.key;
+  }
+  return { recent, recentComplete: false };
 }
 
 /** 本機時區的日期欄文字（YYYY年M月D日）。 */
@@ -180,9 +199,11 @@ export function expectedMessageNames(message: ExpectedMessage, format: ChatConte
 /**
  * 開啟後的比對：目標聊天室至少一則純文字訊息的預期 Name 和訊息清單某一項完全相同，而且這個 Name 不是任何其他同名聊天室
  * 也會出現的 Name（兩邊都有同一分鐘的相同訊息時，不能用它分辨開著的是哪一個）。
+ * 任何一個其他同名聊天室的訊息沒有取完整（recentComplete = false）時，無法排除，一律不通過。
  */
 export function verifyMessages(names: readonly string[], expectation: Pick<ChatContentExpectation, 'recent' | 'others'>,
   format: ChatContentFormat): boolean {
+  if (expectation.others.some((other) => !other.recentComplete)) return false;
   const shown = new Set(names);
   const shared = new Set(expectation.others.flatMap((other) => other.recent.flatMap((message) => expectedMessageNames(message, format))));
   return expectation.recent.some((message) => expectedMessageNames(message, format).some((name) => shown.has(name) && !shared.has(name)));

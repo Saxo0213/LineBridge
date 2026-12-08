@@ -18,8 +18,8 @@ import { createFindChatWindowTool, createReadTools, createToolRegistry, McpDispa
 import { SlidingWindowRateLimiter } from './system/index.js';
 import { createPermissionGuard, isVisible, targetFromArguments, type PermissionGuardConfig, type PermissionStore,
   type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
-import { createChatWindowFinder, createUiaClient, previewExpectation, recentTextMessages, type ChatContentExpectation,
-  type StoredMessage } from './uia/index.js';
+import { collectPlainTexts, createChatWindowFinder, createUiaClient, previewExpectation, recentTextMessages, type ChatContentExpectation,
+  type ExpectedMessage, type StoredMessage } from './uia/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -90,6 +90,9 @@ const UIA_CONFIG = {
   /** 預期值從每個同名聊天室最新幾則非系統訊息取得；開啟後比對目標聊天室最新幾則純文字訊息。 */
   expectationScanLimit: 20,
   recentTextMessages: 5,
+  /** 其他同名聊天室的純文字訊息分頁讀取：每頁幾列、最多幾頁。 */
+  plainTextPageSize: 100,
+  plainTextMaxPages: 20,
   /** 聊天室類型 → LINE 清單上的群組標記（isGroup）。沒列出的類型（room、community、thread）未實測，不用來排除候選。 */
   listGroupFlag: { direct: false, group: true } as Readonly<Record<string, boolean>>,
 } as const;
@@ -451,17 +454,23 @@ async function startMcpServer(): Promise<void> {
     const messagesOf = (t: (typeof same)[number], limit: number): StoredMessage[] => queries.queryTargetMessageRows({
       chatType: t.chatType, chatId: t.chatId, excludeKinds: ['event'], limit,
     }).map(({ record }) => record);
+    // 純文字訊息（kind = text，沒有收回）新到舊取 `count` 則：收回、刪除的文字不算，往前分頁補足；
+    // 讀到最舊仍不足時代表已取完（complete）。分頁數有上限，到上限還沒取完就標成不完整，比對時一律拒絕。
+    const plainTextsOf = (t: (typeof same)[number], count: number): { recent: ExpectedMessage[]; recentComplete: boolean } =>
+      collectPlainTexts<{ occurredAt: string; messageId: string }>((after) => queries.queryTargetMessageRows({
+        chatType: t.chatType, chatId: t.chatId, kinds: ['text'], limit: UIA_CONFIG.plainTextPageSize, ...(after ? { after } : {}),
+      }), count, UIA_CONFIG.plainTextPageSize, UIA_CONFIG.plainTextMaxPages);
     const targetMessages = messagesOf(found, UIA_CONFIG.expectationScanLimit);
     const groupFlag = (chatType: string): boolean | null => UIA_CONFIG.listGroupFlag[chatType] ?? null;
     return {
       target: previewExpectation(targetMessages),
       targetIsGroup: groupFlag(found.chatType),
-      // 其他同名聊天室取到開啟後會讀的訊息數：開著的若是它們，畫面上可能出現的訊息都要排除（F3〈同名聊天室〉第 3 項）。
-      others: same.filter((t) => !isTarget(t)).map((t) => {
-        const messages = messagesOf(t, UIA_CONFIG.chatWindow.verifyItemCount);
-        return { isGroup: groupFlag(t.chatType), preview: previewExpectation(messages),
-          recent: recentTextMessages(messages, UIA_CONFIG.chatWindow.verifyItemCount) };
-      }),
+      // 其他同名聊天室的純文字訊息取到開啟後會讀的項目數：開著的若是它們，畫面上可能出現的訊息都要排除（F3〈同名聊天室〉第 3 項）。
+      others: same.filter((t) => !isTarget(t)).map((t) => ({
+        isGroup: groupFlag(t.chatType),
+        preview: previewExpectation(messagesOf(t, UIA_CONFIG.expectationScanLimit)),
+        ...plainTextsOf(t, UIA_CONFIG.chatWindow.verifyItemCount),
+      })),
       recent: recentTextMessages(targetMessages, UIA_CONFIG.recentTextMessages),
     };
   };

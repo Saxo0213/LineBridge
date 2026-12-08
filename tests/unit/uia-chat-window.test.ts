@@ -139,7 +139,8 @@ describe('createChatWindowFinder with message content (F3 同名聊天室)', () 
   const twins: UiaResponse = { ok: true, version: MEASURED_VERSION, candidates: [item(1, 'fake hello'), item(2, 'fake bye')] };
   const opened: UiaResponse = { ok: true, version: MEASURED_VERSION, window: 'main', titleMatch: 'exact', chatKind: 'one_to_one' };
   const otherRecent = { own: false, senderName: NAME, text: 'fake bye', occurredAt: localIso(7, 0) };
-  const otherChat = { isGroup: false, preview: { kind: 'text' as const, text: 'fake bye', occurredAt: localIso(7, 0) }, recent: [otherRecent] };
+  const otherChat = { isGroup: false, preview: { kind: 'text' as const, text: 'fake bye', occurredAt: localIso(7, 0) }, recent: [otherRecent],
+    recentComplete: true };
   const expectation: ChatContentExpectation = {
     target: { kind: 'text', text: 'fake hello', occurredAt: localIso(7, 26) },
     targetIsGroup: false,

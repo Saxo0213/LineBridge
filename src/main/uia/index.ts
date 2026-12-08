@@ -5,7 +5,7 @@ export type { UiaClient, UiaClientConfig, UiaClientErrorCode, UiaResponse } from
 export { CHAT_WINDOW_ERROR_CODES, createChatWindowFinder, decideCandidates, parseCandidates, publicCandidates } from './chat-window.js';
 export type { CandidateDecision, ChatWindowCandidate, ChatWindowConfig, ChatWindowErrorCode, ChatWindowFinder,
   ChatWindowResult, ParsedCandidate } from './chat-window.js';
-export { decideByContent, expectedMessageNames, formatDateLabel, formatTimeLabel, parsePreview, previewExpectation,
+export { collectPlainTexts, decideByContent, expectedMessageNames, formatDateLabel, formatTimeLabel, parsePreview, previewExpectation,
   recentTextMessages, verifyMessages } from './chat-content.js';
 export type { ChatContentExpectation, ChatContentFormat, ContentDecision, ExpectedMessage, ParsedPreview, PreviewExpectation, SameNameChat,
   StoredMessage } from './chat-content.js';
