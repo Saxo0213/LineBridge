@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DatabaseSync } from '../../src/main/db/sqlite.ts';
+import {
+  EXPECTED_MIGRATION_ERRORS, EXPECTED_TABLES, FAKE_MIGRATION_ATTACHMENT, FAKE_MIGRATION_CHAT, FAKE_MIGRATION_MESSAGE, FAKE_MIGRATION_REVISION,
+  NULL_KEY_META_VALUE, RECALLED_AT_CASE, SEND_LOG_APPEND_ONLY_CASE, SEND_LOG_ID_CASE, SEND_LOG_OVERWRITE_CASE, type FakeSendLogRow,
+} from '../fixtures/migration-001-data.ts';
 
 const SQL = readFileSync(new URL('../../src/main/db/migrations/001_init.sql', import.meta.url), 'utf8');
 
@@ -12,9 +16,31 @@ function migrated(): DatabaseSync {
 }
 
 function seedMessage(db: DatabaseSync, content: string | null): void {
-  db.exec(`INSERT INTO conversations (chat_type, chat_id) VALUES ('group', 'c1')`);
+  const chat = FAKE_MIGRATION_CHAT;
+  const message = FAKE_MIGRATION_MESSAGE;
+  db.prepare('INSERT INTO conversations (chat_type, chat_id) VALUES (?, ?)').run(chat.chatType, chat.chatId);
   db.prepare(`INSERT INTO messages (message_id, event_id, chat_type, chat_id, sender_id, kind, content,
-      ingestion_source, occurred_at, raw) VALUES ('m1', 'e1', 'group', 'c1', 'u1', 'text', ?, 'history', 1, '{}')`).run(content);
+      ingestion_source, occurred_at, raw) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(message.messageId, message.eventId, chat.chatType,
+    chat.chatId, message.senderId, message.kind, content, message.ingestionSource, message.occurredAt, message.raw);
+}
+
+/** 寫一筆 send_log；row 沒有 id／text 時 SQL 也省略該欄位。prefix／suffix 用來組 REPLACE 與 UPSERT。 */
+function writeSendLog(db: DatabaseSync, row: FakeSendLogRow, prefix = 'INSERT INTO', suffix = ''): void {
+  const columns: string[] = [];
+  const values: Array<string | number | null> = [];
+  if ('id' in row) {
+    columns.push('id');
+    values.push(row.id ?? null);
+  }
+  columns.push('chat_type', 'chat_id');
+  values.push(FAKE_MIGRATION_CHAT.chatType, FAKE_MIGRATION_CHAT.chatId);
+  if (row.text !== undefined) {
+    columns.push('text');
+    values.push(row.text);
+  }
+  columns.push('requested_at', 'state');
+  values.push(row.requestedAt, row.state);
+  db.prepare(`${prefix} send_log (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')}) ${suffix}`).run(...values);
 }
 
 describe('001_init.sql', () => {
@@ -22,12 +48,7 @@ describe('001_init.sql', () => {
     const db = migrated();
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
       .all().map((row) => row.name);
-    expect(tables).toEqual([
-      'attachments', 'conversation_members', 'conversations', 'external_attachment_sources',
-      'external_source_batches', 'external_source_checkpoints', 'external_source_conflicts',
-      'external_source_observations', 'line_contacts', 'message_revisions', 'message_source_provenance',
-      'messages', 'meta', 'native_source_catalog_records', 'pending_sends', 'permissions', 'send_log', 'settings',
-    ]);
+    expect(tables).toEqual(EXPECTED_TABLES);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
 
@@ -40,79 +61,82 @@ describe('001_init.sql', () => {
 
   it('send_log 可以新增，UPDATE 與 DELETE 被擋下，資料不變', () => {
     const db = migrated();
-    db.exec(`INSERT INTO send_log (chat_type, chat_id, text, requested_at, state) VALUES ('group', 'c1', 'x', 1, 'queued')`);
-    expect(() => db.exec(`UPDATE send_log SET state = 'sent'`)).toThrow(/append-only/);
-    expect(() => db.exec('DELETE FROM send_log')).toThrow(/append-only/);
-    expect(db.prepare('SELECT state FROM send_log').all()).toEqual([{ state: 'queued' }]);
+    writeSendLog(db, SEND_LOG_APPEND_ONLY_CASE.row);
+    expect(() => db.prepare('UPDATE send_log SET state = ?').run(SEND_LOG_APPEND_ONLY_CASE.blockedState))
+      .toThrow(EXPECTED_MIGRATION_ERRORS.appendOnly);
+    expect(() => db.exec('DELETE FROM send_log')).toThrow(EXPECTED_MIGRATION_ERRORS.appendOnly);
+    expect(db.prepare('SELECT state FROM send_log').all()).toEqual(SEND_LOG_APPEND_ONLY_CASE.expectedStates);
   });
 
   it('send_log 不能用 REPLACE 或 UPSERT 覆蓋既有紀錄，原列完整保留', () => {
     const db = migrated();
-    db.exec(`INSERT INTO send_log (chat_type, chat_id, text, requested_at, state) VALUES ('group', 'c1', 'original', 1, 'queued')`);
-    expect(() => db.exec(`INSERT OR REPLACE INTO send_log (id, chat_type, chat_id, text, requested_at, state)
-      VALUES (1, 'group', 'c1', 'replacement', 2, 'sent')`)).toThrow(/append-only/);
-    expect(() => db.exec(`REPLACE INTO send_log (id, chat_type, chat_id, text, requested_at, state)
-      VALUES (1, 'group', 'c1', 'replacement', 2, 'sent')`)).toThrow(/append-only/);
-    expect(() => db.exec(`INSERT INTO send_log (id, chat_type, chat_id, text, requested_at, state)
-      VALUES (1, 'group', 'c1', 'replacement', 2, 'sent') ON CONFLICT (id) DO UPDATE SET state = 'sent'`)).toThrow(/append-only/);
-    db.exec(`INSERT INTO send_log (chat_type, chat_id, text, requested_at, state) VALUES ('group', 'c1', 'second', 3, 'queued')`);
-    expect(db.prepare('SELECT id, text, requested_at, state FROM send_log ORDER BY id').all()).toEqual([
-      { id: 1, text: 'original', requested_at: 1, state: 'queued' },
-      { id: 2, text: 'second', requested_at: 3, state: 'queued' },
-    ]);
+    const { original, replacement, second } = SEND_LOG_OVERWRITE_CASE;
+    writeSendLog(db, original);
+    expect(() => writeSendLog(db, replacement, 'INSERT OR REPLACE INTO')).toThrow(EXPECTED_MIGRATION_ERRORS.appendOnly);
+    expect(() => writeSendLog(db, replacement, 'REPLACE INTO')).toThrow(EXPECTED_MIGRATION_ERRORS.appendOnly);
+    expect(() => writeSendLog(db, replacement, 'INSERT INTO', `ON CONFLICT (id) DO UPDATE SET state = excluded.state`))
+      .toThrow(EXPECTED_MIGRATION_ERRORS.appendOnly);
+    writeSendLog(db, second);
+    expect(db.prepare('SELECT id, text, requested_at, state FROM send_log ORDER BY id').all()).toEqual(SEND_LOG_OVERWRITE_CASE.expectedRows);
   });
 
   it('send_log 的 id 必須 > 0；一般新增（省略 id 或 id 為 NULL）照常分配編號', () => {
     const db = migrated();
-    for (const id of [-1, 0]) {
-      expect(() => db.prepare(`INSERT INTO send_log (id, chat_type, chat_id, requested_at, state)
-        VALUES (?, 'group', 'c1', 1, 'queued')`).run(id)).toThrow(/CHECK/);
+    for (const id of SEND_LOG_ID_CASE.invalidIds) {
+      expect(() => writeSendLog(db, { ...SEND_LOG_ID_CASE.invalidRow, id })).toThrow(EXPECTED_MIGRATION_ERRORS.check);
     }
-    db.exec(`INSERT INTO send_log (chat_type, chat_id, requested_at, state) VALUES ('group', 'c1', 2, 'queued')`);
-    db.exec(`INSERT INTO send_log (id, chat_type, chat_id, requested_at, state) VALUES (NULL, 'group', 'c1', 3, 'queued')`);
-    expect(db.prepare('SELECT id, requested_at FROM send_log ORDER BY id').all()).toEqual([
-      { id: 1, requested_at: 2 },
-      { id: 2, requested_at: 3 },
-    ]);
+    writeSendLog(db, SEND_LOG_ID_CASE.omittedId);
+    writeSendLog(db, SEND_LOG_ID_CASE.nullId);
+    expect(db.prepare('SELECT id, requested_at FROM send_log ORDER BY id').all()).toEqual(SEND_LOG_ID_CASE.expectedRows);
   });
 
   it('單欄 TEXT 主鍵拒絕 NULL', () => {
     const db = migrated();
-    expect(() => db.exec(`INSERT INTO meta (key, value) VALUES (NULL, '1')`)).toThrow(/NOT NULL/);
+    expect(() => db.prepare('INSERT INTO meta (key, value) VALUES (NULL, ?)').run(NULL_KEY_META_VALUE))
+      .toThrow(EXPECTED_MIGRATION_ERRORS.notNull);
   });
 
   it('〔補強〕S4：訊息有附件時不能刪除', () => {
     const db = migrated();
     seedMessage(db, null);
-    db.exec(`INSERT INTO attachments (attachment_id, external_attachment_id, chat_type, chat_id, message_id, kind)
-      VALUES ('a1', 'x1', 'group', 'c1', 'm1', 'image')`);
-    expect(() => db.exec(`DELETE FROM messages WHERE message_id = 'm1'`)).toThrow(/FOREIGN KEY/);
+    const attachment = FAKE_MIGRATION_ATTACHMENT;
+    db.prepare(`INSERT INTO attachments (attachment_id, external_attachment_id, chat_type, chat_id, message_id, kind)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(attachment.attachmentId, attachment.externalAttachmentId, FAKE_MIGRATION_CHAT.chatType,
+      FAKE_MIGRATION_CHAT.chatId, FAKE_MIGRATION_MESSAGE.messageId, attachment.kind);
+    expect(() => db.prepare('DELETE FROM messages WHERE message_id = ?').run(FAKE_MIGRATION_MESSAGE.messageId))
+      .toThrow(EXPECTED_MIGRATION_ERRORS.foreignKey);
   });
 
   it('〔補強〕S1：(message_id, digest) 唯一', () => {
     const db = migrated();
     seedMessage(db, null);
-    const insert = db.prepare(`INSERT INTO message_revisions (revision_id, message_id, reason, digest) VALUES (?, 'm1', 'edit', 'd1')`);
-    insert.run('r1');
-    expect(() => insert.run('r2')).toThrow(/UNIQUE/);
+    const [firstRevision, secondRevision] = FAKE_MIGRATION_REVISION.revisionIds;
+    const insert = db.prepare('INSERT INTO message_revisions (revision_id, message_id, reason, digest) VALUES (?, ?, ?, ?)');
+    const write = (revisionId: string) =>
+      insert.run(revisionId, FAKE_MIGRATION_MESSAGE.messageId, FAKE_MIGRATION_REVISION.reason, FAKE_MIGRATION_REVISION.digest);
+    write(firstRevision);
+    expect(() => write(secondRevision)).toThrow(EXPECTED_MIGRATION_ERRORS.unique);
   });
 
   it('recalled_at：變成 unsent 時填入時間，維持 unsent 時保留，離開 unsent 時清空', () => {
     const db = migrated();
-    seedMessage(db, '{"type":"text"}');
-    const read = () => db.prepare(`SELECT recalled_at FROM messages WHERE message_id = 'm1'`).get()?.recalled_at;
+    const messageId = FAKE_MIGRATION_MESSAGE.messageId;
+    seedMessage(db, RECALLED_AT_CASE.initial);
+    const read = () => db.prepare('SELECT recalled_at FROM messages WHERE message_id = ?').get(messageId)?.recalled_at;
+    const setContent = (content: string) => db.prepare('UPDATE messages SET content = ? WHERE message_id = ?').run(content, messageId);
 
-    db.exec(`UPDATE messages SET content = '{"type":"text","v":2}' WHERE message_id = 'm1'`);
+    setContent(RECALLED_AT_CASE.editedText);
     expect(read()).toBeNull();
 
-    db.exec(`UPDATE messages SET content = '{"type":"unsent"}' WHERE message_id = 'm1'`);
+    setContent(RECALLED_AT_CASE.unsent);
     const first = read();
     expect(typeof first).toBe('number');
 
-    db.exec(`UPDATE messages SET content = '{"type":"unsent","x":1}', recalled_at = 5 WHERE message_id = 'm1'`);
+    db.prepare('UPDATE messages SET content = ?, recalled_at = ? WHERE message_id = ?')
+      .run(RECALLED_AT_CASE.stillUnsent, RECALLED_AT_CASE.attemptedRecalledAt, messageId);
     expect(read()).toBe(first);
 
-    db.exec(`UPDATE messages SET content = '{"type":"text"}' WHERE message_id = 'm1'`);
+    setContent(RECALLED_AT_CASE.backToText);
     expect(read()).toBeNull();
   });
 });

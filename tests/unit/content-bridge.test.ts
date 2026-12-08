@@ -6,46 +6,46 @@ import { migrate } from '../../src/main/db/migrate.ts';
 import { LINE_CONTENT_TYPE_NUMBER_BY_NAME, lineContentKind } from '../../src/shared/contracts/content-type.ts';
 import { redactSensitiveText } from '../../src/shared/contracts/redaction.ts';
 import {
-  CONTENT_BRIDGE_RULES, MAX_METADATA_BYTES, bridgeKindFor, bridgeLiveMessage, bridgeNativeEnvelope, bridgeRuleFor, contentTypeAliases,
+  CONTENT_BRIDGE_RULES, bridgeKindFor, bridgeLiveMessage, bridgeNativeEnvelope, bridgeRuleFor, contentTypeAliases,
   isRecalledNativeEnvelope, liveChatEventMids, loadChatEventNames, messageEditMarkerFromNative, messageEditMarkerFromRaw, nativeChatEventMids,
   nativeMessageText, postNotificationSubtypeFromRaw, remapSticonRangesForDisplay, sticonRangesFromNativeEnvelope,
 } from '../../src/main/db/repositories/content-bridge.ts';
-import { dpapiEnvelope, plainEnvelope } from '../fixtures/external-monitor.ts';
+import { plainEnvelope } from '../fixtures/external-monitor.ts';
+import {
+  BAD_LOC_ARGS, BAD_RICH_METADATA, BLANK_LOCATIONS, BLANK_LOCATION_ID, BLANK_LOCATION_TEXT, CALL_LIVE_FULL, CALL_LIVE_PARTIAL_CASES,
+  CALL_NATIVE_CANCELED, CHAT_EVENT_ARGS, CHAT_EVENT_COMMUNITY, CHAT_EVENT_CONTACTS, CHAT_EVENT_GROUP, CHAT_EVENT_MEMBERS, CHAT_EVENT_NAMES,
+  CHAT_EVENT_TEXT_CASES, CHAT_TABLE_ENVELOPE, COMMUNITY_BAD_LISTS_INFO, COMMUNITY_JOIN_INFO, COMMUNITY_NAME_LOOKUP_MIDS,
+  COMMUNITY_REMOVE_INFO, EXACT_STICON_ENVELOPE, EXPECTED_A_MC_MIDS, EXPECTED_COMMUNITY_NAMES, EXPECTED_C_MI_EVENT,
+  EXPECTED_EXACT_STICON_RANGES, EXPECTED_GROUP_NAMES, EXPECTED_IMAGE_WITHOUT_CONTENT, EXPECTED_LIVE_C_MI_MIDS, EXPECTED_LIVE_FLEX,
+  EXPECTED_NATIVE_NULL_TYPE, EXPECTED_NATIVE_TEXT, EXPECTED_NO_NAMES_TEXT, EXPECTED_PARTIAL_NAMES_TEXT, EXPECTED_REDACTED_PRAY,
+  EXPECTED_REMAPPED_STICON_RANGES, EXPECTED_TEXT_RULE_VERSION, EXPECTED_TEXT_WITHOUT_CONTENT, FAKE_BRIDGE_MESSAGE_ID, FAKE_CHAT_EVENT_ID,
+  FAKE_DPAPI_ENVELOPE, FAKE_EDIT_ENVELOPE_ID, FAKE_MID_A, FAKE_OLD_BODY, FAKE_PARENT_MESSAGE_ID, FAKE_RECALL_ENVELOPE_ID, FALLBACK_KIND,
+  GROUP_NAME_LOOKUP_MIDS, IMAGE_CONTENT_TYPE, IMAGE_WITH_EVENT_INFO_FIELDS, LIVE_C_MI_RAW, LIVE_FLEX_MESSAGE, LIVE_LOCATION,
+  LIVE_NATIVE_PARITY_CASES, LOCATION_ALIAS_CASE, LONG_FALLBACK, NATIVE_EDIT_MARKER_CASES, NATIVE_LOCATION, NATIVE_NULL_TYPE_FIELDS,
+  NATIVE_PIN, NATIVE_TEXT_FIELDS, NO_EDIT_MARKER, NUL_CALL_TEXT, NUMERIC_PARENT, OVERSIZED_ALT_TEXT, OVERSIZED_STICON_ENVELOPE,
+  PARTIAL_CHAT_EVENT_NAMES, PLAIN_CHAT_EVENT_CONTENT, PLAIN_EVENT_INFOS, POST_NOTIFICATION_CASES, RAW_EDIT_MARKER_CASE,
+  REDACTED_CALL, REPLY_RELATION_TYPE, STICON_RANGES, STICON_RAW_TEXT, TRIMMED_TEXT_CASE, UNCONVERTIBLE_LIVE_RAWS, UNKNOWN_CONTENT_TYPE_NAME,
+  UNKNOWN_EVENT_LOC_KEY, UNKNOWN_LOC_KEY, UNKNOWN_NATIVE_CONTENT_TYPE, UNSENT_CONTENT, UNSENT_CONTENT_TYPES, UNSENT_FALSE_METADATA,
+  UNSENT_STRING_METADATA, UNSENT_TRUE_METADATA,
+} from '../fixtures/content-bridge-data.ts';
 
 const metadata = (value: Record<string, unknown>) => JSON.stringify(value);
-const native = (fields: Record<string, string | number | null>) => bridgeNativeEnvelope(plainEnvelope({ _id: 'm1', ...fields }));
+const native = (fields: Record<string, string | number | null>) =>
+  bridgeNativeEnvelope(plainEnvelope({ _id: FAKE_BRIDGE_MESSAGE_ID, ...fields }));
 const live = (message: Record<string, unknown>, contact?: { mid: string; displayName: string | null }) =>
-  bridgeLiveMessage({ raw: { revision: 1, message: { id: 'm1', ...message } }, ...(contact ? { contact } : {}) });
+  bridgeLiveMessage({ raw: { revision: 1, message: { id: FAKE_BRIDGE_MESSAGE_ID, ...message } }, ...(contact ? { contact } : {}) });
 
 describe('content bridge rules', () => {
   it('只依 type-16 的 serviceType 判定記事本／相簿', () => {
-    expect(postNotificationSubtypeFromRaw({ message: { contentType: 16, contentMetadata: { serviceType: 'GB' } } })).toBe('note');
-    expect(postNotificationSubtypeFromRaw({ message: { contentType: 16, contentMetadata: { serviceType: 'AB' } } })).toBe('album');
-    expect(postNotificationSubtypeFromRaw({ message: { contentType: 16, contentMetadata: { serviceType: 'gb' } } })).toBeNull();
-    expect(postNotificationSubtypeFromRaw({ message: { contentType: 1, contentMetadata: { serviceType: 'GB' } } })).toBeNull();
-    expect(postNotificationSubtypeFromRaw({ message: { contentType: 'POSTNOTIFICATION', contentMetadata: { serviceType: 'GB' } } })).toBe('note');
-    expect(postNotificationSubtypeFromRaw({ message: { contentType: 16, contentMetadata: '{"serviceType":"GB"}' } })).toBeNull();
-    expect(postNotificationSubtypeFromRaw({ sourceDeleted: true, message: { contentType: 16, contentMetadata: { serviceType: 'GB' } } })).toBe('note');
-    const nativeEnvelope = plainEnvelope({ _id: 'post', _contentType: 16, _contentMetadata: '{"serviceType":"AB"}' });
-    expect(postNotificationSubtypeFromRaw({ native: nativeEnvelope })).toBe('album');
-    expect(postNotificationSubtypeFromRaw({ native: plainEnvelope({ _id: 'sq', _contentType: 16, _contentMetadata: '{"serviceType":"SN"}' }) })).toBe('note');
-    expect(postNotificationSubtypeFromRaw({ native: plainEnvelope({ _id: 'bad-meta', _contentType: 16, _contentMetadata: '{bad' }) })).toBeNull();
-    expect(postNotificationSubtypeFromRaw({ native: { ...nativeEnvelope, encoding: 'dpapi' } })).toBeNull();
-    expect(postNotificationSubtypeFromRaw({ contentState: 'decrypt_failed', message: { contentType: 16 }, native: nativeEnvelope })).toBeNull();
-    expect(postNotificationSubtypeFromRaw({ message: { contentType: 16 },
-      native: plainEnvelope({ _id: 'large', _contentType: 16, _contentMetadata: ' '.repeat(MAX_METADATA_BYTES + 1) }) })).toBeNull();
+    for (const { raw, expected } of POST_NOTIFICATION_CASES) {
+      expect(postNotificationSubtypeFromRaw(raw), JSON.stringify(raw).slice(0, 200)).toBe(expected);
+    }
   });
 
   it('sticon 範圍依遮蔽後的文字重新對位，重疊的範圍丟棄', () => {
-    const rawText = 'LW-ABCDEFGH (pray) @Fake https://x.test (wave) RA-token';
-    const ranges = [{ start: 12, end: 18, productId: 'p', sticonId: 's', animated: false },
-      { start: rawText.indexOf('(wave)'), end: rawText.indexOf('(wave)') + 6, productId: 'p2', sticonId: 's2', animated: true },
-      { start: 0, end: 4, productId: 'drop', sticonId: 'overlap', animated: false }];
-    expect(remapSticonRangesForDisplay(rawText, ranges)).toEqual([
-      { ...ranges[0], start: 29, end: 35 },
-      { ...ranges[1], start: rawText.indexOf('(wave)') + 17, end: rawText.indexOf('(wave)') + 23 },
-    ]);
-    expect(redactSensitiveText(rawText).text.slice(29, 35)).toBe('(pray)');
+    expect(remapSticonRangesForDisplay(STICON_RAW_TEXT, STICON_RANGES)).toEqual(EXPECTED_REMAPPED_STICON_RANGES);
+    expect(redactSensitiveText(STICON_RAW_TEXT).text.slice(EXPECTED_REDACTED_PRAY.start, EXPECTED_REDACTED_PRAY.end))
+      .toBe(EXPECTED_REDACTED_PRAY.text);
   });
 
   it('規則表：精確規則在前、每個來源最後一條是 * fallback', () => {
@@ -53,25 +53,13 @@ describe('content bridge rules', () => {
       const rules = CONTENT_BRIDGE_RULES.filter((rule) => rule.source === source);
       expect(rules.at(-1)?.contentType).toBe('*');
       expect(rules.filter((rule) => rule.contentType === '*')).toHaveLength(1);
-      expect(rules.find((rule) => rule.contentType === 0)?.version).toBe(source === 'native' ? 2 : 0);
+      expect(rules.find((rule) => rule.contentType === 0)?.version).toBe(EXPECTED_TEXT_RULE_VERSION[source]);
     }
-    expect(bridgeRuleFor('native', 4242).contentType).toBe('*');
-    expect(contentTypeAliases(15)).toEqual(['15', 'LOCATION']);
+    expect(bridgeRuleFor('native', UNKNOWN_NATIVE_CONTENT_TYPE).contentType).toBe('*');
+    expect(contentTypeAliases(LOCATION_ALIAS_CASE.contentType)).toEqual(LOCATION_ALIAS_CASE.expected);
   });
 
-  it.each([
-    ['contact', { contentType: 13, metadata: { mid: `u${'a'.repeat(32)}`, displayName: 'Fake Friend' } }, { format: 1, type: 'contact', mid: `u${'a'.repeat(32)}`, displayName: 'Fake Friend' }],
-    ['rich', { contentType: 17, metadata: { ALT_TEXT: 'Fake card', FLEX_JSON: 'ignored' } }, { format: 1, type: 'rich', variant: 'rich', altText: 'Fake card' }],
-    ['flex', { contentType: 22, metadata: { ALT_TEXT: 'Fake flex' } }, { format: 1, type: 'rich', variant: 'flex', altText: 'Fake flex' }],
-    ['video', { contentType: 2, metadata: { DURATION: '12345' } }, { format: 1, type: 'media', durationMs: 12345 }],
-    ['audio with a bad duration', { contentType: 3, metadata: { DURATION: 'bad' } }, { format: 1, type: 'media', durationMs: null }],
-    ['call', { contentType: 6, text: 'Fake call' }, { format: 1, type: 'event', nativeContentType: 6, text: 'Fake call', call: null }],
-    ['gift', { contentType: 9, text: null }, { format: 1, type: 'event', nativeContentType: 9, text: null }],
-    ['post notification', { contentType: 16, text: 'Fake post' }, { format: 1, type: 'event', nativeContentType: 16, text: 'Fake post' }],
-    ['chat event', { contentType: 18, text: 'Fake pinned' }, { format: 1, type: 'event', nativeContentType: 18, text: 'Fake pinned' }],
-    ['unsupported', { contentType: 42, text: 'Fake fallback' }, { format: 1, type: 'unsupported', nativeContentType: 42, fallbackText: 'Fake fallback' }],
-    ['unsupported with ALT_TEXT', { contentType: 12, metadata: { ALT_TEXT: 'Fake link' } }, { format: 1, type: 'unsupported', nativeContentType: 12, fallbackText: 'Fake link' }],
-  ] as const)('live 與 native 的 %s 列投影出相同的 content', (_name, input, expected) => {
+  it.each(LIVE_NATIVE_PARITY_CASES)('live 與 native 的 %s 列投影出相同的 content', (_name, input, expected) => {
     const meta = 'metadata' in input ? input.metadata : undefined;
     const text = 'text' in input ? input.text : null;
     const nativeResult = native({ _contentType: input.contentType, _text: text, _contentMetadata: meta ? metadata(meta) : null });
@@ -84,25 +72,23 @@ describe('content bridge rules', () => {
   });
 
   it('UNSENT metadata 投影成 unsent', () => {
-    for (const _contentType of [0, 1, 3]) {
-      expect(native({ _contentType, _text: 'fake old body', _contentMetadata: metadata({ UNSENT: true }) })?.content).toEqual({ format: 1, type: 'unsent' });
+    for (const _contentType of UNSENT_CONTENT_TYPES) {
+      expect(native({ _contentType, _text: FAKE_OLD_BODY, _contentMetadata: metadata(UNSENT_TRUE_METADATA) })?.content).toEqual(UNSENT_CONTENT);
     }
-    expect(native({ _contentType: 3, _contentMetadata: metadata({ UNSENT: 'true' }) })?.content).toEqual({ format: 1, type: 'unsent' });
-    expect(live({ contentType: 3, contentMetadata: { UNSENT: true } })?.content).toEqual({ format: 1, type: 'unsent' });
-    expect(isRecalledNativeEnvelope(plainEnvelope({ _id: 'r', _contentMetadata: metadata({ UNSENT: 'true' }) }))).toBe(true);
-    expect(isRecalledNativeEnvelope(plainEnvelope({ _id: 'r', _contentMetadata: metadata({ UNSENT: false }) }))).toBe(false);
-    expect(isRecalledNativeEnvelope(dpapiEnvelope('1'.repeat(64)))).toBe(false);
+    expect(native({ _contentType: 3, _contentMetadata: metadata(UNSENT_STRING_METADATA) })?.content).toEqual(UNSENT_CONTENT);
+    expect(live({ contentType: 3, contentMetadata: UNSENT_TRUE_METADATA })?.content).toEqual(UNSENT_CONTENT);
+    expect(isRecalledNativeEnvelope(plainEnvelope({ _id: FAKE_RECALL_ENVELOPE_ID, _contentMetadata: metadata(UNSENT_STRING_METADATA) })))
+      .toBe(true);
+    expect(isRecalledNativeEnvelope(plainEnvelope({ _id: FAKE_RECALL_ENVELOPE_ID, _contentMetadata: metadata(UNSENT_FALSE_METADATA) })))
+      .toBe(false);
+    expect(isRecalledNativeEnvelope(FAKE_DPAPI_ENVELOPE)).toBe(false);
   });
 
   it('通話資訊經過驗證才投影', () => {
-    expect(live({ contentType: 6, text: 'Fake rang', contentMetadata: { RESULT: 'NORMAL', DURATION: '74000', TYPE: 'A' } })?.content)
-      .toEqual({ format: 1, type: 'event', nativeContentType: 6, text: 'Fake rang', call: { media: 'audio', result: 'NORMAL', durationMs: 74000 } });
-    expect(native({ _contentType: 6, _contentMetadata: metadata({ RESULT: 'CANCELED', DURATION: '0', TYPE: 'A' }) })?.content)
-      .toMatchObject({ call: { media: 'audio', result: 'CANCELED', durationMs: 0 } });
-    expect(live({ contentType: 6, contentMetadata: { TYPE: 'V' } })?.content).toMatchObject({ call: { media: 'video', result: null, durationMs: null } });
-    expect(live({ contentType: 6 })?.content).toMatchObject({ call: null });
-    expect(live({ contentType: 6, contentMetadata: { RESULT: 'bad result', DURATION: '-1' } })?.content)
-      .toMatchObject({ call: { media: null, result: null, durationMs: null } });
+    expect(live(CALL_LIVE_FULL.message)?.content).toEqual(CALL_LIVE_FULL.expected);
+    expect(native({ _contentType: 6, _contentMetadata: metadata(CALL_NATIVE_CANCELED.metadata) })?.content)
+      .toMatchObject(CALL_NATIVE_CANCELED.expected);
+    for (const { message, expected } of CALL_LIVE_PARTIAL_CASES) expect(live(message)?.content).toMatchObject(expected);
   });
 
   it('bridge 的 kind 對照與 lineContentKind 一致', () => {
@@ -112,145 +98,130 @@ describe('content bridge rules', () => {
       expect(lineContentKind(String(number))).toBe(bridgeKindFor(number));
       expect(live({ contentType: name })?.kind).toBe(bridgeKindFor(number));
     }
-    expect(lineContentKind('NOT_A_TYPE')).toBe('event');
-    expect(bridgeKindFor(null)).toBe('event');
+    expect(lineContentKind(UNKNOWN_CONTENT_TYPE_NAME)).toBe(FALLBACK_KIND);
+    expect(bridgeKindFor(null)).toBe(FALLBACK_KIND);
   });
 
   it('kind 對照；文字類型不投影 content', () => {
-    expect(native({ _contentType: 0, _text: 'fake hello' })).toMatchObject({ kind: 'text', content: null, version: 2 });
-    expect(native({ _contentType: 1 })?.kind).toBe('image');
-    expect(live({ contentType: 'IMAGE' })?.kind).toBe('image');
-    expect(live({ contentType: 'FLEX', contentMetadata: { ALT_TEXT: 'x' } })).toMatchObject({ kind: 'rich', content: { variant: 'flex' } });
-    expect(native({ _contentType: null, _text: 'x' })).toMatchObject({ kind: 'event', content: { type: 'unsupported', nativeContentType: null } });
+    expect(native(NATIVE_TEXT_FIELDS)).toMatchObject(EXPECTED_NATIVE_TEXT);
+    expect(native({ _contentType: IMAGE_CONTENT_TYPE.native })?.kind).toBe(IMAGE_CONTENT_TYPE.kind);
+    expect(live({ contentType: IMAGE_CONTENT_TYPE.live })?.kind).toBe(IMAGE_CONTENT_TYPE.kind);
+    expect(live(LIVE_FLEX_MESSAGE)).toMatchObject(EXPECTED_LIVE_FLEX);
+    expect(native(NATIVE_NULL_TYPE_FIELDS)).toMatchObject(EXPECTED_NATIVE_NULL_TYPE);
   });
 
   describe('群組系統訊息（native type 18，LOC_KEY／LOC_ARGS）', () => {
-    const A = 'ua'.padEnd(33, 'a');
-    const B = 'ub'.padEnd(33, 'b');
-    const C = 'uc'.padEnd(33, 'c');
     const chatEvent = (locKey: string, locArgs: string, names?: Record<string, string>) =>
-      bridgeNativeEnvelope(plainEnvelope({ _id: 'm18', _contentType: 18, _text: '', _eventInfo: '',
+      bridgeNativeEnvelope(plainEnvelope({ _id: FAKE_CHAT_EVENT_ID, _contentType: 18, _text: '', _eventInfo: '',
         _contentMetadata: JSON.stringify({ LOC_KEY: locKey, LOC_ARGS: locArgs, NOTIFICATION_DISABLED: 'true' }) }),
       undefined, names ? new Map(Object.entries(names)) : undefined);
     const text = (result: ReturnType<typeof chatEvent>) => (result?.content && 'text' in result.content ? result.content.text : undefined);
-    const names = { [A]: '假甲', [B]: '假乙', [C]: '假丙' };
 
     it('四種已知 key 依 LINE 的文字產生', () => {
-      expect(chatEvent('C_MI', `${A}\u001e${B}`, names)).toMatchObject({ version: 2, kind: 'event',
-        content: { format: 1, type: 'event', nativeContentType: 18, text: '假甲已新增假乙至群組。' } });
-      expect(text(chatEvent('C_GI', `${A}\u001e${B}`, names))).toBe('假甲已邀請假乙加入群組，等對方加入再一起聊天吧！');
-      expect(text(chatEvent('C_MJ', A, names))).toBe('假甲已加入群組。');
-      expect(text(chatEvent('A_MC', `${A}\u001e${B}\u001f${C}`, names))).toBe('假甲已新增假乙, 假丙至群組。');
+      expect(chatEvent('C_MI', CHAT_EVENT_ARGS.actorAndOne, CHAT_EVENT_NAMES)).toMatchObject(EXPECTED_C_MI_EVENT);
+      for (const [key, args, expected] of CHAT_EVENT_TEXT_CASES) expect(text(chatEvent(key, args, CHAT_EVENT_NAMES)), key).toBe(expected);
     });
     it('沒有名稱時用「成員」', () => {
-      expect(text(chatEvent('C_MI', `${A}\u001e${B}`))).toBe('成員已新增成員至群組。');
-      expect(text(chatEvent('A_MC', `${A}\u001e${B}\u001f${C}`, { [A]: '  ', [B]: '假乙' }))).toBe('成員已新增假乙, 成員至群組。');
+      expect(text(chatEvent('C_MI', CHAT_EVENT_ARGS.actorAndOne))).toBe(EXPECTED_NO_NAMES_TEXT);
+      expect(text(chatEvent('A_MC', CHAT_EVENT_ARGS.actorAndTwo, PARTIAL_CHAT_EVENT_NAMES))).toBe(EXPECTED_PARTIAL_NAMES_TEXT);
     });
     it('未知 key 與格式錯誤的參數維持無文字', () => {
-      const plain = { format: 1, type: 'event', nativeContentType: 18, text: null };
-      expect(chatEvent('SOMETHING_ELSE', `${A}\u001e${B}`, names)?.content).toEqual(plain);
-      for (const bad of ['', 'not-a-mid', `${A}\u001e`, `${A}\u001e${B}\u001e${C}`, `${A}\u001e${B}\u001fbad`, `${A}\u001f${B}`]) {
-        expect(chatEvent('C_MI', bad, names)?.content, JSON.stringify(bad)).toEqual(plain);
+      expect(chatEvent(UNKNOWN_LOC_KEY, CHAT_EVENT_ARGS.actorAndOne, CHAT_EVENT_NAMES)?.content).toEqual(PLAIN_CHAT_EVENT_CONTENT);
+      for (const bad of BAD_LOC_ARGS) {
+        expect(chatEvent('C_MI', bad, CHAT_EVENT_NAMES)?.content, JSON.stringify(bad)).toEqual(PLAIN_CHAT_EVENT_CONTENT);
       }
-      expect(chatEvent('C_MJ', `${A}\u001e${B}`, names)?.content).toEqual(plain);
+      expect(chatEvent('C_MJ', CHAT_EVENT_ARGS.actorAndOne, CHAT_EVENT_NAMES)?.content).toEqual(PLAIN_CHAT_EVENT_CONTENT);
     });
     it('列出事件依賴的 MID，actor 在前', () => {
-      const envelope = (key: string, args: string) => plainEnvelope({ _id: 'm18', _contentType: 18, _contentMetadata: JSON.stringify({ LOC_KEY: key, LOC_ARGS: args }) });
-      expect(nativeChatEventMids(envelope('A_MC', `${A}\u001e${B}\u001f${C}`))).toEqual([A, B, C]);
-      expect(nativeChatEventMids(envelope('UNKNOWN', A))).toEqual([]);
-      expect(liveChatEventMids({ message: { contentType: 18, contentMetadata: { LOC_KEY: 'C_MI', LOC_ARGS: `${A}\u001e${B}` } } })).toEqual([A, B]);
+      const envelope = (key: string, args: string) =>
+        plainEnvelope({ _id: FAKE_CHAT_EVENT_ID, _contentType: 18, _contentMetadata: JSON.stringify({ LOC_KEY: key, LOC_ARGS: args }) });
+      expect(nativeChatEventMids(envelope('A_MC', CHAT_EVENT_ARGS.actorAndTwo))).toEqual(EXPECTED_A_MC_MIDS);
+      expect(nativeChatEventMids(envelope(UNKNOWN_EVENT_LOC_KEY, FAKE_MID_A))).toEqual([]);
+      expect(liveChatEventMids(LIVE_C_MI_RAW)).toEqual(EXPECTED_LIVE_C_MI_MIDS);
     });
     it('loadChatEventNames：社群只用成員名稱，其他依 nickname → display name → 成員名稱', () => {
       const db = openDatabase(':memory:');
       migrate(db);
-      db.prepare(`INSERT INTO conversations (chat_type, chat_id) VALUES ('group', 'cfake-group'), ('community', 'mfake-community')`).run();
-      db.prepare(`INSERT INTO line_contacts (mid, display_name, nickname) VALUES (?, 'Fake Display A', 'Fake Nick A'), (?, 'Fake Display B', NULL)`).run(A, B);
-      db.prepare(`INSERT INTO conversation_members (chat_type, chat_id, member_id, display_name) VALUES
-        ('group', 'cfake-group', ?, 'Fake Member C'), ('community', 'mfake-community', ?, 'Fake Community A')`).run(C, A);
-      expect(Object.fromEntries(loadChatEventNames(db, 'group', 'cfake-group', [A, B, C, A])))
-        .toEqual({ [A]: 'Fake Nick A', [B]: 'Fake Display B', [C]: 'Fake Member C' });
-      expect(Object.fromEntries(loadChatEventNames(db, 'community', 'mfake-community', [A, B]))).toEqual({ [A]: 'Fake Community A' });
-      expect(loadChatEventNames(db, 'group', 'cfake-group', []).size).toBe(0);
+      const insertConversation = db.prepare(`INSERT INTO conversations (chat_type, chat_id) VALUES (?, ?)`);
+      for (const chat of [CHAT_EVENT_GROUP, CHAT_EVENT_COMMUNITY]) insertConversation.run(chat.chatType, chat.chatId);
+      const insertContact = db.prepare(`INSERT INTO line_contacts (mid, display_name, nickname) VALUES (?, ?, ?)`);
+      for (const contact of CHAT_EVENT_CONTACTS) insertContact.run(contact.mid, contact.displayName, contact.nickname);
+      const insertMember = db.prepare(`INSERT INTO conversation_members (chat_type, chat_id, member_id, display_name) VALUES (?, ?, ?, ?)`);
+      for (const member of CHAT_EVENT_MEMBERS) insertMember.run(member.chatType, member.chatId, member.memberId, member.displayName);
+      expect(Object.fromEntries(loadChatEventNames(db, CHAT_EVENT_GROUP.chatType, CHAT_EVENT_GROUP.chatId, GROUP_NAME_LOOKUP_MIDS)))
+        .toEqual(EXPECTED_GROUP_NAMES);
+      expect(Object.fromEntries(loadChatEventNames(db, CHAT_EVENT_COMMUNITY.chatType, CHAT_EVENT_COMMUNITY.chatId, COMMUNITY_NAME_LOOKUP_MIDS)))
+        .toEqual(EXPECTED_COMMUNITY_NAMES);
+      expect(loadChatEventNames(db, CHAT_EVENT_GROUP.chatType, CHAT_EVENT_GROUP.chatId, []).size).toBe(0);
     });
   });
 
   describe('社群成員移除／加入（native type 0，_eventInfo type 15／14）', () => {
     const event = (info: unknown) =>
       native({ _contentType: 0, _text: '', _contentMetadata: '', _eventInfo: typeof info === 'string' ? info : JSON.stringify(info) });
-    const A = 'ua'.padEnd(33, 'a');
-    const B = 'ub'.padEnd(33, 'b');
     it('移除與加入投影成 event', () => {
-      expect(event({ type: 15, fromId: A, midList: [B], displayNameMap: { [A]: '假甲', [B]: '假乙' }, param: '' }))
-        .toMatchObject({ kind: 'event', version: 2, content: { format: 1, type: 'event', nativeContentType: 0, text: '假甲已將假乙強制退出社群。' } });
-      expect(event({ type: 14, fromId: A, midList: [], displayNameMap: { [A]: 'Fake Zoom' }, param: '' })?.content).toMatchObject({ text: 'Fake Zoom加入聊天' });
-      expect(event({ type: 15, fromId: A, midList: 'bad', displayNameMap: 'bad' })?.content).toMatchObject({ text: '成員已將成員強制退出社群。' });
+      expect(event(COMMUNITY_REMOVE_INFO.input)).toMatchObject(COMMUNITY_REMOVE_INFO.expected);
+      expect(event(COMMUNITY_JOIN_INFO.input)?.content).toMatchObject(COMMUNITY_JOIN_INFO.expected);
+      expect(event(COMMUNITY_BAD_LISTS_INFO.input)?.content).toMatchObject(COMMUNITY_BAD_LISTS_INFO.expected);
     });
     it('格式錯誤、其他類型、沒有 eventInfo 時維持一般文字', () => {
-      const plain = { kind: 'text', content: null, version: 2 };
-      expect(event('{not json')).toMatchObject(plain);
-      expect(event({ type: 14, fromId: A, midList: [B], displayNameMap: { [A]: '假甲' } })).toMatchObject(plain);
-      expect(event({ type: 24, fromId: A, midList: [], displayNameMap: {}, param: '' })).toMatchObject(plain);
-      expect(native({ _contentType: 0, _text: 'fake hello' })).toMatchObject(plain);
-      expect(native({ _contentType: 1, _eventInfo: JSON.stringify({ type: 15, fromId: A, midList: [B] }) })).toMatchObject({ kind: 'image', content: null });
+      for (const info of PLAIN_EVENT_INFOS) expect(event(info)).toMatchObject(EXPECTED_NATIVE_TEXT);
+      expect(native(NATIVE_TEXT_FIELDS)).toMatchObject(EXPECTED_NATIVE_TEXT);
+      expect(native(IMAGE_WITH_EVENT_INFO_FIELDS)).toMatchObject(EXPECTED_IMAGE_WITHOUT_CONTENT);
     });
   });
 
   it('位置：live 結構與 native _text 走同一條規則；空白 _location 視為文字', () => {
-    expect(live({ contentType: 15, location: { title: 'Fake place', address: 'Fake street', latitude: 25.03, longitude: 121.5 } }))
-      .toMatchObject({ kind: 'location', content: { type: 'location', title: 'Fake place', address: 'Fake street', latitude: 25.03, longitude: 121.5 } });
-    expect(native({ _contentType: 15, _text: 'Fake native place' })?.content)
-      .toEqual({ format: 1, type: 'location', title: 'Fake native place', address: null, latitude: null, longitude: null });
-    expect(bridgeNativeEnvelope(plainEnvelope({ _id: 'm2', _contentType: 0, _text: 'Fake pin', _location: Buffer.from([1, 2, 3]) })))
-      .toMatchObject({ kind: 'location', content: { type: 'location', title: 'Fake pin' } });
-    for (const _location of ['', '   ', null, Buffer.alloc(0)]) {
-      expect(bridgeNativeEnvelope(plainEnvelope({ _id: 'm3', _contentType: 0, _text: 'fake text', _location }))).toMatchObject({ kind: 'text', content: null });
+    expect(live(LIVE_LOCATION.message)).toMatchObject(LIVE_LOCATION.expected);
+    expect(native(NATIVE_LOCATION.fields)?.content).toEqual(NATIVE_LOCATION.expected);
+    expect(bridgeNativeEnvelope(plainEnvelope(NATIVE_PIN.fields))).toMatchObject(NATIVE_PIN.expected);
+    for (const _location of BLANK_LOCATIONS) {
+      expect(bridgeNativeEnvelope(plainEnvelope({ _id: BLANK_LOCATION_ID, _contentType: 0, _text: BLANK_LOCATION_TEXT, _location })))
+        .toMatchObject(EXPECTED_TEXT_WITHOUT_CONTENT);
     }
   });
 
   it('回覆關係只認 relation type 3 或 REPLY', () => {
-    expect(native({ _contentType: 0, _messageRelationType: 3, _relatedMessageId: 'parent' })?.replyToMessageId).toBe('parent');
-    expect(native({ _contentType: 0, _messageRelationType: 1, _relatedMessageId: 'parent' })?.replyToMessageId).toBeNull();
-    expect(live({ contentType: 0, messageRelationType: 'REPLY', relatedMessageId: 'parent' })?.replyToMessageId).toBe('parent');
-    expect(live({ contentType: 0, messageRelationType: 3, relatedMessageId: 77 })?.replyToMessageId).toBe('77');
+    const parent = FAKE_PARENT_MESSAGE_ID;
+    expect(native({ _contentType: 0, _messageRelationType: REPLY_RELATION_TYPE.native, _relatedMessageId: parent })?.replyToMessageId)
+      .toBe(parent);
+    expect(native({ _contentType: 0, _messageRelationType: REPLY_RELATION_TYPE.nativeOther, _relatedMessageId: parent })?.replyToMessageId)
+      .toBeNull();
+    expect(live({ contentType: 0, messageRelationType: REPLY_RELATION_TYPE.live, relatedMessageId: parent })?.replyToMessageId).toBe(parent);
+    expect(live({ contentType: 0, messageRelationType: REPLY_RELATION_TYPE.liveNumber, relatedMessageId: NUMERIC_PARENT.input })
+      ?.replyToMessageId).toBe(NUMERIC_PARENT.expected);
   });
 
   it('遮蔽敏感字串、限制長度、忽略格式錯誤或過大的 metadata', () => {
-    expect(live({ contentType: 6, text: 'code LW-ABCDEFGH' })?.content).toMatchObject({ text: 'code [REDACTED_VERIFICATION_CODE]' });
-    expect((live({ contentType: 42, text: 'x'.repeat(9000) })?.content as { fallbackText: string }).fallbackText).toHaveLength(4096);
-    expect(native({ _contentType: 17, _contentMetadata: '{not-json' })?.content).toMatchObject({ type: 'rich', altText: null });
-    expect(native({ _contentType: 17, _contentMetadata: metadata({ ALT_TEXT: 'a'.repeat(20_000) }) })?.content).toMatchObject({ altText: null });
-    expect(live({ contentType: 6, text: 'a\0b' })?.content).toMatchObject({ text: 'a�b' });
+    expect(live({ contentType: 6, text: REDACTED_CALL.text })?.content).toMatchObject(REDACTED_CALL.expected);
+    expect((live({ contentType: LONG_FALLBACK.contentType, text: LONG_FALLBACK.text })?.content as { fallbackText: string }).fallbackText)
+      .toHaveLength(LONG_FALLBACK.expectedLength);
+    expect(native({ _contentType: 17, _contentMetadata: BAD_RICH_METADATA.metadata })?.content).toMatchObject(BAD_RICH_METADATA.expected);
+    expect(native({ _contentType: 17, _contentMetadata: metadata(OVERSIZED_ALT_TEXT.metadata) })?.content)
+      .toMatchObject(OVERSIZED_ALT_TEXT.expected);
+    expect(live({ contentType: 6, text: NUL_CALL_TEXT.text })?.content).toMatchObject(NUL_CALL_TEXT.expected);
   });
 
   it('sticon：剛好 16 KiB 的 metadata 可解析，超過則回傳 []', () => {
-    const exactMetadata = () => {
-      const base = { REPLACE: JSON.stringify({ sticon: { resources: [
-        { S: 0, E: 6, resourceType: 'ANIMATION', version: 1, sticonId: '004', productId: '0123456789abcdef01234567' },
-      ] } }) };
-      const unpadded = JSON.stringify({ ...base, padding: '' });
-      return JSON.stringify({ ...base, padding: 'x'.repeat(16_384 - Buffer.byteLength(unpadded, 'utf8')) });
-    };
-    expect(sticonRangesFromNativeEnvelope(plainEnvelope({ _id: 'exact', _text: '(pray)', _contentMetadata: exactMetadata() })))
-      .toEqual([{ start: 0, end: 6, productId: '0123456789abcdef01234567', sticonId: '004', animated: true }]);
-    expect(sticonRangesFromNativeEnvelope(plainEnvelope({ _id: 'large', _text: 'x', _contentMetadata: ' '.repeat(16 * 1024 + 1) }))).toEqual([]);
+    expect(sticonRangesFromNativeEnvelope(EXACT_STICON_ENVELOPE)).toEqual(EXPECTED_EXACT_STICON_RANGES);
+    expect(sticonRangesFromNativeEnvelope(OVERSIZED_STICON_ENVELOPE)).toEqual([]);
   });
 
   it('跳過 dpapi 信封、其他表，以及無法轉換的 live 列', () => {
-    expect(bridgeNativeEnvelope(dpapiEnvelope('1'.repeat(64)))).toBeNull();
-    expect(bridgeNativeEnvelope({ ...plainEnvelope({ _id: 'c1' }), table: '_chat' })).toBeNull();
+    expect(bridgeNativeEnvelope(FAKE_DPAPI_ENVELOPE)).toBeNull();
+    expect(bridgeNativeEnvelope(CHAT_TABLE_ENVELOPE)).toBeNull();
     expect(bridgeNativeEnvelope(null)).toBeNull();
-    expect(bridgeLiveMessage({ raw: { contentState: 'decrypt_failed', message: { contentType: 6 } } })).toBeNull();
-    expect(bridgeLiveMessage({ raw: {} })).toBeNull();
+    for (const raw of UNCONVERTIBLE_LIVE_RAWS) expect(bridgeLiveMessage({ raw })).toBeNull();
   });
 
   it('編輯 marker：UPDATED_TIME 或 EDITED，來自 native cell 或 raw.message', () => {
-    expect(messageEditMarkerFromNative(plainEnvelope({ _id: 'e', _contentMetadata: metadata({ UPDATED_TIME: '1767225600000' }) })))
-      .toEqual({ edited: true, updatedTime: 1767225600000 });
-    expect(messageEditMarkerFromNative(plainEnvelope({ _id: 'e', _contentMetadata: metadata({ EDITED: 'true' }) }))).toEqual({ edited: true, updatedTime: null });
-    expect(messageEditMarkerFromNative(plainEnvelope({ _id: 'e', _contentMetadata: metadata({ UPDATED_TIME: '0' }) }))).toEqual({ edited: false, updatedTime: null });
-    expect(messageEditMarkerFromRaw({ message: { contentMetadata: { UPDATED_TIME: 5 } },
-      native: plainEnvelope({ _id: 'e', _contentMetadata: metadata({ UPDATED_TIME: '9' }) }) })).toEqual({ edited: true, updatedTime: 9 });
-    expect(messageEditMarkerFromNative(dpapiEnvelope('1'.repeat(64)))).toEqual({ edited: false, updatedTime: null });
-    expect(nativeMessageText(plainEnvelope({ _id: 't', _text: '  fake body  ' }))).toBe('fake body');
+    for (const [meta, expected] of NATIVE_EDIT_MARKER_CASES) {
+      expect(messageEditMarkerFromNative(plainEnvelope({ _id: FAKE_EDIT_ENVELOPE_ID, _contentMetadata: metadata(meta) }))).toEqual(expected);
+    }
+    expect(messageEditMarkerFromRaw({ message: { contentMetadata: RAW_EDIT_MARKER_CASE.liveMetadata },
+      native: plainEnvelope({ _id: FAKE_EDIT_ENVELOPE_ID, _contentMetadata: metadata(RAW_EDIT_MARKER_CASE.nativeMetadata) }) }))
+      .toEqual(RAW_EDIT_MARKER_CASE.expected);
+    expect(messageEditMarkerFromNative(FAKE_DPAPI_ENVELOPE)).toEqual(NO_EDIT_MARKER);
+    expect(nativeMessageText(plainEnvelope({ _id: TRIMMED_TEXT_CASE.id, _text: TRIMMED_TEXT_CASE.text }))).toBe(TRIMMED_TEXT_CASE.expected);
   });
 });

@@ -8,6 +8,14 @@ import { addCodexManagedBlock, LocalMcpConfigError, updateClaudeManagedEntry } f
 import { CLIENT_CONFIG_BACKUP_SUFFIX, McpLocalClients, resolveStdioBridgePath, type ClientConfigPlan } from '../../src/main/mcp/index.ts';
 import { FAKE_BRIDGE_PATH, FAKE_CLAUDE_CONFIG, FAKE_CLAUDE_INVALID, FAKE_CODEX_CONFIG, FAKE_CODEX_CONFIG_UNMANAGED, FAKE_NODE_COMMAND,
   FAKE_PORT } from '../fixtures/client-config.ts';
+import {
+  CONFLICT_CODE, EXPECTED_CHANGED_SINCE_PREVIEW_RESULT, EXPECTED_CLAUDE_PLAN, EXPECTED_CODEX_BLOCK, EXPECTED_CODEX_PLAN, EXPECTED_CONFLICT_RESULT,
+  EXPECTED_INVALID_RESULT, EXPECTED_MERGED_CLAUDE_CONFIG, EXPECTED_NEW_FILE_PLAN, EXPECTED_NOT_INSTALLED_RESULT, EXPECTED_PLAN_MISMATCH_RESULT,
+  EXPECTED_PORT_CHANGED_RESULT, EXPECTED_READ_FAILED_RESULT, EXPECTED_REPLACE_ACTION, EXPECTED_SERVER_NOT_RUNNING_RESULT, FAKE_ABSENT_CLAUDE_FILE_NAME,
+  FAKE_ABSENT_CODEX_FILE_NAME, FAKE_ABSENT_DIR_NAME, FAKE_ALTERED_SERVER_NAME, FAKE_BRIDGE_PATH_CASES, FAKE_CHANGED_PORT, FAKE_CLAUDE_ENTRY,
+  FAKE_CLAUDE_FILE_NAME, FAKE_CLAUDE_THEME_AFTER, FAKE_CLAUDE_THEME_BEFORE, FAKE_CODEX_DIR_NAME, FAKE_CODEX_FILE_NAME, FAKE_ELSEWHERE_FILE_NAME,
+  FAKE_EMPTY_ENTRY, FAKE_OLD_PORT, FAKE_TEMP_DIR_PREFIX, INVALID_CODE,
+} from '../fixtures/mcp-client-config-data.ts';
 
 const dirs: string[] = [];
 afterEach(async () => { await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
@@ -16,11 +24,11 @@ interface Setup { root: string; claudePath: string; codexPath: string; clients: 
 
 /** 暫存資料夾：home/.claude.json 與 home/.codex/config.toml；內容為 undefined 時不建立檔案。 */
 async function setup(files: { claude?: string; codex?: string } = {}): Promise<Setup> {
-  const root = await mkdtemp(join(tmpdir(), 'linebridge-client-config-'));
+  const root = await mkdtemp(join(tmpdir(), FAKE_TEMP_DIR_PREFIX));
   dirs.push(root);
-  const claudePath = join(root, '.claude.json');
-  const codexPath = join(root, '.codex', 'config.toml');
-  await mkdir(join(root, '.codex'));
+  const claudePath = join(root, FAKE_CLAUDE_FILE_NAME);
+  const codexPath = join(root, FAKE_CODEX_DIR_NAME, FAKE_CODEX_FILE_NAME);
+  await mkdir(join(root, FAKE_CODEX_DIR_NAME));
   if (files.claude !== undefined) await writeFile(claudePath, files.claude, 'utf8');
   if (files.codex !== undefined) await writeFile(codexPath, files.codex, 'utf8');
   const port: { value: number | null } = { value: FAKE_PORT };
@@ -46,32 +54,26 @@ async function preview(clients: McpLocalClients, client: 'claude' | 'codex'): Pr
   return result.plan;
 }
 
-const URL = `http://127.0.0.1:${FAKE_PORT}/mcp`;
-const CODEX_BLOCK = ['# >>> LINEBRIDGE MCP (managed by LineBridge; do not edit)', '[mcp_servers.linebridge]', `url = "${URL}"`,
-  '# <<< LINEBRIDGE MCP'].join('\n');
-
 describe('merge functions', () => {
   it('appends the managed Codex block and keeps the rest of the file', () => {
-    expect(addCodexManagedBlock(FAKE_CODEX_CONFIG, FAKE_PORT)).toBe(`${FAKE_CODEX_CONFIG}\n${CODEX_BLOCK}\n`);
+    expect(addCodexManagedBlock(FAKE_CODEX_CONFIG, FAKE_PORT)).toBe(`${FAKE_CODEX_CONFIG}\n${EXPECTED_CODEX_BLOCK}\n`);
   });
 
   it('replaces an existing managed Codex block with the new port', () => {
-    const old = addCodexManagedBlock(FAKE_CODEX_CONFIG, 40000);
-    expect(addCodexManagedBlock(old, FAKE_PORT)).toBe(`${FAKE_CODEX_CONFIG}\n${CODEX_BLOCK}\n`);
+    const old = addCodexManagedBlock(FAKE_CODEX_CONFIG, FAKE_OLD_PORT);
+    expect(addCodexManagedBlock(old, FAKE_PORT)).toBe(`${FAKE_CODEX_CONFIG}\n${EXPECTED_CODEX_BLOCK}\n`);
   });
 
   it('refuses a linebridge table outside the managed block', () => {
-    expect(() => addCodexManagedBlock(FAKE_CODEX_CONFIG_UNMANAGED, FAKE_PORT)).toThrow(new LocalMcpConfigError('client_config_conflict'));
+    expect(() => addCodexManagedBlock(FAKE_CODEX_CONFIG_UNMANAGED, FAKE_PORT)).toThrow(new LocalMcpConfigError(CONFLICT_CODE));
   });
 
   it('sets mcpServers.linebridge and keeps the other keys and servers', () => {
-    const entry = { command: 'node', args: [FAKE_BRIDGE_PATH], env: { LINEBRIDGE_MCP_URL: URL } };
-    expect(JSON.parse(updateClaudeManagedEntry(FAKE_CLAUDE_CONFIG, entry))).toEqual({
-      numStartups: 3, theme: 'dark', mcpServers: { 'fake-other': { command: 'fake-cmd', args: ['--flag'] }, linebridge: entry } });
+    expect(JSON.parse(updateClaudeManagedEntry(FAKE_CLAUDE_CONFIG, FAKE_CLAUDE_ENTRY))).toEqual(EXPECTED_MERGED_CLAUDE_CONFIG);
   });
 
   it('refuses invalid Claude JSON', () => {
-    expect(() => updateClaudeManagedEntry(FAKE_CLAUDE_INVALID, {})).toThrow(new LocalMcpConfigError('client_config_invalid'));
+    expect(() => updateClaudeManagedEntry(FAKE_CLAUDE_INVALID, FAKE_EMPTY_ENTRY)).toThrow(new LocalMcpConfigError(INVALID_CODE));
   });
 });
 
@@ -82,38 +84,35 @@ describe('previewConnect', () => {
     const claude = await preview(s.clients, 'claude');
     const codex = await preview(s.clients, 'codex');
     expect(await snapshot(s.root)).toEqual(before);
-    expect(claude).toMatchObject({ client: 'claude', filePath: s.claudePath, fileExists: true, action: 'add', port: FAKE_PORT,
-      backupPath: `${s.claudePath}${CLIENT_CONFIG_BACKUP_SUFFIX}`,
-      entry: { client: 'claude', serverName: 'linebridge', transport: 'stdio', command: 'node', args: [FAKE_BRIDGE_PATH],
-        env: { LINEBRIDGE_MCP_URL: URL } } });
-    expect(codex).toMatchObject({ client: 'codex', filePath: s.codexPath, fileExists: true, action: 'add',
-      backupPath: `${s.codexPath}${CLIENT_CONFIG_BACKUP_SUFFIX}`, entry: { client: 'codex', serverName: 'linebridge', transport: 'http', url: URL } });
+    expect(claude).toMatchObject({ ...EXPECTED_CLAUDE_PLAN, filePath: s.claudePath, backupPath: `${s.claudePath}${CLIENT_CONFIG_BACKUP_SUFFIX}` });
+    expect(codex).toMatchObject({ ...EXPECTED_CODEX_PLAN, filePath: s.codexPath, backupPath: `${s.codexPath}${CLIENT_CONFIG_BACKUP_SUFFIX}` });
   });
 
   it('plans no backup when the config file does not exist yet, and creates nothing', async () => {
     const s = await setup();
     const plan = await preview(s.clients, 'claude');
-    expect(plan).toMatchObject({ fileExists: false, backupPath: null, action: 'add' });
+    expect(plan).toMatchObject(EXPECTED_NEW_FILE_PLAN);
     expect(await snapshot(s.root)).toEqual({});
   });
 
   it('returns codes for conflict, invalid JSON, a missing client folder and a stopped server', async () => {
     const s = await setup({ claude: FAKE_CLAUDE_INVALID, codex: FAKE_CODEX_CONFIG_UNMANAGED });
-    expect(await s.clients.previewConnect('codex')).toEqual({ ok: false, code: 'client_config_conflict' });
-    expect(await s.clients.previewConnect('claude')).toEqual({ ok: false, code: 'client_config_invalid' });
+    expect(await s.clients.previewConnect('codex')).toEqual(EXPECTED_CONFLICT_RESULT);
+    expect(await s.clients.previewConnect('claude')).toEqual(EXPECTED_INVALID_RESULT);
     s.port.value = null;
     await writeFile(s.claudePath, FAKE_CLAUDE_CONFIG, 'utf8');
-    expect(await s.clients.previewConnect('claude')).toEqual({ ok: false, code: 'client_config_server_not_running' });
-    const missing = new McpLocalClients({ claudeConfigPath: join(s.root, 'absent', 'x.json'), codexConfigPath: join(s.root, 'absent', 'c.toml'),
-      nodeCommand: 'node', bridgePath: FAKE_BRIDGE_PATH, getPort: () => FAKE_PORT });
-    expect(await missing.previewConnect('codex')).toEqual({ ok: false, code: 'client_config_not_installed' });
+    expect(await s.clients.previewConnect('claude')).toEqual(EXPECTED_SERVER_NOT_RUNNING_RESULT);
+    const missing = new McpLocalClients({ claudeConfigPath: join(s.root, FAKE_ABSENT_DIR_NAME, FAKE_ABSENT_CLAUDE_FILE_NAME),
+      codexConfigPath: join(s.root, FAKE_ABSENT_DIR_NAME, FAKE_ABSENT_CODEX_FILE_NAME),
+      nodeCommand: FAKE_NODE_COMMAND, bridgePath: FAKE_BRIDGE_PATH, getPort: () => FAKE_PORT });
+    expect(await missing.previewConnect('codex')).toEqual(EXPECTED_NOT_INSTALLED_RESULT);
   });
 
   it('keeps the lower error code when the config path cannot be read', async () => {
     const s = await setup({ codex: FAKE_CODEX_CONFIG });
     // 設定檔路徑是資料夾：讀取失敗，下層代碼 EISDIR 要保留在 cause。
     await mkdir(s.claudePath);
-    expect(await s.clients.previewConnect('claude')).toEqual({ ok: false, code: 'client_config_read_failed', cause: 'EISDIR' });
+    expect(await s.clients.previewConnect('claude')).toEqual(EXPECTED_READ_FAILED_RESULT);
   });
 });
 
@@ -124,10 +123,8 @@ describe('applyConnect', () => {
     const codex = await preview(s.clients, 'codex');
     expect(await s.clients.applyConnect(claude)).toEqual({ ok: true, client: 'claude', filePath: s.claudePath, backupPath: claude.backupPath });
     expect(await s.clients.applyConnect(codex)).toEqual({ ok: true, client: 'codex', filePath: s.codexPath, backupPath: codex.backupPath });
-    expect(JSON.parse(await readFile(s.claudePath, 'utf8'))).toEqual({ numStartups: 3, theme: 'dark', mcpServers: {
-      'fake-other': { command: 'fake-cmd', args: ['--flag'] },
-      linebridge: { command: 'node', args: [FAKE_BRIDGE_PATH], env: { LINEBRIDGE_MCP_URL: URL } } } });
-    expect(await readFile(s.codexPath, 'utf8')).toBe(`${FAKE_CODEX_CONFIG}\n${CODEX_BLOCK}\n`);
+    expect(JSON.parse(await readFile(s.claudePath, 'utf8'))).toEqual(EXPECTED_MERGED_CLAUDE_CONFIG);
+    expect(await readFile(s.codexPath, 'utf8')).toBe(`${FAKE_CODEX_CONFIG}\n${EXPECTED_CODEX_BLOCK}\n`);
     expect(await readFile(`${s.claudePath}${CLIENT_CONFIG_BACKUP_SUFFIX}`, 'utf8')).toBe(FAKE_CLAUDE_CONFIG);
     expect(await readFile(`${s.codexPath}${CLIENT_CONFIG_BACKUP_SUFFIX}`, 'utf8')).toBe(FAKE_CODEX_CONFIG);
   });
@@ -136,20 +133,20 @@ describe('applyConnect', () => {
     const s = await setup();
     const plan = await preview(s.clients, 'codex');
     expect(await s.clients.applyConnect(plan)).toEqual({ ok: true, client: 'codex', filePath: s.codexPath, backupPath: null });
-    expect(await snapshot(s.root)).toEqual({ [s.codexPath.slice(s.root.length)]: `${CODEX_BLOCK}\n` });
+    expect(await snapshot(s.root)).toEqual({ [s.codexPath.slice(s.root.length)]: `${EXPECTED_CODEX_BLOCK}\n` });
   });
 
   it('marks a rewrite of its own entry as replace', async () => {
-    const s = await setup({ codex: addCodexManagedBlock(FAKE_CODEX_CONFIG, 40000) });
-    expect((await preview(s.clients, 'codex')).action).toBe('replace');
+    const s = await setup({ codex: addCodexManagedBlock(FAKE_CODEX_CONFIG, FAKE_OLD_PORT) });
+    expect((await preview(s.clients, 'codex')).action).toBe(EXPECTED_REPLACE_ACTION);
   });
 
   it('writes nothing when the file changed after the preview', async () => {
     const s = await setup({ claude: FAKE_CLAUDE_CONFIG });
     const plan = await preview(s.clients, 'claude');
-    const changed = FAKE_CLAUDE_CONFIG.replace('"dark"', '"light"');
+    const changed = FAKE_CLAUDE_CONFIG.replace(FAKE_CLAUDE_THEME_BEFORE, FAKE_CLAUDE_THEME_AFTER);
     await writeFile(s.claudePath, changed, 'utf8');
-    expect(await s.clients.applyConnect(plan)).toEqual({ ok: false, code: 'client_config_changed_since_preview' });
+    expect(await s.clients.applyConnect(plan)).toEqual(EXPECTED_CHANGED_SINCE_PREVIEW_RESULT);
     expect(await readFile(s.claudePath, 'utf8')).toBe(changed);
     expect(existsSync(`${s.claudePath}${CLIENT_CONFIG_BACKUP_SUFFIX}`)).toBe(false);
   });
@@ -158,7 +155,7 @@ describe('applyConnect', () => {
     const s = await setup();
     const plan = await preview(s.clients, 'codex');
     await writeFile(s.codexPath, FAKE_CODEX_CONFIG, 'utf8');
-    expect(await s.clients.applyConnect(plan)).toEqual({ ok: false, code: 'client_config_changed_since_preview' });
+    expect(await s.clients.applyConnect(plan)).toEqual(EXPECTED_CHANGED_SINCE_PREVIEW_RESULT);
     expect(await readFile(s.codexPath, 'utf8')).toBe(FAKE_CODEX_CONFIG);
   });
 
@@ -166,19 +163,17 @@ describe('applyConnect', () => {
     const s = await setup({ claude: FAKE_CLAUDE_CONFIG });
     const before = await snapshot(s.root);
     const plan = await preview(s.clients, 'claude');
-    const altered: ClientConfigPlan = { ...plan, entry: { ...plan.entry, serverName: 'other' } as ClientConfigPlan['entry'] };
-    expect(await s.clients.applyConnect(altered)).toEqual({ ok: false, code: 'client_config_plan_mismatch' });
-    expect(await s.clients.applyConnect({ ...plan, filePath: join(s.root, 'elsewhere.json') })).toEqual({ ok: false, code: 'client_config_plan_mismatch' });
-    s.port.value = FAKE_PORT + 1;
-    expect(await s.clients.applyConnect(plan)).toEqual({ ok: false, code: 'client_config_port_changed' });
+    const altered: ClientConfigPlan = { ...plan, entry: { ...plan.entry, serverName: FAKE_ALTERED_SERVER_NAME } as ClientConfigPlan['entry'] };
+    expect(await s.clients.applyConnect(altered)).toEqual(EXPECTED_PLAN_MISMATCH_RESULT);
+    expect(await s.clients.applyConnect({ ...plan, filePath: join(s.root, FAKE_ELSEWHERE_FILE_NAME) })).toEqual(EXPECTED_PLAN_MISMATCH_RESULT);
+    s.port.value = FAKE_CHANGED_PORT;
+    expect(await s.clients.applyConnect(plan)).toEqual(EXPECTED_PORT_CHANGED_RESULT);
     expect(await snapshot(s.root)).toEqual(before);
   });
 });
 
 describe('resolveStdioBridgePath', () => {
   it('points at app.asar.unpacked when packaged and at the project out folder in development', () => {
-    expect(resolveStdioBridgePath('C:\\App\\resources\\app.asar', true))
-      .toBe(join('C:\\App\\resources\\app.asar.unpacked', 'out', 'main', 'mcp-stdio-bridge.mjs'));
-    expect(resolveStdioBridgePath('C:\\repo\\main', false)).toBe(join('C:\\repo\\main', 'out', 'main', 'mcp-stdio-bridge.mjs'));
+    for (const [appPath, packaged, expected] of FAKE_BRIDGE_PATH_CASES) expect(resolveStdioBridgePath(appPath, packaged)).toBe(expected);
   });
 });

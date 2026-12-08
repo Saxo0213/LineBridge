@@ -2,71 +2,61 @@
 import { describe, expect, it } from 'vitest';
 import { parseDirectoryPage, parseTailWindow, parseUnreadCounts } from '../../src/main/bridge/controller.ts';
 import type { ProtocolFrame } from '../../src/main/bridge/protocol.ts';
-
-const requestId = 'a'.repeat(32);
-const digest = 'b'.repeat(64);
+import {
+  DIRECTORY_PAGE_INVALID, DIRECTORY_PAGE_TYPE, FAKE_COMPLETE_TAIL_WINDOW, FAKE_COMPLETE_TAIL_WINDOW_RESULT, FAKE_CONTROLLER_ENVELOPE,
+  FAKE_CONTROLLER_REQUEST_ID, FAKE_EMPTY_FINAL_PAGE, FAKE_EMPTY_FINAL_PAGE_EXPECTED_NUMBER, FAKE_EMPTY_FINAL_PAGE_RESULT,
+  FAKE_INVALID_DIRECTORY_PAGES, FAKE_INVALID_TAIL_WINDOWS, FAKE_INVALID_UNREAD_COUNTS, FAKE_TAIL_WINDOW_WITHOUT_LOWER, FAKE_UNREAD_COUNTS,
+  FAKE_UNREAD_COUNTS_RESULT, FAKE_WRONG_FRAME_TYPES, FAKE_WRONG_PAGE_NUMBER_CASE, READER_PAGE_INVALID,
+} from '../fixtures/bridge-controller-data.ts';
 
 function frame(type: string, extra: Record<string, unknown>): ProtocolFrame {
-  return { version: 1, requestId, sequence: 5, type, ...extra } as ProtocolFrame;
+  return { ...FAKE_CONTROLLER_ENVELOPE, type, ...extra } as ProtocolFrame;
 }
 
 describe('parseDirectoryPage', () => {
   it('returns an empty final directory page', () => {
-    expect(parseDirectoryPage(frame('directory_page', { pageNumber: 1, batchDigest: digest, rows: [], hasMore: false }), requestId, 1))
-      .toEqual({ requestId, pageNumber: 1, batchDigest: digest, hasMore: false, rows: [] });
+    expect(parseDirectoryPage(frame(DIRECTORY_PAGE_TYPE, FAKE_EMPTY_FINAL_PAGE), FAKE_CONTROLLER_REQUEST_ID, FAKE_EMPTY_FINAL_PAGE_EXPECTED_NUMBER))
+      .toEqual(FAKE_EMPTY_FINAL_PAGE_RESULT);
   });
 
   it('rejects a frame of another type where a directory page is expected (illegal frame order)', () => {
-    expect(() => parseDirectoryPage(frame('catalog_page', { pageNumber: 1, batchDigest: digest, rows: [], hasMore: false }), requestId, 1))
-      .toThrow('reader_directory_page_invalid');
-    expect(() => parseDirectoryPage(frame('page', { pageNumber: 1, batchDigest: digest, rows: [], hasMore: false }), requestId, 1))
-      .toThrow('reader_directory_page_invalid');
+    for (const type of FAKE_WRONG_FRAME_TYPES) {
+      expect(() => parseDirectoryPage(frame(type, FAKE_EMPTY_FINAL_PAGE), FAKE_CONTROLLER_REQUEST_ID, FAKE_EMPTY_FINAL_PAGE_EXPECTED_NUMBER))
+        .toThrow(DIRECTORY_PAGE_INVALID);
+    }
   });
 
   it('rejects a page number other than the expected one', () => {
-    expect(() => parseDirectoryPage(frame('directory_page', { pageNumber: 3, batchDigest: digest, rows: [], hasMore: false }), requestId, 2))
-      .toThrow('reader_directory_page_invalid');
+    const { page, expectedNumber } = FAKE_WRONG_PAGE_NUMBER_CASE;
+    expect(() => parseDirectoryPage(frame(DIRECTORY_PAGE_TYPE, page), FAKE_CONTROLLER_REQUEST_ID, expectedNumber))
+      .toThrow(DIRECTORY_PAGE_INVALID);
   });
 
   it('rejects an empty page that claims more pages, a bad digest, and more than 2000 rows', () => {
-    expect(() => parseDirectoryPage(frame('directory_page', { pageNumber: 1, batchDigest: digest, rows: [], hasMore: true }), requestId, 1))
-      .toThrow('reader_directory_page_invalid');
-    expect(() => parseDirectoryPage(frame('directory_page', { pageNumber: 1, batchDigest: 'x', rows: [], hasMore: false }), requestId, 1))
-      .toThrow('reader_directory_page_invalid');
-    expect(() => parseDirectoryPage(frame('directory_page', { pageNumber: 1, batchDigest: digest, rows: new Array(2001).fill({}), hasMore: false }), requestId, 1))
-      .toThrow('reader_directory_page_invalid');
+    for (const [page, expectedNumber] of FAKE_INVALID_DIRECTORY_PAGES) {
+      expect(() => parseDirectoryPage(frame(DIRECTORY_PAGE_TYPE, page), FAKE_CONTROLLER_REQUEST_ID, expectedNumber))
+        .toThrow(DIRECTORY_PAGE_INVALID);
+    }
   });
 });
 
 describe('parseTailWindow', () => {
-  const upper = { createdTime: '1700000000000', id: 'm2' };
-  const lower = { createdTime: '1690000000000', id: 'm1' };
-
   it('returns a complete tail window', () => {
-    expect(parseTailWindow({ upper, lower, complete: true, ids: ['m1', 'm2'] }))
-      .toEqual({ upper, lower, complete: true, ids: ['m1', 'm2'] });
-    expect(parseTailWindow({ upper, lower: null, complete: true, ids: [] }).lower).toBeNull();
+    expect(parseTailWindow(FAKE_COMPLETE_TAIL_WINDOW)).toEqual(FAKE_COMPLETE_TAIL_WINDOW_RESULT);
+    expect(parseTailWindow(FAKE_TAIL_WINDOW_WITHOUT_LOWER).lower).toBeNull();
   });
 
   it('rejects incomplete windows, duplicate ids, extra keys and more than 50 ids', () => {
-    expect(() => parseTailWindow({ upper, lower, complete: false, ids: [] })).toThrow('reader_page_invalid');
-    expect(() => parseTailWindow({ upper, lower, complete: true, ids: ['m1', 'm1'] })).toThrow('reader_page_invalid');
-    expect(() => parseTailWindow({ upper, lower, complete: true, ids: [], extra: 1 })).toThrow('reader_page_invalid');
-    expect(() => parseTailWindow({ upper, lower, complete: true, ids: Array.from({ length: 51 }, (_, i) => `m${i}`) }))
-      .toThrow('reader_page_invalid');
-    expect(() => parseTailWindow({ upper: { createdTime: 'x', id: 'm2' }, lower, complete: true, ids: [] })).toThrow('reader_page_invalid');
+    for (const window of FAKE_INVALID_TAIL_WINDOWS) expect(() => parseTailWindow(window)).toThrow(READER_PAGE_INVALID);
   });
 });
 
 describe('parseUnreadCounts', () => {
   it('returns the unread entries', () => {
-    expect(parseUnreadCounts({ entries: [['c1', 3], ['c2', 1]] })).toEqual({ entries: [['c1', 3], ['c2', 1]] });
+    expect(parseUnreadCounts(FAKE_UNREAD_COUNTS)).toEqual(FAKE_UNREAD_COUNTS_RESULT);
   });
 
   it('rejects duplicate chats, zero or negative counts, and extra keys', () => {
-    expect(() => parseUnreadCounts({ entries: [['c1', 3], ['c1', 1]] })).toThrow('reader_page_invalid');
-    expect(() => parseUnreadCounts({ entries: [['c1', 0]] })).toThrow('reader_page_invalid');
-    expect(() => parseUnreadCounts({ entries: [['c1', -1]] })).toThrow('reader_page_invalid');
-    expect(() => parseUnreadCounts({ entries: [], other: 1 })).toThrow('reader_page_invalid');
+    for (const counts of FAKE_INVALID_UNREAD_COUNTS) expect(() => parseUnreadCounts(counts)).toThrow(READER_PAGE_INVALID);
   });
 });

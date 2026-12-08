@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { decideSendFile, isLocalAbsolutePath } from '../../src/main/system/index.ts';
 import { BLOCKED_FILE_NAMES, LOCAL_PATH_CASES, SEND_FILE_CHECK_CASES } from '../fixtures/send-file.ts';
+import { EXPECTED_BLOCKED_RESULT, FAKE_BLOCKED_DIR, FAKE_SMALL_FILE_STAT } from '../fixtures/send-file-check-data.ts';
 
 describe('send file check', () => {
   it('sorts images (.jpg .jpeg .png .gif, any case, up to 20 MB) from other files (up to 100 MB), and refuses invalid or oversize files', () => {
@@ -9,8 +10,8 @@ describe('send file check', () => {
   });
 
   it('refuses program files by extension, whatever the size', () => {
-    expect(BLOCKED_FILE_NAMES.map((name) => decideSendFile(`C:\\Fake\\${name}`, { isFile: true, size: 10 })))
-      .toEqual(BLOCKED_FILE_NAMES.map(() => ({ ok: false, code: 'send_file_blocked' })));
+    expect(BLOCKED_FILE_NAMES.map((name) => decideSendFile(`${FAKE_BLOCKED_DIR}${name}`, FAKE_SMALL_FILE_STAT)))
+      .toEqual(BLOCKED_FILE_NAMES.map(() => EXPECTED_BLOCKED_RESULT));
   });
 
   it('accepts only drive-letter paths that are already normalized', () => {

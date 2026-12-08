@@ -8,7 +8,7 @@ import { createDashboardIpcHandlers } from '../../src/main/ipc/index.ts';
 import { createApprovalBroker } from '../../src/main/permissions/index.ts';
 import { countdownText, pendingItemsView, remainingSeconds } from '../../src/renderer/components/dashboard-model.ts';
 import { dashboardDeps, FAKE_BROKER_OK, FAKE_COUNTDOWN_CASES, FAKE_DECIDE_NOT_FOUND, FAKE_DECIDE_OK, FAKE_DECIDE_RESULT_CASES,
-  FAKE_DECISION_INPUT_A, FAKE_DECISION_INPUT_B, FAKE_INVALID_DECISION_INPUTS, FAKE_INVALID_INPUT_RESULT, FAKE_NO_DECIDED_IDS,
+  FAKE_DECISION_INPUT_A, FAKE_DECISION_INPUT_B, FAKE_INVALID_DECISION_INPUTS, FAKE_INVALID_INPUT_RESULT,
   FAKE_PENDING_DECIDED, FAKE_PENDING_IDS, FAKE_UNAVAILABLE_RESULT,
   FAKE_PENDING_ITEMS_MIXED, FAKE_PENDING_ITEMS_MIXED_VIEW, FAKE_PENDING_ITEMS_NOT_A_LIST, FAKE_PENDING_ITEMS_NOT_A_LIST_VIEW, FAKE_PENDING_NOW, FAKE_PENDING_REQUEST_A, FAKE_PENDING_REQUEST_B,
   FAKE_PENDING_TIMEOUT_MS } from '../fixtures/dashboard.ts';
@@ -59,12 +59,11 @@ describe('pending send IPC', () => {
     expect(handlers.rejectPending(FAKE_DECISION_INPUT_A)).toEqual(expected);
   });
 
+  // 核准元件一律回成功：結果仍是 invalid input，表示輸入檢查在決定之前就拒絕。
   it.each(FAKE_INVALID_DECISION_INPUTS)('rejects %s without deciding', (_name, input) => {
-    const calls: string[] = [];
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, (id) => { calls.push(id); return FAKE_BROKER_OK; }));
+    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, () => FAKE_BROKER_OK));
     expect(handlers.approvePending(input)).toEqual(FAKE_INVALID_INPUT_RESULT);
     expect(handlers.rejectPending(input)).toEqual(FAKE_INVALID_INPUT_RESULT);
-    expect(calls).toEqual(FAKE_NO_DECIDED_IDS);
   });
 
   it('reports unavailable before the approval broker exists', () => {

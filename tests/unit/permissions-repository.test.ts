@@ -1,4 +1,4 @@
-// T3.2 PermissionRepository、SettingsRepository：給定寫入的資料，斷言讀回的資料（in-memory DB，只用假資料）。
+// T3.2 PermissionRepository、SettingsRepository：給定寫入的資料，斷言讀回的資料（in-memory DB，假資料在 tests/fixtures）。
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/main/db/connection.ts';
 import { migrate } from '../../src/main/db/migrate.ts';
@@ -6,6 +6,11 @@ import { PermissionRepository } from '../../src/main/db/repositories/permissions
 import { SettingsRepository } from '../../src/main/db/repositories/settings.ts';
 import { effectiveLevel } from '../../src/main/permissions/index.ts';
 import { FAKE_DIRECT, FAKE_GROUP } from '../fixtures/permissions.ts';
+import {
+  EXPECTED_DEFAULT_LEVEL, EXPECTED_DIRECT_LEVEL, EXPECTED_GROUP_LEVEL, EXPECTED_INVALID_LEVEL_ERROR, EXPECTED_PERMISSION_ROWS,
+  EXPECTED_SEND_STOPPED_OFF, EXPECTED_SEND_STOPPED_ON, FAKE_GARBAGE_SEND_STOPPED_INSERT, FAKE_INVALID_LEVEL, FAKE_INVALID_LEVEL_INSERT,
+  FAKE_LEVEL_WRITES, FAKE_OTHER_TYPE_SAME_ID, SELECT_SEND_STOPPED,
+} from '../fixtures/permissions-repository-data.ts';
 
 function setup() {
   const db = openDatabase(':memory:');
@@ -17,31 +22,26 @@ describe('PermissionRepository', () => {
   it('returns null for a chat that was never set, which the policy treats as read', () => {
     const { permissions } = setup();
     expect(permissions.getLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId)).toBeNull();
-    expect(effectiveLevel(permissions.getLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId))).toBe('read');
+    expect(effectiveLevel(permissions.getLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId))).toBe(EXPECTED_DEFAULT_LEVEL);
     expect(permissions.listPermissions()).toEqual([]);
   });
 
   it('stores and overwrites the level per chat', () => {
     const { permissions } = setup();
-    permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, 'hidden');
-    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'confirm');
-    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
-    expect(permissions.getLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId)).toBe('hidden');
-    expect(permissions.getLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId)).toBe('auto');
+    for (const [target, level] of FAKE_LEVEL_WRITES) permissions.setLevel(target.chatType, target.chatId, level);
+    expect(permissions.getLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId)).toBe(EXPECTED_DIRECT_LEVEL);
+    expect(permissions.getLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId)).toBe(EXPECTED_GROUP_LEVEL);
     // 同一個 chatId、不同 chatType 是另一個聊天室。
-    expect(permissions.getLevel('group', FAKE_DIRECT.chatId)).toBeNull();
+    expect(permissions.getLevel(FAKE_OTHER_TYPE_SAME_ID.chatType, FAKE_OTHER_TYPE_SAME_ID.chatId)).toBeNull();
     const rows = permissions.listPermissions();
-    expect(rows.map(({ chatType, chatId, level }) => ({ chatType, chatId, level }))).toEqual([
-      { chatType: 'direct', chatId: FAKE_DIRECT.chatId, level: 'hidden' },
-      { chatType: 'group', chatId: FAKE_GROUP.chatId, level: 'auto' },
-    ]);
+    expect(rows.map(({ chatType, chatId, level }) => ({ chatType, chatId, level }))).toEqual(EXPECTED_PERMISSION_ROWS);
     expect(rows.every((row) => Number.isSafeInteger(row.updatedAt) && row.updatedAt > 0)).toBe(true);
   });
 
   it('rejects an invalid level and leaves the table unchanged', () => {
     const { db, permissions } = setup();
-    expect(() => permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, 'admin' as never)).toThrow('permission_invalid_level');
-    expect(() => db.prepare("INSERT INTO permissions(chat_type, chat_id, level) VALUES ('direct', 'x', 'admin')").run()).toThrow();
+    expect(() => permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, FAKE_INVALID_LEVEL as never)).toThrow(EXPECTED_INVALID_LEVEL_ERROR);
+    expect(() => db.prepare(FAKE_INVALID_LEVEL_INSERT).run()).toThrow();
     expect(permissions.listPermissions()).toEqual([]);
   });
 });
@@ -55,15 +55,15 @@ describe('SettingsRepository send-stop switch', () => {
     const { db, settings } = setup();
     settings.setSendStopped(true);
     expect(settings.isSendStopped()).toBe(true);
-    expect(db.prepare("SELECT value FROM settings WHERE key = 'send_stopped'").get()).toEqual({ value: 'true' });
+    expect(db.prepare(SELECT_SEND_STOPPED).get()).toEqual(EXPECTED_SEND_STOPPED_ON);
     settings.setSendStopped(false);
     expect(settings.isSendStopped()).toBe(false);
-    expect(db.prepare("SELECT value FROM settings WHERE key = 'send_stopped'").get()).toEqual({ value: 'false' });
+    expect(db.prepare(SELECT_SEND_STOPPED).get()).toEqual(EXPECTED_SEND_STOPPED_OFF);
   });
 
   it('treats an unrecognized stored value as on', () => {
     const { db, settings } = setup();
-    db.prepare("INSERT INTO settings(key, value) VALUES ('send_stopped', 'garbage')").run();
+    db.prepare(FAKE_GARBAGE_SEND_STOPPED_INSERT).run();
     expect(settings.isSendStopped()).toBe(true);
   });
 });

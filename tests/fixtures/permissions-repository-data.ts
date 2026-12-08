@@ -1,0 +1,34 @@
+// permissions-repository 測試的假資料：寫入的權限等級、預期讀回的列、無效的等級與 settings 表的假值。不含任何真實使用者資料。
+import { FAKE_DIRECT, FAKE_GROUP } from './permissions.ts';
+
+/** 依序寫入的權限等級：[聊天室, 等級]。同一個群組寫兩次，第二次覆蓋。 */
+export const FAKE_LEVEL_WRITES = [
+  [FAKE_DIRECT, 'hidden'],
+  [FAKE_GROUP, 'confirm'],
+  [FAKE_GROUP, 'auto'],
+] as const;
+/** 寫入後預期讀回的等級。 */
+export const EXPECTED_DIRECT_LEVEL = 'hidden';
+export const EXPECTED_GROUP_LEVEL = 'auto';
+/** 與 FAKE_DIRECT 同一個 chatId、但 chatType 不同的聊天室。 */
+export const FAKE_OTHER_TYPE_SAME_ID = { chatType: 'group', chatId: FAKE_DIRECT.chatId } as const;
+/** 寫入後預期的列表（不含 updatedAt）。 */
+export const EXPECTED_PERMISSION_ROWS = [
+  { chatType: 'direct', chatId: FAKE_DIRECT.chatId, level: 'hidden' },
+  { chatType: 'group', chatId: FAKE_GROUP.chatId, level: 'auto' },
+];
+/** 沒設定過時，政策採用的等級。 */
+export const EXPECTED_DEFAULT_LEVEL = 'read';
+
+/** 無效的等級與預期錯誤。 */
+export const FAKE_INVALID_LEVEL = 'admin';
+export const EXPECTED_INVALID_LEVEL_ERROR = 'permission_invalid_level';
+/** 繞過 repository 直接寫入無效等級的 SQL（應被資料表的 CHECK 擋下）。 */
+export const FAKE_INVALID_LEVEL_INSERT = "INSERT INTO permissions(chat_type, chat_id, level) VALUES ('direct', 'x', 'admin')";
+
+/** 讀出 send_stopped 原始值的 SQL 與預期值。 */
+export const SELECT_SEND_STOPPED = "SELECT value FROM settings WHERE key = 'send_stopped'";
+export const EXPECTED_SEND_STOPPED_ON = { value: 'true' };
+export const EXPECTED_SEND_STOPPED_OFF = { value: 'false' };
+/** 寫入無法辨識的 send_stopped 值的 SQL。 */
+export const FAKE_GARBAGE_SEND_STOPPED_INSERT = "INSERT INTO settings(key, value) VALUES ('send_stopped', 'garbage')";

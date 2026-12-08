@@ -1,28 +1,33 @@
 // T5.4 核准元件與 PendingSendRepository：給定請求與決定，斷言回傳結果與 pending_sends 的資料列（in-memory DB，只用假資料）。
 // 期限用注入的現在時刻（資料）表示，計時器永遠不觸發；不用假時鐘、不模擬計時回呼（ASTRA_REVIEW §2.5，T5.4 第 1 輪審查 P2）。
 // 計時器真的到期的情況由 verify:approval 驗收腳本以真實時間執行。
+// onPendingSendCreated／onPendingSendDecided 廣播的內容是元件的輸出資料，收下來與 fixture 比對。
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/main/db/connection.ts';
 import { migrate } from '../../src/main/db/migrate.ts';
 import { PendingSendRepository } from '../../src/main/db/repositories/pending-sends.ts';
 import { createApprovalBroker, type ApprovalStore, type PendingSendView } from '../../src/main/permissions/index.ts';
-import { FAKE_DIRECT } from '../fixtures/permissions.ts';
-
-const ITEMS = [{ type: 'text', text: 'Fake text' }];
-const REQUEST = { chatType: FAKE_DIRECT.chatType, chatId: FAKE_DIRECT.chatId, items: ITEMS };
-const NOW = 1_700_000_000_000;
-const TIMEOUT = 600_000;
+import {
+  FAKE_APPROVAL_DEADLINE, FAKE_APPROVAL_JUST_BEFORE_DEADLINE, FAKE_APPROVAL_NOW, FAKE_APPROVAL_REQUEST, FAKE_APPROVAL_TIMEOUT_MS,
+  FAKE_APPROVED_ROW, FAKE_CANCELLED_ROW, FAKE_CREATED_VIEW, FAKE_DECISION_EXPIRED, FAKE_DECISION_NOT_PENDING, FAKE_DECISION_OK,
+  FAKE_DECISION_STORE_FAILED, FAKE_EXPIRED_AT_DEADLINE_ROW, FAKE_FAILED_DECIDED_EVENTS, FAKE_ORPHAN_ENTRY, FAKE_ORPHAN_EXPIRED_ROW,
+  FAKE_ORPHAN_IDS, FAKE_OUTCOME_APPROVED, FAKE_OUTCOME_CANCELLED, FAKE_OUTCOME_EXPIRED, FAKE_OUTCOME_REJECTED, FAKE_OUTCOME_STORE_FAILED,
+  FAKE_PENDING_ID, FAKE_PENDING_ID_PREFIX, FAKE_PENDING_ROW, FAKE_REJECTED_ROW, FAKE_REPO_APPROVED_AT, FAKE_REPO_APPROVED_ROW,
+  FAKE_REPO_BAD_JSON_ENTRY, FAKE_REPO_ENTRY, FAKE_REPO_INVALID_AT, FAKE_REPO_INVALID_STATE_ERROR, FAKE_REPO_REJECTED_AT,
+  FAKE_STORE_ERROR_CODE, FAKE_UNKNOWN_PENDING_ID,
+} from '../fixtures/approval-broker-data.ts';
+import { fakeCodedError } from '../fixtures/errors.ts';
 
 /** 時限永遠不到的計時器。 */
 const never = { setTimer: () => 0, clearTimer: () => undefined };
 
-function setup(clock: { now: number } = { now: NOW }, wrap: (store: PendingSendRepository) => ApprovalStore = (store) => store) {
+function setup(clock: { now: number } = { now: FAKE_APPROVAL_NOW }, wrap: (store: PendingSendRepository) => ApprovalStore = (store) => store) {
   const db = openDatabase(':memory:');
   migrate(db);
   const store = new PendingSendRepository(db);
   let next = 0;
-  const broker = createApprovalBroker({ store: wrap(store), config: { timeoutMs: TIMEOUT }, now: () => clock.now,
-    newId: () => `pending-${++next}`, ...never });
+  const broker = createApprovalBroker({ store: wrap(store), config: { timeoutMs: FAKE_APPROVAL_TIMEOUT_MS }, now: () => clock.now,
+    newId: () => `${FAKE_PENDING_ID_PREFIX}${++next}`, ...never });
   const created: PendingSendView[] = [];
   broker.onPendingSendCreated((view) => created.push(view));
   return { store, broker, created };
@@ -32,7 +37,7 @@ function setup(clock: { now: number } = { now: NOW }, wrap: (store: PendingSendR
 function failingDecide(store: PendingSendRepository): ApprovalStore {
   return {
     create: (entry) => { store.create(entry); },
-    decide: () => { throw Object.assign(new Error('disk full'), { code: 'ERR_SQLITE_ERROR' }); },
+    decide: () => { throw fakeCodedError(FAKE_STORE_ERROR_CODE); },
     listPending: () => store.listPending(),
   };
 }
@@ -40,107 +45,106 @@ function failingDecide(store: PendingSendRepository): ApprovalStore {
 describe('approval broker', () => {
   it('creates a pending row, announces it, and resolves approved when approved', async () => {
     const { store, broker, created } = setup();
-    const waiting = broker.request(REQUEST, new AbortController().signal);
-    expect(created).toEqual([{ id: 'pending-1', ...REQUEST, requestedAt: NOW, expiresAt: NOW + 600_000 }]);
-    expect(broker.listPending().map((view) => view.id)).toEqual(['pending-1']);
-    expect(store.get('pending-1')).toEqual({ id: 'pending-1', chatType: REQUEST.chatType, chatId: REQUEST.chatId,
-      itemsJson: JSON.stringify(ITEMS), requestedAt: NOW, state: 'pending', decidedAt: null });
-    expect(broker.approve('pending-1')).toEqual({ ok: true });
-    expect(await waiting).toEqual({ outcome: 'approved', id: 'pending-1' });
-    expect(store.get('pending-1')).toMatchObject({ state: 'approved', decidedAt: NOW });
+    const waiting = broker.request(FAKE_APPROVAL_REQUEST, new AbortController().signal);
+    expect(created).toEqual([FAKE_CREATED_VIEW]);
+    expect(broker.listPending().map((view) => view.id)).toEqual([FAKE_PENDING_ID]);
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_PENDING_ROW);
+    expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_OK);
+    expect(await waiting).toEqual(FAKE_OUTCOME_APPROVED);
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_APPROVED_ROW);
     expect(broker.listPending()).toEqual([]);
   });
 
   it('resolves rejected when rejected, and a second decision is refused', async () => {
     const { store, broker } = setup();
-    const waiting = broker.request(REQUEST, new AbortController().signal);
-    expect(broker.reject('pending-1')).toEqual({ ok: true });
-    expect(await waiting).toEqual({ outcome: 'rejected', id: 'pending-1', code: 'approval_rejected' });
-    expect(store.get('pending-1')).toMatchObject({ state: 'rejected', decidedAt: NOW });
-    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_not_pending' });
-    expect(store.get('pending-1')).toMatchObject({ state: 'rejected' });
+    const waiting = broker.request(FAKE_APPROVAL_REQUEST, new AbortController().signal);
+    expect(broker.reject(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_OK);
+    expect(await waiting).toEqual(FAKE_OUTCOME_REJECTED);
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_REJECTED_ROW);
+    expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_NOT_PENDING);
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_REJECTED_ROW);
   });
 
   it('expires instead of approving once the time limit has passed, and it can no longer be approved', async () => {
-    const clock = { now: NOW };
+    const clock = { now: FAKE_APPROVAL_NOW };
     const { store, broker } = setup(clock);
-    const waiting = broker.request(REQUEST, new AbortController().signal);
-    clock.now = NOW + TIMEOUT;
-    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_expired' });
-    expect(await waiting).toEqual({ outcome: 'expired', id: 'pending-1', code: 'approval_expired' });
-    expect(store.get('pending-1')).toMatchObject({ state: 'expired', decidedAt: NOW + TIMEOUT });
-    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_not_pending' });
+    const waiting = broker.request(FAKE_APPROVAL_REQUEST, new AbortController().signal);
+    clock.now = FAKE_APPROVAL_DEADLINE;
+    expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_EXPIRED);
+    expect(await waiting).toEqual(FAKE_OUTCOME_EXPIRED);
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_EXPIRED_AT_DEADLINE_ROW);
+    expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_NOT_PENDING);
   });
 
   it('approves just before the time limit', async () => {
-    const clock = { now: NOW };
+    const clock = { now: FAKE_APPROVAL_NOW };
     const { broker } = setup(clock);
-    const waiting = broker.request(REQUEST, new AbortController().signal);
-    clock.now = NOW + TIMEOUT - 1;
-    expect(broker.approve('pending-1')).toEqual({ ok: true });
-    expect(await waiting).toEqual({ outcome: 'approved', id: 'pending-1' });
+    const waiting = broker.request(FAKE_APPROVAL_REQUEST, new AbortController().signal);
+    clock.now = FAKE_APPROVAL_JUST_BEFORE_DEADLINE;
+    expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_OK);
+    expect(await waiting).toEqual(FAKE_OUTCOME_APPROVED);
   });
 
   it('treats an already dropped connection as cancelled, stores it as expired, and never announces it', async () => {
     const { store, broker, created } = setup();
     const controller = new AbortController();
     controller.abort();
-    expect(await broker.request(REQUEST, controller.signal)).toEqual({ outcome: 'cancelled', id: 'pending-1', code: 'approval_cancelled' });
-    expect(store.get('pending-1')).toMatchObject({ state: 'expired' });
+    expect(await broker.request(FAKE_APPROVAL_REQUEST, controller.signal)).toEqual(FAKE_OUTCOME_CANCELLED);
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_CANCELLED_ROW);
     expect(created).toEqual([]);
-    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_not_pending' });
+    expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_NOT_PENDING);
   });
 
   it('treats a connection dropped while waiting as cancelled', async () => {
     const { store, broker } = setup();
     const controller = new AbortController();
-    const waiting = broker.request(REQUEST, controller.signal);
+    const waiting = broker.request(FAKE_APPROVAL_REQUEST, controller.signal);
     controller.abort();
-    expect(await waiting).toEqual({ outcome: 'cancelled', id: 'pending-1', code: 'approval_cancelled' });
-    expect(store.get('pending-1')).toMatchObject({ state: 'expired' });
+    expect(await waiting).toEqual(FAKE_OUTCOME_CANCELLED);
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_CANCELLED_ROW);
   });
 
   it('ends the wait with the lower code when a cancel cannot be written, announces it as failed, and refuses a later approval', async () => {
-    const { store, broker } = setup({ now: NOW }, failingDecide);
+    const { store, broker } = setup({ now: FAKE_APPROVAL_NOW }, failingDecide);
     const decided: unknown[] = [];
     broker.onPendingSendDecided((event) => decided.push(event));
     const controller = new AbortController();
-    const waiting = broker.request(REQUEST, controller.signal);
+    const waiting = broker.request(FAKE_APPROVAL_REQUEST, controller.signal);
     controller.abort();
-    expect(await waiting).toEqual({ outcome: 'error', code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
-    expect(decided).toEqual([{ id: 'pending-1', state: 'failed' }]);
-    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_not_pending' });
+    expect(await waiting).toEqual(FAKE_OUTCOME_STORE_FAILED);
+    expect(decided).toEqual(FAKE_FAILED_DECIDED_EVENTS);
+    expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_NOT_PENDING);
     expect(broker.listPending()).toEqual([]);
-    expect(store.get('pending-1')).toMatchObject({ state: 'pending' });
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_PENDING_ROW);
   });
 
   it('ends the wait when an approval cannot be written', async () => {
-    const { broker } = setup({ now: NOW }, failingDecide);
-    const waiting = broker.request(REQUEST, new AbortController().signal);
-    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
-    expect(await waiting).toEqual({ outcome: 'error', code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
+    const { broker } = setup({ now: FAKE_APPROVAL_NOW }, failingDecide);
+    const waiting = broker.request(FAKE_APPROVAL_REQUEST, new AbortController().signal);
+    expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_STORE_FAILED);
+    expect(await waiting).toEqual(FAKE_OUTCOME_STORE_FAILED);
   });
 
   it('refuses to decide an unknown id', () => {
-    expect(setup().broker.reject('missing')).toEqual({ ok: false, code: 'approval_not_pending' });
+    expect(setup().broker.reject(FAKE_UNKNOWN_PENDING_ID)).toEqual(FAKE_DECISION_NOT_PENDING);
   });
 
   it('expires pending rows left from an earlier run that nobody waits for', () => {
     const { store, broker } = setup();
-    store.create({ id: 'old-1', chatType: 'group', chatId: 'g1', itemsJson: '[]', requestedAt: NOW - 10 });
-    void broker.request(REQUEST, new AbortController().signal);
-    expect(broker.expireOrphans()).toEqual(['old-1']);
-    expect(store.get('old-1')).toMatchObject({ state: 'expired', decidedAt: NOW });
-    expect(store.get('pending-1')).toMatchObject({ state: 'pending' });
+    store.create(FAKE_ORPHAN_ENTRY);
+    void broker.request(FAKE_APPROVAL_REQUEST, new AbortController().signal);
+    expect(broker.expireOrphans()).toEqual(FAKE_ORPHAN_IDS);
+    expect(store.get(FAKE_ORPHAN_ENTRY.id)).toEqual(FAKE_ORPHAN_EXPIRED_ROW);
+    expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_PENDING_ROW);
   });
 
   it('reports a failed write without waiting', async () => {
     const broker = createApprovalBroker({
-      store: { create: () => { throw Object.assign(new Error('disk full'), { code: 'ERR_SQLITE_ERROR' }); }, decide: () => false, listPending: () => [] },
-      config: { timeoutMs: TIMEOUT },
+      store: { create: () => { throw fakeCodedError(FAKE_STORE_ERROR_CODE); }, decide: () => false, listPending: () => [] },
+      config: { timeoutMs: FAKE_APPROVAL_TIMEOUT_MS },
       ...never,
     });
-    expect(await broker.request(REQUEST, new AbortController().signal)).toEqual({ outcome: 'error', code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
+    expect(await broker.request(FAKE_APPROVAL_REQUEST, new AbortController().signal)).toEqual(FAKE_OUTCOME_STORE_FAILED);
   });
 });
 
@@ -149,12 +153,12 @@ describe('PendingSendRepository', () => {
     const db = openDatabase(':memory:');
     migrate(db);
     const store = new PendingSendRepository(db);
-    store.create({ id: 'p1', chatType: 'direct', chatId: 'c1', itemsJson: '[]', requestedAt: 1 });
-    expect(store.decide('p1', 'approved', 2)).toBe(true);
-    expect(store.decide('p1', 'rejected', 3)).toBe(false);
-    expect(store.get('p1')).toMatchObject({ state: 'approved', decidedAt: 2 });
+    store.create(FAKE_REPO_ENTRY);
+    expect(store.decide(FAKE_REPO_ENTRY.id, 'approved', FAKE_REPO_APPROVED_AT)).toBe(true);
+    expect(store.decide(FAKE_REPO_ENTRY.id, 'rejected', FAKE_REPO_REJECTED_AT)).toBe(false);
+    expect(store.get(FAKE_REPO_ENTRY.id)).toEqual(FAKE_REPO_APPROVED_ROW);
     expect(store.listPending()).toEqual([]);
-    expect(() => store.decide('p1', 'pending' as never, 4)).toThrow('pending_send_invalid_state');
-    expect(() => store.create({ id: 'p2', chatType: 'direct', chatId: 'c1', itemsJson: 'not json', requestedAt: 1 })).toThrow();
+    expect(() => store.decide(FAKE_REPO_ENTRY.id, 'pending' as never, FAKE_REPO_INVALID_AT)).toThrow(FAKE_REPO_INVALID_STATE_ERROR);
+    expect(() => store.create(FAKE_REPO_BAD_JSON_ENTRY)).toThrow();
   });
 });

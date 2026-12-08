@@ -1,34 +1,43 @@
 // 來源：D:\LINEJS\apps\desktop\src\main\services\js-external-reader\protocol.test.ts（照搬；新增：encode 端超過上限、sequence 不連續的 envelope 驗證；刪除：delayed 計時案例、取消等待案例，依 ASTRA_REVIEW §2.5 只留資料輸入輸出測試）
+// 假資料移到 tests/fixtures/bridge-protocol-data.ts。
 import { Buffer } from 'node:buffer';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { FRAME_LIMITS, encodeFrame, FrameDecoder, validateFrameEnvelope } from '../../src/main/bridge/protocol.ts';
 import { FrameStream } from '../../src/main/bridge/controller.ts';
+import {
+  FAKE_BURST_FRAMES, FAKE_CLOSED_FRAME, FAKE_CLOSED_WITH_TRAILING, FAKE_FRAGMENT_BYTES, FAKE_HELLO_ENVELOPE_OPTIONS, FAKE_HELLO_FRAME,
+  FAKE_HELLO_SPLITS, FAKE_HELLO_WITH_EXTRA, FAKE_INVENTORY_MODES, FAKE_INVENTORY_QUEUE_FRAMES, FAKE_INVENTORY_RESPONSE,
+  FAKE_LARGE_IMPORT_PAGE, FAKE_OVERSIZED_HEADER_BYTES, FAKE_QUEUED_FIRST, FAKE_QUEUED_SECOND, FAKE_SEQUENCE_CASES, FAKE_SEQUENCE_REQUEST_ID,
+  FAKE_STREAM_ENCODE_LIMIT, FAKE_STREAM_WAIT_MS, FAKE_TRAILING_PARTIAL_BYTES, FAKE_UTF8_FRAME, FRAME_TOO_LARGE, READER_FRAME_QUEUE_FULL,
+  READER_TRAILING_BYTES, READER_TRAILING_FRAME, fakeOversizedInitFrame,
+} from '../fixtures/bridge-protocol-data.ts';
+
+const deadline = () => Date.now() + FAKE_STREAM_WAIT_MS;
 
 describe('JS external reader private protocol', () => {
   it('decodes fragmented length-prefixed frames without accepting protocol extras', () => {
-    const frame = { version: 1, requestId: 'a'.repeat(32), sequence: 1, type: 'hello', bridgeVersion: '1.0.0' };
-    const bytes = encodeFrame(frame, FRAME_LIMITS.controlBytes);
+    const bytes = encodeFrame(FAKE_HELLO_FRAME, FRAME_LIMITS.controlBytes);
     const decoder = new FrameDecoder(FRAME_LIMITS.controlBytes);
-    expect(decoder.push(bytes.subarray(0, 2))).toEqual([]);
-    expect(decoder.push(bytes.subarray(2, 7))).toEqual([]);
-    const decoded = decoder.push(bytes.subarray(7));
-    expect(decoded).toEqual([frame]);
-    expect(validateFrameEnvelope(decoded[0], { requestId: frame.requestId, expectedSequence: 1, allowedKeys: ['bridgeVersion'] })).toBe(true);
-    expect(validateFrameEnvelope({ ...frame, unexpected: true }, { requestId: frame.requestId, expectedSequence: 1, allowedKeys: ['bridgeVersion'] })).toBe(false);
+    const [first, second] = FAKE_HELLO_SPLITS;
+    expect(decoder.push(bytes.subarray(0, first))).toEqual([]);
+    expect(decoder.push(bytes.subarray(first, second))).toEqual([]);
+    const decoded = decoder.push(bytes.subarray(second));
+    expect(decoded).toEqual([FAKE_HELLO_FRAME]);
+    expect(validateFrameEnvelope(decoded[0], FAKE_HELLO_ENVELOPE_OPTIONS)).toBe(true);
+    expect(validateFrameEnvelope(FAKE_HELLO_WITH_EXTRA, FAKE_HELLO_ENVELOPE_OPTIONS)).toBe(false);
   });
 
   it('encodes a 4-byte big-endian length prefix followed by UTF-8 JSON', () => {
-    const frame = { version: 1, requestId: 'a'.repeat(32), sequence: 1, type: 'hello', text: '測試' };
-    const bytes = encodeFrame(frame, FRAME_LIMITS.controlBytes);
-    const body = Buffer.from(JSON.stringify(frame), 'utf8');
+    const bytes = encodeFrame(FAKE_UTF8_FRAME, FRAME_LIMITS.controlBytes);
+    const body = Buffer.from(JSON.stringify(FAKE_UTF8_FRAME), 'utf8');
     expect(bytes.readUInt32BE(0)).toBe(body.byteLength);
     expect(bytes.subarray(4).equals(body)).toBe(true);
   });
 
   it('refuses to encode a frame over its size limit', () => {
-    const frame = { version: 1, requestId: 'a'.repeat(32), sequence: 1, type: 'init', body: 'x'.repeat(FRAME_LIMITS.controlBytes) };
-    expect(() => encodeFrame(frame, FRAME_LIMITS.controlBytes)).toThrow('frame_too_large');
+    const frame = fakeOversizedInitFrame(FRAME_LIMITS.controlBytes);
+    expect(() => encodeFrame(frame, FRAME_LIMITS.controlBytes)).toThrow(FRAME_TOO_LARGE);
     expect(encodeFrame(frame, FRAME_LIMITS.initBytes).byteLength).toBeGreaterThan(FRAME_LIMITS.controlBytes);
   });
 
@@ -36,93 +45,74 @@ describe('JS external reader private protocol', () => {
     const decoder = new FrameDecoder(FRAME_LIMITS.controlBytes);
     const header = Buffer.alloc(4);
     header.writeUInt32BE(FRAME_LIMITS.controlBytes + 1);
-    expect(() => decoder.push(header)).toThrow('frame_too_large');
+    expect(() => decoder.push(header)).toThrow(FRAME_TOO_LARGE);
   });
 
   it('accepts an initial-import page above 1 MiB but rejects it on the ordinary page decoder', () => {
-    const requestId = 'f'.repeat(32);
-    const oversized = encodeFrame({ version: 1, requestId, sequence: 1, type: 'page', body: 'x'.repeat(1200 * 1024) },
-      FRAME_LIMITS.initialImportPageBytes);
-    expect(new FrameDecoder(FRAME_LIMITS.initialImportPageBytes).push(oversized)).toHaveLength(1);
-    expect(() => new FrameDecoder(FRAME_LIMITS.pageBytes).push(oversized.subarray(0, 4))).toThrow('frame_too_large');
+    const oversized = encodeFrame(FAKE_LARGE_IMPORT_PAGE, FRAME_LIMITS.initialImportPageBytes);
+    expect(new FrameDecoder(FRAME_LIMITS.initialImportPageBytes).push(oversized)).toEqual([FAKE_LARGE_IMPORT_PAGE]);
+    expect(() => new FrameDecoder(FRAME_LIMITS.pageBytes).push(oversized.subarray(0, 4))).toThrow(FRAME_TOO_LARGE);
     const excessiveHeader = Buffer.alloc(4);
     excessiveHeader.writeUInt32BE(FRAME_LIMITS.initialImportPageBytes + 1);
-    expect(() => new FrameDecoder(FRAME_LIMITS.initialImportPageBytes).push(excessiveHeader)).toThrow('frame_too_large');
+    expect(() => new FrameDecoder(FRAME_LIMITS.initialImportPageBytes).push(excessiveHeader)).toThrow(FRAME_TOO_LARGE);
   });
 
   it('rejects a frame whose sequence is not the next expected one', () => {
-    const requestId = 'a'.repeat(32);
-    const frame = { version: 1, requestId, sequence: 3, type: 'inventory' };
-    expect(validateFrameEnvelope(frame, { requestId, expectedSequence: 3, allowedKeys: [] })).toBe(true);
-    expect(validateFrameEnvelope(frame, { requestId, expectedSequence: 2, allowedKeys: [] })).toBe(false);
-    expect(validateFrameEnvelope(frame, { requestId, expectedSequence: 4, allowedKeys: [] })).toBe(false);
-    expect(validateFrameEnvelope({ ...frame, requestId: 'b'.repeat(32) }, { requestId, expectedSequence: 3, allowedKeys: [] })).toBe(false);
-    expect(validateFrameEnvelope({ ...frame, sequence: 0 }, { requestId, expectedSequence: 0, allowedKeys: [] })).toBe(false);
+    for (const [frame, expectedSequence, valid] of FAKE_SEQUENCE_CASES) {
+      expect(validateFrameEnvelope(frame, { requestId: FAKE_SEQUENCE_REQUEST_ID, expectedSequence, allowedKeys: [] })).toBe(valid);
+    }
   });
 
   it('surfaces a terminal parse failure ahead of already queued frames', async () => {
     const stream = new PassThrough();
     const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes);
-    const first = { version: 1, requestId: 'a'.repeat(32), sequence: 1, type: 'hello' };
-    const second = { ...first, sequence: 2, type: 'inventory' };
-    stream.write(Buffer.concat([encodeFrame(first, 4096), encodeFrame(second, 4096)]));
-    expect(await frames.next(Date.now() + 1_000)).toEqual(first);
-    stream.write(Buffer.from([0, 0, 32, 1]));
-    await expect(frames.next(Date.now() + 1_000)).rejects.toThrow('frame_too_large');
+    stream.write(Buffer.concat([encodeFrame(FAKE_QUEUED_FIRST, FAKE_STREAM_ENCODE_LIMIT), encodeFrame(FAKE_QUEUED_SECOND, FAKE_STREAM_ENCODE_LIMIT)]));
+    expect(await frames.next(deadline())).toEqual(FAKE_QUEUED_FIRST);
+    stream.write(Buffer.from(FAKE_OVERSIZED_HEADER_BYTES));
+    await expect(frames.next(deadline())).rejects.toThrow(FRAME_TOO_LARGE);
     frames.close();
   });
 
   it('rejects a burst that exceeds its bounded control-frame queue', async () => {
     const stream = new PassThrough();
     const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes);
-    const frame = { version: 1, requestId: 'b'.repeat(32), sequence: 1, type: 'hello' };
-    stream.write(Buffer.concat(Array.from({ length: 4 }, (_, index) => encodeFrame({ ...frame, sequence: index + 1 }, 4096))));
-    await expect(frames.next(Date.now() + 1_000)).rejects.toThrow('reader_frame_queue_full');
+    stream.write(Buffer.concat(FAKE_BURST_FRAMES.map((frame) => encodeFrame(frame, FAKE_STREAM_ENCODE_LIMIT))));
+    await expect(frames.next(deadline())).rejects.toThrow(READER_FRAME_QUEUE_FULL);
     frames.close();
   });
 
-  it.each(['coalesced', 'fragmented'] as const)('accepts the bounded three-frame inventory response when %s', async (mode) => {
+  it.each(FAKE_INVENTORY_MODES)('accepts the bounded three-frame inventory response when %s', async (mode) => {
     const stream = new PassThrough();
-    const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes, { maxQueuedFrames: 3, maxQueuedBytes: FRAME_LIMITS.controlBytes * 3 });
-    const requestId = 'e'.repeat(32);
-    const response = [
-      { version: 1, requestId, sequence: 1, type: 'inventory' },
-      { version: 1, requestId, sequence: 2, type: 'result' },
-      { version: 1, requestId, sequence: 3, type: 'closed' },
-    ].map((frame) => encodeFrame(frame, FRAME_LIMITS.controlBytes));
-    if (mode === 'coalesced') stream.write(Buffer.concat(response));
+    const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes,
+      { maxQueuedFrames: FAKE_INVENTORY_QUEUE_FRAMES, maxQueuedBytes: FRAME_LIMITS.controlBytes * FAKE_INVENTORY_QUEUE_FRAMES });
+    const all = Buffer.concat(FAKE_INVENTORY_RESPONSE.map((frame) => encodeFrame(frame, FRAME_LIMITS.controlBytes)));
+    if (mode === 'coalesced') stream.write(all);
     if (mode === 'fragmented') {
-      const all = Buffer.concat(response);
-      for (let offset = 0; offset < all.length; offset += 3) stream.write(all.subarray(offset, offset + 3));
+      for (let offset = 0; offset < all.length; offset += FAKE_FRAGMENT_BYTES) stream.write(all.subarray(offset, offset + FAKE_FRAGMENT_BYTES));
     }
-    expect(await frames.next(Date.now() + 1_000)).toMatchObject({ type: 'inventory' });
-    expect(await frames.next(Date.now() + 1_000)).toMatchObject({ type: 'result' });
-    expect(await frames.next(Date.now() + 1_000)).toMatchObject({ type: 'closed' });
+    for (const expected of FAKE_INVENTORY_RESPONSE) expect(await frames.next(deadline())).toEqual(expected);
     frames.close();
   });
 
   it('requires clean EOF after the closed frame and rejects queued trailing frames', async () => {
     const stream = new PassThrough();
     const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes);
-    const requestId = 'c'.repeat(32);
-    const closed = { version: 1, requestId, sequence: 1, type: 'closed', sourceAccessed: false };
-    const trailing = { version: 1, requestId, sequence: 2, type: 'inventory' };
-    stream.write(Buffer.concat([encodeFrame(closed, 4096), encodeFrame(trailing, 4096)]));
-    expect(await frames.next(Date.now() + 1_000)).toEqual(closed);
+    const [closed, trailing] = FAKE_CLOSED_WITH_TRAILING;
+    stream.write(Buffer.concat([encodeFrame(closed, FAKE_STREAM_ENCODE_LIMIT), encodeFrame(trailing, FAKE_STREAM_ENCODE_LIMIT)]));
+    expect(await frames.next(deadline())).toEqual(closed);
     stream.end();
-    await expect(frames.expectCleanEnd(Date.now() + 1_000)).rejects.toThrow('reader_trailing_frame');
+    await expect(frames.expectCleanEnd(deadline())).rejects.toThrow(READER_TRAILING_FRAME);
     frames.close();
   });
 
   it('rejects bytes after a terminal frame even when they form only a partial frame', async () => {
     const stream = new PassThrough();
     const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes);
-    const closed = { version: 1, requestId: 'd'.repeat(32), sequence: 1, type: 'closed', sourceAccessed: false };
-    stream.write(encodeFrame(closed, 4096));
-    expect(await frames.next(Date.now() + 1_000)).toEqual(closed);
-    stream.write(Buffer.from([0, 0]));
+    stream.write(encodeFrame(FAKE_CLOSED_FRAME, FAKE_STREAM_ENCODE_LIMIT));
+    expect(await frames.next(deadline())).toEqual(FAKE_CLOSED_FRAME);
+    stream.write(Buffer.from(FAKE_TRAILING_PARTIAL_BYTES));
     stream.end();
-    await expect(frames.expectCleanEnd(Date.now() + 1_000)).rejects.toThrow('reader_trailing_bytes');
+    await expect(frames.expectCleanEnd(deadline())).rejects.toThrow(READER_TRAILING_BYTES);
     frames.close();
   });
 });

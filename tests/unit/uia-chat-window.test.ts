@@ -10,22 +10,51 @@ import {
   decideCandidates,
   parseCandidates,
   parseUiaResponseLine,
-  type ChatContentExpectation,
-  type ChatWindowCandidate,
   type UiaClient,
-  type UiaResponse,
 } from '../../src/main/uia/index.ts';
-import { FAKE_CONTENT_FORMAT, FAKE_DATE_LABEL, LINE_UIA_EXE, localIso, MEASURED_VERSION, REAL_WHITELIST } from '../fixtures/uia.ts';
-
-const NAME = 'Fake Person A';
-
-function candidate(overrides: Partial<ChatWindowCandidate> = {}): ChatWindowCandidate {
-  return { index: 0, chatName: NAME, exactName: true, isGroup: false, memberCount: null, unreadCount: null, dateLabel: null, ...overrides };
-}
+import { LINE_UIA_EXE, REAL_WHITELIST } from '../fixtures/uia.ts';
+import {
+  ABORTED_EXPECTED,
+  ABORTED_PARAMS,
+  CHECK_VERSION_COMMAND,
+  CONTENT_NAME_UNCERTAIN_CASE,
+  CONTENT_OPEN_CASE,
+  CONTENT_PREEXISTING_CASES,
+  CONTENT_SHARED_MESSAGE_CASE,
+  CONTENT_SINGLE_MISMATCH_CASE,
+  CONTENT_SWAPPED_CASE,
+  CONTENT_UNVERIFIABLE_CASE,
+  CONTENT_VERIFY_FAILED_CASES,
+  DECIDE_OPEN_CANDIDATE_CASE,
+  DECIDE_REJECT_CANDIDATE_CASES,
+  FINDER_AMBIGUOUS_EXPECTED,
+  FINDER_AMBIGUOUS_INDEXES,
+  FINDER_AMBIGUOUS_TABLE,
+  FINDER_CONFIG,
+  FINDER_FAILURE_CASES,
+  FINDER_OPEN_EXPECTED,
+  FINDER_OPEN_TABLE,
+  FINDER_PREEXISTING_EXPECTED,
+  FINDER_PREEXISTING_TABLE,
+  HIDDEN_PREVIEW_TEXT,
+  INVALID_RESPONSE_LINES,
+  MALFORMED_CANDIDATE_LISTS,
+  MISSING_EXE_EXPECTED,
+  MISSING_EXE_PARAMS,
+  MISSING_EXE_PATH,
+  PARSED_CANDIDATES_EXPECTED,
+  PURE_CLIENT_ARGS,
+  PURE_CLIENT_CASES,
+  PURE_CLIENT_TIMEOUT_MS,
+  RAW_CANDIDATES_INPUT,
+  RESPONSE_LINE_CASES,
+  WINDOW_NAME,
+  type ContentFinderCase,
+  type WindowTable,
+} from '../fixtures/uia-chat-window-data.ts';
 
 /** 指令 → 回應的 UiaClient（固定回應，或依參數決定回應的資料表）。 */
-type TableEntry = UiaResponse | ((params: Record<string, unknown>) => UiaResponse);
-function tableClient(table: Record<string, TableEntry>): UiaClient {
+function tableClient(table: WindowTable): UiaClient {
   return {
     request(command, params) {
       const entry = table[command];
@@ -34,17 +63,17 @@ function tableClient(table: Record<string, TableEntry>): UiaClient {
   };
 }
 
-const CONFIG = { openTimeoutMs: 3000, pollMs: 250, verifyItemCount: 30, format: FAKE_CONTENT_FORMAT };
 const signal = new AbortController().signal;
+const find = (table: WindowTable) => createChatWindowFinder(tableClient(table), FINDER_CONFIG).find(WINDOW_NAME, signal);
+const findWithContent = (c: ContentFinderCase) => createChatWindowFinder(tableClient(c.table), FINDER_CONFIG).find(WINDOW_NAME, signal, c.expectation);
 
 describe('parseUiaResponseLine', () => {
   it('accepts ok:true and ok:false with a uia_ code from the first non-empty line', () => {
-    expect(parseUiaResponseLine('\r\n{"ok":true,"version":"1"}\r\n{"ok":false}')).toEqual({ ok: true, version: '1' });
-    expect(parseUiaResponseLine('{"ok":false,"code":"uia_chat_not_found"}\n')).toEqual({ ok: false, code: 'uia_chat_not_found' });
+    for (const { stdout, expected } of RESPONSE_LINE_CASES) expect(parseUiaResponseLine(stdout)).toEqual(expected);
   });
 
   it('rejects empty output, non-JSON, arrays, missing or malformed codes', () => {
-    for (const stdout of ['', '\n\n', 'not json', '[1]', '{"ok":false}', '{"ok":false,"code":"Bad-Code"}', '{"ok":"yes"}', 'null']) {
+    for (const stdout of INVALID_RESPONSE_LINES) {
       expect(parseUiaResponseLine(stdout)).toBeNull();
     }
   });
@@ -52,19 +81,11 @@ describe('parseUiaResponseLine', () => {
 
 describe('parseCandidates', () => {
   it('keeps the LineUia candidate fields and nulls non-integer counts', () => {
-    expect(parseCandidates([
-      { index: 2, exactName: true, chatName: NAME, isGroup: true, memberCount: 3, unreadCount: 1.5, dateLabel: 'Fake date' },
-      { index: 4, exactName: true, chatName: NAME, isGroup: false, itemName: `${NAME}, fake hello, ${FAKE_DATE_LABEL}` },
-    ])).toEqual([
-      { ...candidate({ index: 2, isGroup: true, memberCount: 3, dateLabel: 'Fake date' }), itemName: null },
-      { ...candidate({ index: 4 }), itemName: `${NAME}, fake hello, ${FAKE_DATE_LABEL}` },
-    ]);
+    expect(parseCandidates(RAW_CANDIDATES_INPUT)).toEqual(PARSED_CANDIDATES_EXPECTED);
   });
 
   it('returns null when the shape is wrong', () => {
-    for (const value of [null, {}, [null], [{ index: -1, exactName: true, isGroup: false, chatName: null }],
-      [{ index: 0, exactName: 'yes', isGroup: false, chatName: null }], [{ index: 0, exactName: true, isGroup: false, chatName: 5 }],
-      [{ index: 0, exactName: true, isGroup: false, chatName: null, itemName: 5 }]]) {
+    for (const value of MALFORMED_CANDIDATE_LISTS) {
       expect(parseCandidates(value)).toBeNull();
     }
   });
@@ -72,167 +93,88 @@ describe('parseCandidates', () => {
 
 describe('decideCandidates', () => {
   it('opens only a single candidate whose name is certain', () => {
-    expect(decideCandidates([candidate({ index: 4 })], NAME)).toEqual({ action: 'open', index: 4 });
+    expect(decideCandidates(DECIDE_OPEN_CANDIDATE_CASE.candidates, WINDOW_NAME)).toEqual(DECIDE_OPEN_CANDIDATE_CASE.expected);
   });
 
   it('rejects none, several (same-name, including uncertain ones) and one uncertain name', () => {
-    expect(decideCandidates([], NAME)).toEqual({ action: 'reject', code: 'chat_window_not_found' });
-    expect(decideCandidates([candidate(), candidate({ index: 1, chatName: null })], NAME))
-      .toEqual({ action: 'reject', code: 'chat_window_ambiguous' });
-    expect(decideCandidates([candidate({ chatName: null })], NAME)).toEqual({ action: 'reject', code: 'chat_window_name_uncertain' });
+    for (const { candidates, expected } of DECIDE_REJECT_CANDIDATE_CASES) {
+      expect(decideCandidates(candidates, WINDOW_NAME)).toEqual(expected);
+    }
   });
 });
 
 describe('createChatWindowFinder', () => {
-  const found = (candidates: unknown[]): UiaResponse => ({ ok: true, version: MEASURED_VERSION, candidates });
-  const rawCandidate = { index: 3, exactName: true, chatName: NAME, isGroup: false, memberCount: null, unreadCount: null, dateLabel: null };
-
   it('opens the single candidate and returns window, title match and chat kind', async () => {
-    const client = tableClient({
-      find_chat: found([rawCandidate]),
-      open_chat: { ok: true, version: MEASURED_VERSION, window: 'main', titleMatch: 'exact', chatKind: 'one_to_one' },
-    });
-    expect(await createChatWindowFinder(client, CONFIG).find(NAME, signal)).toEqual({
-      ok: true, title: NAME, window: 'main', alreadyOpen: false, titleMatch: 'exact', chatKind: 'one_to_one', contentVerified: false,
-      lineVersion: MEASURED_VERSION,
-    });
+    expect(await find(FINDER_OPEN_TABLE)).toEqual(FINDER_OPEN_EXPECTED);
   });
 
   it('treats a preexisting matching window as already open', async () => {
-    const client = tableClient({
-      find_chat: found([rawCandidate]),
-      open_chat: { ok: false, code: 'uia_open_title_preexisting', version: MEASURED_VERSION, window: 'separate' },
-    });
-    expect(await createChatWindowFinder(client, CONFIG).find(NAME, signal)).toEqual({
-      ok: true, title: NAME, window: 'separate', alreadyOpen: true, titleMatch: null, chatKind: null, contentVerified: false,
-      lineVersion: MEASURED_VERSION,
-    });
+    expect(await find(FINDER_PREEXISTING_TABLE)).toEqual(FINDER_PREEXISTING_EXPECTED);
   });
 
   it('rejects same-name candidates with the list and does not open', async () => {
-    const client = tableClient({ find_chat: found([rawCandidate, { ...rawCandidate, index: 5, isGroup: true, memberCount: 3 }]) });
-    const result = await createChatWindowFinder(client, CONFIG).find(NAME, signal);
-    expect(result).toMatchObject({ ok: false, code: 'chat_window_ambiguous', lineVersion: MEASURED_VERSION });
-    expect(result.ok === false && result.candidates?.map((c) => c.index)).toEqual([3, 5]);
+    const result = await find(FINDER_AMBIGUOUS_TABLE);
+    expect(result).toMatchObject(FINDER_AMBIGUOUS_EXPECTED);
+    expect(result.ok === false && result.candidates?.map((c) => c.index)).toEqual(FINDER_AMBIGUOUS_INDEXES);
   });
 
   it('maps LineUia failures to chat_window codes with the lower code as cause', async () => {
-    const cases: Array<[Record<string, UiaResponse>, object]> = [
-      [{ find_chat: { ok: false, code: 'uia_chat_not_found' } }, { ok: false, code: 'chat_window_not_found', cause: 'uia_chat_not_found' }],
-      [{ find_chat: { ok: false, code: 'uia_client_timeout' } }, { ok: false, code: 'chat_window_find_failed', cause: 'uia_client_timeout' }],
-      [{ find_chat: found([{ index: 'x' }]) }, { ok: false, code: 'chat_window_bad_response', lineVersion: MEASURED_VERSION }],
-      [{ find_chat: found([rawCandidate]), open_chat: { ok: false, code: 'uia_chat_kind_mismatch' } },
-        { ok: false, code: 'chat_window_open_failed', cause: 'uia_chat_kind_mismatch' }],
-      [{ find_chat: found([rawCandidate]), open_chat: { ok: true, window: 'main' } }, { ok: false, code: 'chat_window_bad_response' }],
-    ];
-    for (const [table, expected] of cases) {
-      expect(await createChatWindowFinder(tableClient(table), CONFIG).find(NAME, signal)).toEqual(expected);
+    for (const { table, expected } of FINDER_FAILURE_CASES) {
+      expect(await find(table)).toEqual(expected);
     }
   });
 });
 
 describe('createChatWindowFinder with message content (F3 同名聊天室)', () => {
-  const item = (index: number, preview: string) => ({
-    index, exactName: true, chatName: NAME, isGroup: false, memberCount: null, unreadCount: null, dateLabel: FAKE_DATE_LABEL,
-    itemName: `${NAME}, ${preview}, ${FAKE_DATE_LABEL}`,
-  });
-  const twins: UiaResponse = { ok: true, version: MEASURED_VERSION, candidates: [item(1, 'fake hello'), item(2, 'fake bye')] };
-  const opened: UiaResponse = { ok: true, version: MEASURED_VERSION, window: 'main', titleMatch: 'exact', chatKind: 'one_to_one' };
-  const otherRecent = { own: false, senderName: NAME, text: 'fake bye', occurredAt: localIso(7, 0) };
-  const otherChat = { isGroup: false, preview: { kind: 'text' as const, text: 'fake bye', occurredAt: localIso(7, 0) }, recent: [otherRecent],
-    recentComplete: true };
-  const expectation: ChatContentExpectation = {
-    target: { kind: 'text', text: 'fake hello', occurredAt: localIso(7, 26) },
-    targetIsGroup: false,
-    others: [otherChat],
-    recent: [{ own: false, senderName: NAME, text: 'fake hello', occurredAt: localIso(7, 26) }],
-  };
-  const messages = (names: string[]): UiaResponse => ({ ok: true, version: MEASURED_VERSION, window: 'main', itemCount: names.length, names });
-  /** 假的 LineUia open_chat：該列目前的 Name 和傳入的 itemName 不同時，照 LineUia 回 uia_candidate_changed。 */
-  const openRow = (current: Record<number, string>) => (params: Record<string, unknown>): UiaResponse =>
-    params.itemName === current[params.index as number] ? opened : { ok: false, code: 'uia_candidate_changed', version: MEASURED_VERSION };
-
   it('opens the candidate whose preview matches, then checks the message list', async () => {
-    const client = tableClient({ find_chat: twins, open_chat: openRow({ 1: item(1, 'fake hello').itemName }),
-      read_messages: messages([FAKE_DATE_LABEL, `${NAME}, fake hello, 上午 7:26`]) });
-    expect(await createChatWindowFinder(client, CONFIG).find(NAME, signal, expectation)).toEqual({
-      ok: true, title: NAME, window: 'main', alreadyOpen: false, titleMatch: 'exact', chatKind: 'one_to_one', contentVerified: true,
-      lineVersion: MEASURED_VERSION,
-    });
+    expect(await findWithContent(CONTENT_OPEN_CASE)).toEqual(CONTENT_OPEN_CASE.expected);
   });
 
   it('does not open when the checked row now shows a different chat (rows swapped after find_chat)', async () => {
-    const swapped = tableClient({ find_chat: twins, open_chat: openRow({ 1: item(1, 'fake bye').itemName, 2: item(2, 'fake hello').itemName }),
-      read_messages: messages([`${NAME}, fake hello, 上午 7:26`]) });
-    expect(await createChatWindowFinder(swapped, CONFIG).find(NAME, signal, expectation))
-      .toEqual({ ok: false, code: 'chat_window_open_failed', cause: 'uia_candidate_changed', lineVersion: MEASURED_VERSION });
+    expect(await findWithContent(CONTENT_SWAPPED_CASE)).toEqual(CONTENT_SWAPPED_CASE.expected);
   });
 
   it('does not count a message that the other same-name chat would show the same way', async () => {
-    const shared = { own: true, senderName: null, text: 'fake same', occurredAt: localIso(7, 10) };
-    const both: ChatContentExpectation = { ...expectation, recent: [shared], others: [{ ...otherChat, recent: [shared] }] };
-    const preexisting: UiaResponse = { ok: false, code: 'uia_open_title_preexisting', version: MEASURED_VERSION, window: 'main' };
-    const client = tableClient({ find_chat: twins, open_chat: preexisting, read_messages: messages(['fake same, 上午 7:10, 已讀']) });
-    expect(await createChatWindowFinder(client, CONFIG).find(NAME, signal, both))
-      .toEqual({ ok: false, code: 'chat_window_same_name_open', cause: 'uia_open_title_preexisting', lineVersion: MEASURED_VERSION });
+    expect(await findWithContent(CONTENT_SHARED_MESSAGE_CASE)).toEqual(CONTENT_SHARED_MESSAGE_CASE.expected);
   });
 
   it('fails verification when no message in the opened chat matches', async () => {
-    const client = tableClient({ find_chat: twins, open_chat: opened, read_messages: messages([`${NAME}, fake hello, 上午 7:27`]) });
-    expect(await createChatWindowFinder(client, CONFIG).find(NAME, signal, expectation))
-      .toEqual({ ok: false, code: 'chat_window_verify_failed', lineVersion: MEASURED_VERSION });
-    const unreadable = tableClient({ find_chat: twins, open_chat: opened, read_messages: { ok: false, code: 'uia_message_list_not_found' } });
-    expect(await createChatWindowFinder(unreadable, CONFIG).find(NAME, signal, expectation))
-      .toEqual({ ok: false, code: 'chat_window_verify_failed', cause: 'uia_message_list_not_found' });
+    for (const c of CONTENT_VERIFY_FAILED_CASES) expect(await findWithContent(c)).toEqual(c.expected);
   });
 
   it('reports another same-name chat being open when the preexisting chat fails verification', async () => {
-    const preexisting: UiaResponse = { ok: false, code: 'uia_open_title_preexisting', version: MEASURED_VERSION, window: 'main' };
-    const other = tableClient({ find_chat: twins, open_chat: preexisting, read_messages: messages([`${NAME}, fake bye, 上午 7:00`]) });
-    expect(await createChatWindowFinder(other, CONFIG).find(NAME, signal, expectation))
-      .toEqual({ ok: false, code: 'chat_window_same_name_open', cause: 'uia_open_title_preexisting', lineVersion: MEASURED_VERSION });
-    const target = tableClient({ find_chat: twins, open_chat: preexisting, read_messages: messages([`${NAME}, fake hello, 上午 7:26`]) });
-    expect(await createChatWindowFinder(target, CONFIG).find(NAME, signal, expectation)).toEqual({
-      ok: true, title: NAME, window: 'main', alreadyOpen: true, titleMatch: null, chatKind: null, contentVerified: true, lineVersion: MEASURED_VERSION,
-    });
+    for (const c of CONTENT_PREEXISTING_CASES) expect(await findWithContent(c)).toEqual(c.expected);
   });
 
   it('checks content even for a single listed candidate when the DB has other same-name chats', async () => {
-    const single: UiaResponse = { ok: true, version: MEASURED_VERSION, candidates: [item(1, 'fake bye')] };
-    const client = tableClient({ find_chat: single });
-    const result = await createChatWindowFinder(client, CONFIG).find(NAME, signal, expectation);
-    expect(result).toEqual({ ok: false, code: 'chat_window_content_mismatch', lineVersion: MEASURED_VERSION });
+    expect(await findWithContent(CONTENT_SINGLE_MISMATCH_CASE)).toEqual(CONTENT_SINGLE_MISMATCH_CASE.expected);
   });
 
   it('refuses when the target is not plain text, and never returns item names', async () => {
-    const client = tableClient({ find_chat: twins });
-    const result = await createChatWindowFinder(client, CONFIG).find(NAME, signal, { ...expectation, target: { kind: 'unknown' } });
-    expect(result).toEqual({ ok: false, code: 'chat_window_content_unverifiable', lineVersion: MEASURED_VERSION });
-    expect(JSON.stringify(result)).not.toContain('fake hello');
+    const result = await findWithContent(CONTENT_UNVERIFIABLE_CASE);
+    expect(result).toEqual(CONTENT_UNVERIFIABLE_CASE.expected);
+    expect(JSON.stringify(result)).not.toContain(HIDDEN_PREVIEW_TEXT);
   });
 
   it('returns no candidates for a specific chat even on the single-candidate path', async () => {
-    const uncertain = { ...item(1, 'fake hello'), chatName: null, exactName: false };
-    const client = tableClient({ find_chat: { ok: true, version: MEASURED_VERSION, candidates: [uncertain] } });
-    expect(await createChatWindowFinder(client, CONFIG).find(NAME, signal, { ...expectation, others: [] }))
-      .toEqual({ ok: false, code: 'chat_window_name_uncertain', lineVersion: MEASURED_VERSION });
+    expect(await findWithContent(CONTENT_NAME_UNCERTAIN_CASE)).toEqual(CONTENT_NAME_UNCERTAIN_CASE.expected);
   });
 });
 
 describe('createUiaClient with LineUia.exe --pure', () => {
   it('sends one request line and returns the response', async () => {
     expect(existsSync(LINE_UIA_EXE)).toBe(true);
-    const client = createUiaClient({ exePath: LINE_UIA_EXE, whitelistPath: REAL_WHITELIST, extraArgs: ['--pure'], timeoutMs: 20_000 });
-    expect(await client.request('check_version', { version: MEASURED_VERSION }, signal))
-      .toEqual({ ok: true, version: MEASURED_VERSION, supported: true });
-    expect(await client.request('check_version', {}, signal)).toEqual({ ok: false, code: 'uia_argument_invalid', argument: 'version' });
+    const client = createUiaClient({ exePath: LINE_UIA_EXE, whitelistPath: REAL_WHITELIST, extraArgs: PURE_CLIENT_ARGS, timeoutMs: PURE_CLIENT_TIMEOUT_MS });
+    for (const { params, expected } of PURE_CLIENT_CASES) {
+      expect(await client.request(CHECK_VERSION_COMMAND, params, signal)).toEqual(expected);
+    }
   });
 
   it('returns uia_client_spawn_failed for a missing exe and uia_client_aborted for an aborted signal', async () => {
-    const missing = createUiaClient({ exePath: `${LINE_UIA_EXE}.missing`, timeoutMs: 20_000 });
-    expect(await missing.request('check_version', { version: MEASURED_VERSION }, signal)).toEqual({ ok: false, code: 'uia_client_spawn_failed', cause: 'ENOENT' });
+    const missing = createUiaClient({ exePath: MISSING_EXE_PATH, timeoutMs: PURE_CLIENT_TIMEOUT_MS });
+    expect(await missing.request(CHECK_VERSION_COMMAND, MISSING_EXE_PARAMS, signal)).toEqual(MISSING_EXE_EXPECTED);
     const aborted = new AbortController();
     aborted.abort();
-    expect(await missing.request('check_version', {}, aborted.signal)).toEqual({ ok: false, code: 'uia_client_aborted' });
+    expect(await missing.request(CHECK_VERSION_COMMAND, ABORTED_PARAMS, aborted.signal)).toEqual(ABORTED_EXPECTED);
   });
 });

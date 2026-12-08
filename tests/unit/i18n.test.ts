@@ -1,35 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOGS, LOCALES, LOCALE_NAMES, detectLocale, formatText, resolveText, type Catalogs,
-  type TextKey } from '../../src/shared/i18n/index.js';
+import { CATALOGS, LOCALES, LOCALE_NAMES, detectLocale, formatText, resolveText, type TextKey } from '../../src/shared/i18n/index.js';
 import { EXPECTED_LOCALE_NAMES, EXPECTED_MCP_ERROR_KEYS } from '../fixtures/i18n.ts';
+import { FAKE_DETECT_LOCALE_CASES, FAKE_EN_FALLBACK_CASES, FAKE_FALLBACK_CATALOGS as catalogs, FAKE_FORMAT_CASE, FAKE_OWN_LOCALE_CASES,
+  FAKE_ZH_FALLBACK_CASES } from '../fixtures/i18n-data.ts';
 
 // F7〈語言〉：找不到文字時，依序改用 en、再改用 zh-TW。
 describe('resolveText fallback', () => {
-  const catalogs: Catalogs = {
-    'zh-TW': { 'app.heading': '標題', 'tray.open': '開啟', 'tray.quit': '結束' },
-    en: { 'app.heading': 'Heading', 'tray.open': 'Open' },
-    ja: { 'app.heading': '見出し' },
-    ko: {},
-  };
-
   it('uses the requested locale when the key exists', () => {
-    expect(resolveText(catalogs, 'ja', 'app.heading')).toBe('見出し');
+    for (const [locale, key, expected] of FAKE_OWN_LOCALE_CASES) expect(resolveText(catalogs, locale, key)).toBe(expected);
   });
 
   it('falls back to en when the requested locale lacks the key', () => {
-    expect(resolveText(catalogs, 'ja', 'tray.open')).toBe('Open');
-    expect(resolveText(catalogs, 'ko', 'app.heading')).toBe('Heading');
+    for (const [locale, key, expected] of FAKE_EN_FALLBACK_CASES) expect(resolveText(catalogs, locale, key)).toBe(expected);
   });
 
   it('falls back to zh-TW when both the locale and en lack the key', () => {
-    expect(resolveText(catalogs, 'ja', 'tray.quit')).toBe('結束');
-    expect(resolveText(catalogs, 'en', 'tray.quit')).toBe('結束');
+    for (const [locale, key, expected] of FAKE_ZH_FALLBACK_CASES) expect(resolveText(catalogs, locale, key)).toBe(expected);
   });
 });
 
 describe('formatText', () => {
   it('fills named slots and keeps unknown slots', () => {
-    expect(formatText('{count} 則未讀，{x}', { count: 3 })).toBe('3 則未讀，{x}');
+    expect(formatText(FAKE_FORMAT_CASE.template, FAKE_FORMAT_CASE.values)).toBe(FAKE_FORMAT_CASE.expected);
   });
 });
 
@@ -63,15 +55,7 @@ describe('catalogs', () => {
 
 // F7〈實作〉：第一次啟動時依 Windows UI 語言決定；不支援的語言用預設 zh-TW。
 describe('detectLocale', () => {
-  it.each([
-    [['zh-Hant-TW'], 'zh-TW'],
-    [['en-US'], 'en'],
-    [['ja-JP'], 'ja'],
-    [['ko-KR'], 'ko'],
-    [['fr-FR', 'ja-JP'], 'ja'],
-    [['fr-FR'], 'zh-TW'],
-    [[], 'zh-TW'],
-  ] as const)('%j -> %s', (langs, expected) => {
+  it.each(FAKE_DETECT_LOCALE_CASES)('%j -> %s', (langs, expected) => {
     expect(detectLocale(langs)).toBe(expected);
   });
 });

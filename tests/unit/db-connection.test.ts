@@ -4,6 +4,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, openDatabaseReadOnly, transaction } from '../../src/main/db/connection.ts';
 import { migrate, readSchemaVersion } from '../../src/main/db/migrate.ts';
+import type { DatabaseSync } from '../../src/main/db/sqlite.ts';
+import {
+  BROKEN_MIGRATION_EXPECTED, BROKEN_MIGRATIONS, COMMIT_CASE, DEFER_COMMIT_VIOLATION_CASE, DEFER_FOREIGN_KEYS_CASE, EXPECTED_DB_ERRORS,
+  LB_LOWER_CASE, MIGRATE_RERUN_CASE, NESTED_TRANSACTION_CASE, OPEN_DATABASE_CASE, PARENT_CHILD_TABLES_SQL, SQL_ERROR_ROLLBACK_CASE,
+  THROW_ROLLBACK_CASE, TOO_NEW_SCHEMA_VERSION, fakeTransactionError, type FakeChildRow,
+} from '../fixtures/db-connection-data.ts';
 
 const dirs: string[] = [];
 function tempDbFile(): string {
@@ -17,17 +23,24 @@ afterEach(() => {
 
 function setupTables(file = ':memory:') {
   const db = openDatabase(file);
-  db.exec(`CREATE TABLE parent (id INTEGER PRIMARY KEY);
-    CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES parent (id));`);
+  db.exec(PARENT_CHILD_TABLES_SQL);
   return db;
+}
+
+function insertParent(db: DatabaseSync, id: number): void {
+  db.prepare('INSERT INTO parent (id) VALUES (?)').run(id);
+}
+
+function insertChild(db: DatabaseSync, child: FakeChildRow): void {
+  db.prepare('INSERT INTO child (id, parent_id) VALUES (?, ?)').run(child.id, child.parentId);
 }
 
 describe('openDatabase', () => {
   it('foreign_keys 開啟、檔案 DB 為 WAL、整數讀成 BigInt', () => {
     const db = openDatabase(tempDbFile());
-    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1n });
-    expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
-    expect(db.prepare('SELECT 9007199254740993 AS v').get()).toEqual({ v: 9007199254740993n });
+    expect(db.prepare('PRAGMA foreign_keys').get()).toEqual(OPEN_DATABASE_CASE.expectedForeignKeys);
+    expect(db.prepare('PRAGMA journal_mode').get()).toEqual(OPEN_DATABASE_CASE.expectedJournalMode);
+    expect(db.prepare(OPEN_DATABASE_CASE.bigIntegerSql).get()).toEqual(OPEN_DATABASE_CASE.expectedBigInteger);
     db.close();
   });
 });
@@ -36,67 +49,68 @@ describe('transaction', () => {
   it('fn 成功時 commit，回傳 fn 的結果', () => {
     const db = setupTables();
     const result = transaction(db, () => {
-      db.exec('INSERT INTO parent (id) VALUES (1)');
-      return 'ok';
+      for (const id of COMMIT_CASE.parentIds) insertParent(db, id);
+      return COMMIT_CASE.result;
     });
-    expect(result).toBe('ok');
-    expect(db.prepare('SELECT id FROM parent').all()).toEqual([{ id: 1n }]);
+    expect(result).toBe(COMMIT_CASE.result);
+    expect(db.prepare('SELECT id FROM parent').all()).toEqual(COMMIT_CASE.expectedParents);
   });
 
   it('fn 中途拋錯時 rollback，前面寫入的資料不存在，錯誤原樣丟出', () => {
     const db = setupTables();
-    db.exec('INSERT INTO parent (id) VALUES (1)');
+    insertParent(db, THROW_ROLLBACK_CASE.existingParentId);
     expect(() => transaction(db, () => {
-      db.exec('INSERT INTO parent (id) VALUES (2)');
-      db.exec('INSERT INTO child (id, parent_id) VALUES (1, 1)');
-      throw new Error('boom');
-    })).toThrow('boom');
-    expect(db.prepare('SELECT id FROM parent').all()).toEqual([{ id: 1n }]);
-    expect(db.prepare('SELECT count(*) AS n FROM child').get()).toEqual({ n: 0n });
+      insertParent(db, THROW_ROLLBACK_CASE.parentIdInTransaction);
+      insertChild(db, THROW_ROLLBACK_CASE.childInTransaction);
+      throw fakeTransactionError();
+    })).toThrow(THROW_ROLLBACK_CASE.errorMessage);
+    expect(db.prepare('SELECT id FROM parent').all()).toEqual(THROW_ROLLBACK_CASE.expectedParents);
+    expect(db.prepare('SELECT count(*) AS n FROM child').get()).toEqual(THROW_ROLLBACK_CASE.expectedChildCount);
     expect(db.isTransaction).toBe(false);
   });
 
   it('SQL 錯誤也會 rollback', () => {
     const db = setupTables();
     expect(() => transaction(db, () => {
-      db.exec('INSERT INTO parent (id) VALUES (5)');
-      db.exec('INSERT INTO child (id, parent_id) VALUES (1, 999)');
-    })).toThrow(/FOREIGN KEY/);
-    expect(db.prepare('SELECT count(*) AS n FROM parent').get()).toEqual({ n: 0n });
+      insertParent(db, SQL_ERROR_ROLLBACK_CASE.parentId);
+      insertChild(db, SQL_ERROR_ROLLBACK_CASE.childWithMissingParent);
+    })).toThrow(EXPECTED_DB_ERRORS.foreignKey);
+    expect(db.prepare('SELECT count(*) AS n FROM parent').get()).toEqual(SQL_ERROR_ROLLBACK_CASE.expectedParentCount);
   });
 
   it('deferForeignKeys：先寫子表再寫父表可以 commit；沒開時第一筆就被擋', () => {
     const db = setupTables();
+    const { deferred, notDeferred } = DEFER_FOREIGN_KEYS_CASE;
     transaction(db, () => {
-      db.exec('INSERT INTO child (id, parent_id) VALUES (1, 7)');
-      db.exec('INSERT INTO parent (id) VALUES (7)');
+      insertChild(db, deferred.child);
+      insertParent(db, deferred.parentId);
     }, { deferForeignKeys: true });
-    expect(db.prepare('SELECT parent_id FROM child').all()).toEqual([{ parent_id: 7n }]);
+    expect(db.prepare('SELECT parent_id FROM child').all()).toEqual(DEFER_FOREIGN_KEYS_CASE.expectedParentIds);
 
     expect(() => transaction(db, () => {
-      db.exec('INSERT INTO child (id, parent_id) VALUES (2, 8)');
-      db.exec('INSERT INTO parent (id) VALUES (8)');
-    })).toThrow(/FOREIGN KEY/);
-    expect(db.prepare('SELECT count(*) AS n FROM child').get()).toEqual({ n: 1n });
+      insertChild(db, notDeferred.child);
+      insertParent(db, notDeferred.parentId);
+    })).toThrow(EXPECTED_DB_ERRORS.foreignKey);
+    expect(db.prepare('SELECT count(*) AS n FROM child').get()).toEqual(DEFER_FOREIGN_KEYS_CASE.expectedChildCount);
   });
 
   it('deferForeignKeys：COMMIT 時仍違反 FK 就整筆 rollback', () => {
     const db = setupTables();
     expect(() => transaction(db, () => {
-      db.exec('INSERT INTO parent (id) VALUES (1)');
-      db.exec('INSERT INTO child (id, parent_id) VALUES (1, 99)');
-    }, { deferForeignKeys: true })).toThrow(/FOREIGN KEY/);
-    expect(db.prepare('SELECT count(*) AS n FROM parent').get()).toEqual({ n: 0n });
+      insertParent(db, DEFER_COMMIT_VIOLATION_CASE.parentId);
+      insertChild(db, DEFER_COMMIT_VIOLATION_CASE.childWithMissingParent);
+    }, { deferForeignKeys: true })).toThrow(EXPECTED_DB_ERRORS.foreignKey);
+    expect(db.prepare('SELECT count(*) AS n FROM parent').get()).toEqual(DEFER_COMMIT_VIOLATION_CASE.expectedParentCount);
     expect(db.isTransaction).toBe(false);
   });
 
   it('巢狀呼叫被拒絕，外層 rollback', () => {
     const db = setupTables();
     expect(() => transaction(db, () => {
-      db.exec('INSERT INTO parent (id) VALUES (1)');
+      insertParent(db, NESTED_TRANSACTION_CASE.parentId);
       transaction(db, () => undefined);
-    })).toThrow('NESTED_TRANSACTION');
-    expect(db.prepare('SELECT count(*) AS n FROM parent').get()).toEqual({ n: 0n });
+    })).toThrow(EXPECTED_DB_ERRORS.nestedTransaction);
+    expect(db.prepare('SELECT count(*) AS n FROM parent').get()).toEqual(NESTED_TRANSACTION_CASE.expectedParentCount);
   });
 });
 
@@ -104,34 +118,31 @@ describe('migrate', () => {
   it('空 DB 套用 001，schema_version = 1；再跑一次不重跑、資料保留', () => {
     const file = tempDbFile();
     const first = openDatabase(file);
-    expect(migrate(first)).toEqual({ from: 0, to: 1, applied: [1] });
-    first.exec(`INSERT INTO settings (key, value) VALUES ('k', 'v')`);
+    expect(migrate(first)).toEqual(MIGRATE_RERUN_CASE.expectedFirstRun);
+    first.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(MIGRATE_RERUN_CASE.setting.key, MIGRATE_RERUN_CASE.setting.value);
     first.close();
 
     const second = openDatabase(file);
-    expect(migrate(second)).toEqual({ from: 1, to: 1, applied: [] });
-    expect(second.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).get()).toEqual({ value: '1' });
-    expect(second.prepare(`SELECT value FROM settings WHERE key = 'k'`).get()).toEqual({ value: 'v' });
+    expect(migrate(second)).toEqual(MIGRATE_RERUN_CASE.expectedSecondRun);
+    expect(second.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).get()).toEqual(MIGRATE_RERUN_CASE.expectedSchemaVersion);
+    expect(second.prepare('SELECT value FROM settings WHERE key = ?').get(MIGRATE_RERUN_CASE.setting.key))
+      .toEqual(MIGRATE_RERUN_CASE.expectedSettingValue);
     second.close();
   });
 
   it('migration 中途失敗時整份 rollback，版本號不變', () => {
     const db = openDatabase(':memory:');
-    const broken = [
-      { version: 1, sql: `CREATE TABLE meta (key text NOT NULL PRIMARY KEY, value text NOT NULL); CREATE TABLE a (x int);` },
-      { version: 2, sql: `CREATE TABLE b (x int); THIS IS NOT SQL;` },
-    ];
-    expect(() => migrate(db, broken)).toThrow();
-    expect(readSchemaVersion(db)).toBe(1);
-    expect(db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('a', 'b') ORDER BY name`).all())
-      .toEqual([{ name: 'a' }]);
+    expect(() => migrate(db, BROKEN_MIGRATIONS)).toThrow();
+    expect(readSchemaVersion(db)).toBe(BROKEN_MIGRATION_EXPECTED.schemaVersion);
+    expect(db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?) ORDER BY name`)
+      .all(...BROKEN_MIGRATION_EXPECTED.probeTables)).toEqual(BROKEN_MIGRATION_EXPECTED.existingTables);
   });
 
   it('DB 版本比程式認得的新時拒絕執行', () => {
     const db = openDatabase(':memory:');
     migrate(db);
-    db.exec(`UPDATE meta SET value = '9' WHERE key = 'schema_version'`);
-    expect(() => migrate(db)).toThrow('SCHEMA_TOO_NEW');
+    db.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`).run(TOO_NEW_SCHEMA_VERSION);
+    expect(() => migrate(db)).toThrow(EXPECTED_DB_ERRORS.schemaTooNew);
   });
 });
 
@@ -139,12 +150,14 @@ describe('lb_lower', () => {
   it('lowercases non-ASCII letters like PostgreSQL lower(), in read-write and read-only connections', () => {
     const file = tempDbFile();
     const db = openDatabase(file);
-    db.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('ÉCOLE Ünïcode ΣΑΣ');");
+    db.exec('CREATE TABLE t (v TEXT)');
+    db.prepare('INSERT INTO t VALUES (?)').run(LB_LOWER_CASE.input);
     expect(db.prepare('SELECT lb_lower(v) AS v, lower(v) AS ascii, lb_lower(NULL) AS n FROM t').get())
-      .toEqual({ v: 'école ünïcode σας', ascii: 'École Ünïcode ΣΑΣ', n: null });
+      .toEqual(LB_LOWER_CASE.expectedRow);
     db.close();
     const readOnly = openDatabaseReadOnly(file);
-    expect(readOnly.prepare("SELECT instr(lb_lower(v), lb_lower('école')) > 0 AS hit FROM t").get()).toEqual({ hit: 1n });
+    expect(readOnly.prepare('SELECT instr(lb_lower(v), lb_lower(?)) > 0 AS hit FROM t').get(LB_LOWER_CASE.search))
+      .toEqual(LB_LOWER_CASE.expectedHit);
     readOnly.close();
   });
 });

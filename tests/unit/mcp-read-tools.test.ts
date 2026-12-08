@@ -9,10 +9,17 @@ import { createReadTools, McpDomainError, type McpTool } from '../../src/main/mc
 import { isVisible } from '../../src/main/permissions/index.ts';
 import { decodeMcpMessageCursor, McpReadMessageAttachmentOutputSchema, McpReadToolOutputUnionSchema } from '../../src/shared/mcp-schemas.ts';
 import {
-  ATT_HIDDEN, ATT_QUEUED, ATT_READY, ATT_READY_RELATIVE, FAKE_ACCOUNT_MID, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES,
-  FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT, FAKE_OTHER_SENDER, FAKE_SENDER, FAKE_SOURCE_DELETED_AT, FAKE_TAMPERED_BYTES, FAKE_UNICODE_CHAT,
-  HIDDEN_MESSAGE_IDS, VISIBLE_MESSAGE_IDS, isoAt, seedReadFixture, seedUnicodeChat,
+  ATT_HIDDEN, ATT_QUEUED, ATT_READY, ATT_READY_RELATIVE, FAKE_FILE_BYTES, FAKE_TAMPERED_BYTES, HIDDEN_MESSAGE_IDS, VISIBLE_MESSAGE_IDS,
+  seedReadFixture, seedUnicodeChat,
 } from '../fixtures/mcp-read.ts';
+import {
+  ACTIVE_CHATS_INBOUND_CASE, ACTIVE_CHATS_LIMIT_CASE, BY_TIME_CASE, CROSS_CHAT_CASE, DIRECT_BY_TARGET_ARGS, DIRECT_MESSAGE_IDS_NEWEST_FIRST,
+  DIRECT_ONLY_MESSAGE_IDS, DIRECT_ONLY_TARGETS, EXPECTED_ACTIVE_CHATS, EXPECTED_GROUP_PAGE, EXPECTED_INTEGRITY_FAILED_ATTACHMENT,
+  EXPECTED_LIST_TARGETS, EXPECTED_MESSAGES, EXPECTED_QUEUED_ATTACHMENT, EXPECTED_READ_ERRORS, EXPECTED_READ_TOOL_NAMES,
+  EXPECTED_READY_ATTACHMENT_WITHOUT_PATH, FAKE_EXTRA_BYTES, FROM_TAIWAN_DAY, FROM_TAIWAN_DAY_UTC, GROUP_MESSAGE_IDS_NEWEST_FIRST,
+  GROUP_QUERY_ARGS, LIST_TARGETS_FILTER_CASES, LIST_TARGETS_LIMIT_CASE, MAX_PAGE_ROUNDS, PAGING_CASE, RECALLED_TEXT_CASE, UNICODE_CASE,
+  UNKNOWN_ATTACHMENT_ID,
+} from '../fixtures/mcp-read-tools-data.ts';
 
 const signal = new AbortController().signal;
 let db: DatabaseSync | null = null;
@@ -51,12 +58,13 @@ async function errorOf(promise: Promise<unknown>): Promise<{ code: string; messa
   throw new Error('expected an error');
 }
 
-type Msg = { messageId: string; chatId: string; text: string | null; recalled: boolean; recalledAt: string | null; direction: string;
-  senderName: string | null; attachments: unknown[]; kind: string };
+type Msg = { messageId: string };
 const ids = (output: Record<string, unknown>): string[] => (output.messages as Msg[]).map((row) => row.messageId);
 function byId(output: Record<string, unknown>, id: string): Msg | undefined {
   return (output.messages as Msg[]).find((row) => row.messageId === id);
 }
+const expectedMessages = (messageIds: string[]) => messageIds.map((id) => EXPECTED_MESSAGES[id as keyof typeof EXPECTED_MESSAGES]);
+const chatIds = (targets: unknown): string[] => (targets as Array<{ chatId: string }>).map((row) => row.chatId);
 
 afterEach(() => {
   db?.close();
@@ -68,130 +76,94 @@ afterEach(() => {
 describe('read tools', () => {
   it('registers exactly the five F4 read tools', () => {
     const { tools } = setup();
-    expect([...tools.keys()]).toEqual(['list_targets', 'query_target_messages', 'query_target_messages_by_time', 'list_active_chats',
-      'read_message_attachment']);
+    expect([...tools.keys()]).toEqual(EXPECTED_READ_TOOL_NAMES);
   });
 
   it('list_targets returns numbered targets with members and leaves out hidden chats', async () => {
     const { tools } = setup();
     const output = await call(tools, 'list_targets', {});
     expect(McpReadToolOutputUnionSchema.parse(output)).toEqual(output);
-    expect(output).toEqual({
-      toolName: 'list_targets',
-      targets: [
-        { no: 1, chatType: 'community', chatId: FAKE_COMMUNITY_CHAT, conversationTitle: 'Fake Community', members: [] },
-        { no: 2, chatType: 'group', chatId: FAKE_GROUP_CHAT, conversationTitle: 'Fake Group', members: [
-          { memberId: FAKE_SENDER, displayName: 'Fake Sender' },
-          { memberId: FAKE_OTHER_SENDER, displayName: 'Fake Other Member' },
-        ] },
-        // direct 聊天室沒有標題時用對方的暱稱。
-        { no: 3, chatType: 'direct', chatId: FAKE_DIRECT_CHAT, conversationTitle: 'Fake Buddy', members: [] },
-      ],
-    });
+    expect(output).toEqual(EXPECTED_LIST_TARGETS);
   });
 
   it('list_targets fills the limit after removing a hidden chat and filters by query and chatType', async () => {
     const { tools } = setup();
-    // hidden 聊天室是最近更新的一列；limit 1 仍回傳一個看得到的聊天室。
-    expect((await call(tools, 'list_targets', { limit: 1 })).targets).toEqual([
-      { no: 1, chatType: 'group', chatId: FAKE_GROUP_CHAT, conversationTitle: 'Fake Group', members: [
-        { memberId: FAKE_SENDER, displayName: 'Fake Sender' }, { memberId: FAKE_OTHER_SENDER, displayName: 'Fake Other Member' }] },
-    ]);
-    const byNickname = await call(tools, 'list_targets', { query: 'BUDDY' });
-    expect((byNickname.targets as Array<{ chatId: string }>).map((row) => row.chatId)).toEqual([FAKE_DIRECT_CHAT]);
-    // 成員名稱符合，但 hidden 聊天室不列出。
-    const byMember = await call(tools, 'list_targets', { query: 'Member Name A' });
-    expect((byMember.targets as Array<{ chatId: string }>).map((row) => row.chatId)).toEqual([FAKE_GROUP_CHAT]);
-    const groups = await call(tools, 'list_targets', { chatType: 'group' });
-    expect((groups.targets as Array<{ chatId: string }>).map((row) => row.chatId)).toEqual([FAKE_GROUP_CHAT]);
+    expect((await call(tools, 'list_targets', LIST_TARGETS_LIMIT_CASE.args)).targets).toEqual(LIST_TARGETS_LIMIT_CASE.expectedTargets);
+    for (const { args, expectedChatIds } of LIST_TARGETS_FILTER_CASES) {
+      expect(chatIds((await call(tools, 'list_targets', args)).targets)).toEqual(expectedChatIds);
+    }
   });
 
   it('query_target_messages returns the records of one chat, newest first, with names, direction and attachments', async () => {
     const { tools } = setup();
-    const output = await call(tools, 'query_target_messages', { chatId: FAKE_GROUP_CHAT });
+    const output = await call(tools, 'query_target_messages', GROUP_QUERY_ARGS);
     expect(McpReadToolOutputUnionSchema.parse(output)).toEqual(output);
-    expect(ids(output)).toEqual(['m-g6', 'm-g5', 'm-g4', 'm-g3', 'm-g2', 'm-g1']);
+    expect(ids(output)).toEqual(GROUP_MESSAGE_IDS_NEWEST_FIRST);
     expect(output.hasMore).toBe(false);
     expect(output.nextCursor).toBeNull();
-    expect(output.page).toEqual({ returned: 6, limit: 50, hasMore: false, nextCursor: null });
-    expect(byId(output, 'm-g1')).toEqual({
-      chatType: 'group', chatId: FAKE_GROUP_CHAT, conversationTitle: 'Fake Group', messageId: 'm-g1', senderId: FAKE_SENDER,
-      senderName: 'Fake Sender', direction: 'inbound', kind: 'text', text: 'fake hello group', recalled: false, recalledAt: null,
-      occurredAt: isoAt(1), attachments: [],
-    });
-    // 自己的訊息：own_mid 來自 meta；帳號名稱 LineBridge 沒有保存。
-    expect(byId(output, 'm-g2')).toMatchObject({ senderId: FAKE_ACCOUNT_MID, senderName: null, direction: 'outbound' });
-    // 官方社群列 _status = 2。
-    expect(byId(output, 'm-g5')).toMatchObject({ senderName: 'Fake Other Member', direction: 'outbound' });
-    // 事件列的文字來自 content.text。
-    expect(byId(output, 'm-g6')).toMatchObject({ kind: 'event', text: 'Fake Sender joined' });
-    expect(byId(output, 'm-g4')?.attachments).toEqual([
-      { attachmentId: ATT_READY, kind: 'image', name: 'fake-image.png', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length, status: 'ready' },
-      // 沒有檔名時用 LINEJS 的預設名稱。
-      { attachmentId: ATT_QUEUED, kind: 'file', name: '檔案', mimeType: null, sizeBytes: null, status: 'queued' },
-    ]);
+    expect(output.page).toEqual(EXPECTED_GROUP_PAGE);
+    expect(output.messages).toEqual(expectedMessages(GROUP_MESSAGE_IDS_NEWEST_FIRST));
   });
 
   it('returns a recalled message with its original text and recalled: true', async () => {
     const { tools } = setup();
-    const group = await call(tools, 'query_target_messages', { chatId: FAKE_GROUP_CHAT });
-    expect(byId(group, 'm-g3')).toMatchObject({ text: 'fake recalled original', recalled: true, recalledAt: isoAt(10) });
-    const direct = await call(tools, 'query_target_messages', { target: 'Fake Buddy' });
-    expect(ids(direct)).toEqual(['m-d2', 'm-d1']);
-    expect(byId(direct, 'm-d2')).toMatchObject({ text: 'fake source deleted', recalled: true, recalledAt: FAKE_SOURCE_DELETED_AT,
-      senderName: 'Fake Buddy' });
-    const byText = await call(tools, 'query_target_messages', { chatId: FAKE_GROUP_CHAT, text: 'RECALLED' });
-    expect(ids(byText)).toEqual(['m-g3']);
+    const group = await call(tools, 'query_target_messages', GROUP_QUERY_ARGS);
+    expect(byId(group, 'm-g3')).toEqual(EXPECTED_MESSAGES['m-g3']);
+    const direct = await call(tools, 'query_target_messages', DIRECT_BY_TARGET_ARGS);
+    expect(ids(direct)).toEqual(DIRECT_MESSAGE_IDS_NEWEST_FIRST);
+    expect(byId(direct, 'm-d2')).toEqual(EXPECTED_MESSAGES['m-d2']);
+    const byText = await call(tools, 'query_target_messages', RECALLED_TEXT_CASE.args);
+    expect(ids(byText)).toEqual(RECALLED_TEXT_CASE.expectedIds);
   });
 
   it('query_target_messages pages with a cursor bound to the query', async () => {
     const { tools } = setup();
-    const first = await call(tools, 'query_target_messages', { chatId: FAKE_GROUP_CHAT, limit: 4 });
-    expect(ids(first)).toEqual(['m-g6', 'm-g5', 'm-g4', 'm-g3']);
+    const first = await call(tools, 'query_target_messages', PAGING_CASE.args);
+    expect(ids(first)).toEqual(PAGING_CASE.firstIds);
     expect(first.hasMore).toBe(true);
-    expect(first.page).toMatchObject({ returned: 4, limit: 4, hasMore: true });
-    const second = await call(tools, 'query_target_messages', { chatId: FAKE_GROUP_CHAT, limit: 4, cursor: first.nextCursor });
-    expect(ids(second)).toEqual(['m-g2', 'm-g1']);
+    expect(typeof first.nextCursor).toBe('string');
+    expect(first.page).toEqual({ ...PAGING_CASE.firstPageWithoutCursor, nextCursor: first.nextCursor });
+    const second = await call(tools, 'query_target_messages', { ...PAGING_CASE.args, cursor: first.nextCursor });
+    expect(ids(second)).toEqual(PAGING_CASE.secondIds);
     expect(second.hasMore).toBe(false);
-    const other = await errorOf(call(tools, 'query_target_messages', { chatId: FAKE_DIRECT_CHAT, cursor: first.nextCursor }));
-    expect(other).toEqual({ code: 'INVALID_INPUT', message: 'read_cursor_mismatch' });
-    expect(await errorOf(call(tools, 'query_target_messages', {}))).toEqual({ code: 'INVALID_INPUT', message: 'read_invalid_input' });
+    const other = await errorOf(call(tools, 'query_target_messages', { ...PAGING_CASE.otherChatArgs, cursor: first.nextCursor }));
+    expect(other).toEqual(EXPECTED_READ_ERRORS.cursorMismatch);
+    expect(await errorOf(call(tools, 'query_target_messages', {}))).toEqual(EXPECTED_READ_ERRORS.invalidInput);
   });
 
   it('query_target_messages leaves out hidden chats when a selector spans several chats', async () => {
     const { tools } = setup();
-    const output = await call(tools, 'query_target_messages', { senderId: FAKE_SENDER });
-    expect(ids(output)).toEqual(['m-g6', 'm-g3', 'm-g1']);
-    const byTitle = await call(tools, 'query_target_messages', { conversationTitle: 'fake' });
+    const output = await call(tools, 'query_target_messages', CROSS_CHAT_CASE.bySenderArgs);
+    expect(ids(output)).toEqual(CROSS_CHAT_CASE.bySenderIds);
+    const byTitle = await call(tools, 'query_target_messages', CROSS_CHAT_CASE.byTitleArgs);
     expect(ids(byTitle).some((id) => HIDDEN_MESSAGE_IDS.includes(id))).toBe(false);
-    expect(await call(tools, 'query_target_messages', { chatId: FAKE_HIDDEN_CHAT })).toMatchObject({ messages: [], hasMore: false });
+    expect(await call(tools, 'query_target_messages', CROSS_CHAT_CASE.hiddenChatArgs)).toEqual(CROSS_CHAT_CASE.expectedHiddenChatOutput);
   });
 
   it('query_target_messages_by_time reads all visible chats oldest first in the Taiwan-time window', async () => {
     const { tools } = setup();
-    const output = await call(tools, 'query_target_messages_by_time', { from: '2026-01-01' });
+    const output = await call(tools, 'query_target_messages_by_time', { from: FROM_TAIWAN_DAY });
     expect(McpReadToolOutputUnionSchema.parse(output)).toEqual(output);
     expect(ids(output)).toEqual(VISIBLE_MESSAGE_IDS);
-    expect(output.from).toBe('2025-12-31T16:00:00.000Z');
+    expect(output.from).toBe(FROM_TAIWAN_DAY_UTC);
     expect(output.to).toBeNull();
-    const window = await call(tools, 'query_target_messages_by_time', { from: isoAt(2), to: '2026-01-01T08:05:00+08:00' });
-    expect(ids(window)).toEqual(['m-g2', 'm-g3', 'm-g4', 'm-g5', 'm-g6', 'm-d1']);
-    expect(window).toMatchObject({ from: isoAt(2), to: isoAt(5) });
-    const outbound = await call(tools, 'query_target_messages_by_time', { from: '2026-01-01', direction: 'outbound' });
-    expect(ids(outbound)).toEqual(['m-g2', 'm-g5']);
-    const noEvents = await call(tools, 'query_target_messages_by_time', { from: '2026-01-01', excludeKinds: ['event', 'image'],
-      excludeChatIds: [FAKE_DIRECT_CHAT] });
-    expect(ids(noEvents)).toEqual(['m-g1', 'm-g2', 'm-g3', 'm-g5']);
-    expect(await errorOf(call(tools, 'query_target_messages_by_time', { from: '2026-02-30' })))
-      .toEqual({ code: 'INVALID_INPUT', message: 'read_invalid_input' });
+    const window = await call(tools, 'query_target_messages_by_time', BY_TIME_CASE.windowArgs);
+    expect(ids(window)).toEqual(BY_TIME_CASE.windowIds);
+    expect({ from: window.from, to: window.to }).toEqual(BY_TIME_CASE.expectedWindowRange);
+    const outbound = await call(tools, 'query_target_messages_by_time', BY_TIME_CASE.outboundArgs);
+    expect(ids(outbound)).toEqual(BY_TIME_CASE.outboundIds);
+    const noEvents = await call(tools, 'query_target_messages_by_time', BY_TIME_CASE.excludeArgs);
+    expect(ids(noEvents)).toEqual(BY_TIME_CASE.excludeIds);
+    expect(await errorOf(call(tools, 'query_target_messages_by_time', BY_TIME_CASE.invalidDateArgs)))
+      .toEqual(EXPECTED_READ_ERRORS.invalidInput);
   });
 
   it('query_target_messages_by_time pages through every visible message and no cursor points at a hidden message', async () => {
     const { tools } = setup();
     const seen: string[] = [];
     let cursor: unknown;
-    for (let round = 0; round < 20; round += 1) {
-      const page = await call(tools, 'query_target_messages_by_time', { from: '2026-01-01', limit: 1, ...(cursor ? { cursor } : {}) });
+    for (let round = 0; round < MAX_PAGE_ROUNDS; round += 1) {
+      const page = await call(tools, 'query_target_messages_by_time', { from: FROM_TAIWAN_DAY, limit: 1, ...(cursor ? { cursor } : {}) });
       seen.push(...ids(page));
       if (!page.hasMore) break;
       const decoded = decodeMcpMessageCursor(page.nextCursor as string);
@@ -203,24 +175,13 @@ describe('read tools', () => {
 
   it('list_active_chats counts messages per visible chat and reports truncation', async () => {
     const { tools } = setup();
-    const output = await call(tools, 'list_active_chats', { from: '2026-01-01' });
+    const output = await call(tools, 'list_active_chats', { from: FROM_TAIWAN_DAY });
     expect(McpReadToolOutputUnionSchema.parse(output)).toEqual(output);
-    expect(output).toEqual({
-      toolName: 'list_active_chats', from: '2025-12-31T16:00:00.000Z', to: null, truncated: false,
-      chats: [
-        { chatType: 'direct', chatId: FAKE_DIRECT_CHAT, conversationTitle: 'Fake Buddy', messageCount: 2, senderCount: 1, lastMessageAt: isoAt(6) },
-        { chatType: 'group', chatId: FAKE_GROUP_CHAT, conversationTitle: 'Fake Group', messageCount: 6, senderCount: 3, lastMessageAt: isoAt(4.8) },
-      ],
-    });
-    // hidden 聊天室的最新訊息最新（第 7 分鐘），limit 1 仍回傳看得到的聊天室並標示 truncated。
-    const limited = await call(tools, 'list_active_chats', { from: '2026-01-01', limit: 1 });
-    expect(limited).toMatchObject({ truncated: true, chats: [{ chatId: FAKE_DIRECT_CHAT }] });
-    const inbound = await call(tools, 'list_active_chats', { from: '2026-01-01', to: isoAt(5), direction: 'inbound' });
-    expect(inbound.chats).toEqual([
-      { chatType: 'direct', chatId: FAKE_DIRECT_CHAT, conversationTitle: 'Fake Buddy', messageCount: 1, senderCount: 1, lastMessageAt: isoAt(5) },
-      { chatType: 'group', chatId: FAKE_GROUP_CHAT, conversationTitle: 'Fake Group', messageCount: 4, senderCount: 2, lastMessageAt: isoAt(4.8) },
-    ]);
-    expect(await errorOf(call(tools, 'list_active_chats', {}))).toEqual({ code: 'INVALID_INPUT', message: 'read_invalid_input' });
+    expect(output).toEqual(EXPECTED_ACTIVE_CHATS);
+    expect(await call(tools, 'list_active_chats', ACTIVE_CHATS_LIMIT_CASE.args)).toEqual(ACTIVE_CHATS_LIMIT_CASE.expected);
+    const inbound = await call(tools, 'list_active_chats', ACTIVE_CHATS_INBOUND_CASE.args);
+    expect(inbound.chats).toEqual(ACTIVE_CHATS_INBOUND_CASE.expectedChats);
+    expect(await errorOf(call(tools, 'list_active_chats', {}))).toEqual(EXPECTED_READ_ERRORS.invalidInput);
   });
 
   it('read_message_attachment returns the stored file path of a ready attachment', async () => {
@@ -228,27 +189,23 @@ describe('read tools', () => {
     const output = await call(tools, 'read_message_attachment', { attachmentId: ATT_READY });
     expect(McpReadMessageAttachmentOutputSchema.parse(output)).toEqual(output);
     expect(output).toEqual({
-      attachmentId: ATT_READY, name: 'fake-image.png', kind: 'image', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length,
-      status: 'ready', available: true, relativePath: ATT_READY_RELATIVE,
-      absolutePath: realpathSync.native(join(attachmentsRoot, ...ATT_READY_RELATIVE.split('/'))), reason: null,
+      ...EXPECTED_READY_ATTACHMENT_WITHOUT_PATH,
+      absolutePath: realpathSync.native(join(attachmentsRoot, ...ATT_READY_RELATIVE.split('/'))),
     });
   });
 
   it('read_message_attachment reports a not-ready attachment with a code', async () => {
     const { tools } = setup();
-    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_QUEUED })).toEqual({
-      attachmentId: ATT_QUEUED, name: '檔案', kind: 'file', mimeType: null, sizeBytes: null, status: 'queued', available: false,
-      relativePath: null, absolutePath: null, reason: 'read_attachment_queued',
-    });
+    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_QUEUED })).toEqual(EXPECTED_QUEUED_ATTACHMENT);
   });
 
   it('read_message_attachment refuses an attachment of a hidden chat the same way as an unknown one', async () => {
     const { tools } = setup();
     const hidden = await errorOf(call(tools, 'read_message_attachment', { attachmentId: ATT_HIDDEN }));
-    const unknown = await errorOf(call(tools, 'read_message_attachment', { attachmentId: '00000000-0000-4000-8000-0000000000ff' }));
-    expect(hidden).toEqual({ code: 'SCOPE_DENIED', message: 'read_attachment_unavailable' });
+    const unknown = await errorOf(call(tools, 'read_message_attachment', { attachmentId: UNKNOWN_ATTACHMENT_ID }));
+    expect(hidden).toEqual(EXPECTED_READ_ERRORS.attachmentUnavailable);
     expect(unknown).toEqual(hidden);
-    expect(await errorOf(call(tools, 'read_message_attachment', {}))).toEqual({ code: 'INVALID_INPUT', message: 'read_invalid_input' });
+    expect(await errorOf(call(tools, 'read_message_attachment', {}))).toEqual(EXPECTED_READ_ERRORS.invalidInput);
   });
 
   // ── 第 1 輪審查修正 ──
@@ -256,38 +213,30 @@ describe('read tools', () => {
   it('matches non-ASCII letters case-insensitively in chat titles and message text', async () => {
     const { tools, db: opened } = setup();
     seedUnicodeChat(opened);
-    const targets = await call(tools, 'list_targets', { query: 'école' });
-    expect((targets.targets as Array<{ chatId: string }>).map((row) => row.chatId)).toEqual([FAKE_UNICODE_CHAT]);
-    const byTitle = await call(tools, 'query_target_messages', { conversationTitle: 'école fake' });
-    expect(ids(byTitle)).toEqual(['m-u1']);
-    const byTarget = await call(tools, 'query_target_messages', { target: 'école' });
-    expect(ids(byTarget)).toEqual(['m-u1']);
-    const byText = await call(tools, 'query_target_messages_by_time', { from: '2026-01-01', text: 'AT THE école' });
-    expect(ids(byText)).toEqual(['m-u1']);
+    expect(chatIds((await call(tools, 'list_targets', UNICODE_CASE.targetsArgs)).targets)).toEqual(UNICODE_CASE.expectedChatIds);
+    expect(ids(await call(tools, 'query_target_messages', UNICODE_CASE.byTitleArgs))).toEqual(UNICODE_CASE.expectedIds);
+    expect(ids(await call(tools, 'query_target_messages', UNICODE_CASE.byTargetArgs))).toEqual(UNICODE_CASE.expectedIds);
+    expect(ids(await call(tools, 'query_target_messages_by_time', UNICODE_CASE.byTextArgs))).toEqual(UNICODE_CASE.expectedIds);
   });
 
   it('read_message_attachment verifies the stored file against the size and SHA-256 in the database', async () => {
     const { tools, attachmentsRoot, db: opened } = setup();
     const file = join(attachmentsRoot, ...ATT_READY_RELATIVE.split('/'));
     // 內容和 DB 的 SHA-256（大寫存放）相同 → available。
-    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY })).toMatchObject({ available: true, reason: null });
+    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY }))
+      .toEqual({ ...EXPECTED_READY_ATTACHMENT_WITHOUT_PATH, absolutePath: realpathSync.native(file) });
     // 大小相同、內容被改過 → integrity。
     writeFileSync(file, FAKE_TAMPERED_BYTES);
-    const tampered = await call(tools, 'read_message_attachment', { attachmentId: ATT_READY });
-    expect(tampered).toEqual({
-      attachmentId: ATT_READY, name: 'fake-image.png', kind: 'image', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length,
-      status: 'ready', available: false, relativePath: null, absolutePath: null, reason: 'read_attachment_integrity_failed',
-    });
+    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY })).toEqual(EXPECTED_INTEGRITY_FAILED_ATTACHMENT);
     // 內容正確但 DB 記錄的大小不同 → 同一個代碼。
     writeFileSync(file, FAKE_FILE_BYTES);
     opened.prepare('UPDATE attachments SET size_bytes = ? WHERE attachment_id = ?').run(FAKE_FILE_BYTES.length + 1, ATT_READY);
     expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY }))
-      .toMatchObject({ available: false, absolutePath: null, reason: 'read_attachment_integrity_failed' });
+      .toEqual({ ...EXPECTED_INTEGRITY_FAILED_ATTACHMENT, sizeBytes: FAKE_FILE_BYTES.length + 1 });
     // 檔案比記錄長 → 同一個代碼。
     opened.prepare('UPDATE attachments SET size_bytes = ? WHERE attachment_id = ?').run(FAKE_FILE_BYTES.length, ATT_READY);
-    writeFileSync(file, Buffer.concat([FAKE_FILE_BYTES, Buffer.from('x')]));
-    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY }))
-      .toMatchObject({ available: false, reason: 'read_attachment_integrity_failed' });
+    writeFileSync(file, Buffer.concat([FAKE_FILE_BYTES, FAKE_EXTRA_BYTES]));
+    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY })).toEqual(EXPECTED_INTEGRITY_FAILED_ATTACHMENT);
   });
 
   it('read tools filter only through the injected predicate', async () => {
@@ -302,10 +251,9 @@ describe('read tools', () => {
       isVisible: (chatType) => chatType === 'direct',
       attachmentsRoot: root,
     }).map((tool) => [tool.definition.name, tool]));
-    expect((await call(tools, 'list_targets', {})).targets).toEqual([
-      { no: 1, chatType: 'direct', chatId: FAKE_DIRECT_CHAT, conversationTitle: 'Fake Buddy', members: [] }]);
-    expect(ids(await call(tools, 'query_target_messages_by_time', { from: '2026-01-01' }))).toEqual(['m-d1', 'm-d2']);
+    expect((await call(tools, 'list_targets', {})).targets).toEqual(DIRECT_ONLY_TARGETS);
+    expect(ids(await call(tools, 'query_target_messages_by_time', { from: FROM_TAIWAN_DAY }))).toEqual(DIRECT_ONLY_MESSAGE_IDS);
     expect(await errorOf(call(tools, 'read_message_attachment', { attachmentId: ATT_READY })))
-      .toEqual({ code: 'SCOPE_DENIED', message: 'read_attachment_unavailable' });
+      .toEqual(EXPECTED_READ_ERRORS.attachmentUnavailable);
   });
 });

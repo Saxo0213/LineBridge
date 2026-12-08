@@ -136,9 +136,8 @@ export const FAKE_DECIDE_NOT_FOUND: DashboardIpcResult<null> = { ok: false, code
 /** T4.5：核准／拒絕的輸入（renderer 送來的 `{ id }`）。 */
 export const FAKE_DECISION_INPUT_A = { id: FAKE_PENDING_IDS[0] };
 export const FAKE_DECISION_INPUT_B = { id: FAKE_PENDING_IDS[1] };
-/** T4.5：核准元件替身的成功回傳，以及沒有呼叫核准元件時記到的 id（空）。 */
+/** T4.5：核准元件替身的成功回傳。 */
 export const FAKE_BROKER_OK: ApprovalDecideResult = { ok: true };
-export const FAKE_NO_DECIDED_IDS: string[] = [];
 
 /** T4.5：核准元件的回傳結果 → dashboard IPC 的結果（下層代碼保留在 cause，M4 里程碑審查 P2）。 */
 export const FAKE_DECIDE_RESULT_CASES: [ApprovalDecideResult, DashboardIpcResult<null>][] = [

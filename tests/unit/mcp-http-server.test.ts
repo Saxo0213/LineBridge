@@ -4,6 +4,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createToolRegistry, McpDispatcher, McpHttpServer } from '../../src/main/mcp/index.ts';
 import { SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
 import { FAKE_ECHO_TOOL, FAKE_MCP_CONFIG, RPC_INITIALIZE, RPC_INITIALIZED, RPC_PING, RPC_TOOLS_LIST, oversizedBody } from '../fixtures/mcp.ts';
+import {
+  EXPECTED_BAD_HOST_REPLY, EXPECTED_CROSS_ORIGIN_REPLY, EXPECTED_INITIALIZE_REPLY, EXPECTED_INITIALIZED_REPLY, EXPECTED_NOT_FOUND_REPLY,
+  EXPECTED_OK_STATUS, EXPECTED_PARSE_ERROR_REPLY, EXPECTED_PING_REPLY, EXPECTED_TOO_LARGE_REPLY, EXPECTED_TOOLS_LIST_REPLY,
+  FAKE_BODY_LIMIT_BYTES, FAKE_CHUNKED_HEADERS, FAKE_ENDPOINT_PATTERN, FAKE_INVALID_JSON, FAKE_LISTEN_HOST, FAKE_ORIGINS, FAKE_OTHER_PATH,
+  FAKE_RATE_LIMIT, FAKE_SERVER_STATUS, fakeAcceptedHosts, fakeRejectedHosts,
+} from '../fixtures/mcp-http-server-data.ts';
 
 interface HttpReply { status: number; body: unknown }
 
@@ -16,7 +22,7 @@ afterEach(async () => {
 
 async function startServer(): Promise<number> {
   const dispatcher = new McpDispatcher({ config: FAKE_MCP_CONFIG, tools: createToolRegistry([FAKE_ECHO_TOOL]),
-    rateLimiter: new SlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 }) });
+    rateLimiter: new SlidingWindowRateLimiter(FAKE_RATE_LIMIT) });
   server = new McpHttpServer(dispatcher, { port: 0 });
   await server.start();
   const port = server.status().port;
@@ -27,8 +33,8 @@ async function startServer(): Promise<number> {
 /** 送出一個 POST /mcp；headers 可覆寫 Host、加上 Origin。 */
 function post(port: number, body: string, headers: Record<string, string> = {}, path = '/mcp'): Promise<HttpReply> {
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path, method: 'POST',
-      headers: { 'content-type': 'application/json', host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+    const req = request({ host: FAKE_LISTEN_HOST, port, path, method: 'POST',
+      headers: { 'content-type': 'application/json', host: `${FAKE_LISTEN_HOST}:${port}`, ...headers } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
       res.on('end', () => {
@@ -44,59 +50,53 @@ function post(port: number, body: string, headers: Record<string, string> = {}, 
 describe('McpHttpServer guards', () => {
   it('only listens on 127.0.0.1', async () => {
     await startServer();
-    expect(server?.status()).toMatchObject({ running: true, host: '127.0.0.1' });
-    expect(server?.status().endpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(server?.status()).toMatchObject(FAKE_SERVER_STATUS);
+    expect(server?.status().endpoint).toMatch(FAKE_ENDPOINT_PATTERN);
   });
 
   it('answers 403 to any request with an Origin header', async () => {
     const port = await startServer();
-    for (const origin of ['http://127.0.0.1', 'https://example.test', 'null']) {
-      expect(await post(port, JSON.stringify(RPC_PING), { origin })).toEqual({ status: 403,
-        body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Cross-origin requests are not allowed.' } } });
+    for (const origin of FAKE_ORIGINS) {
+      expect(await post(port, JSON.stringify(RPC_PING), { origin })).toEqual(EXPECTED_CROSS_ORIGIN_REPLY);
     }
   });
 
   it('answers 403 when Host does not name this listener', async () => {
     const port = await startServer();
-    for (const host of [`evil.test:${port}`, `127.0.0.1:${port + 1}`, '127.0.0.1', `0.0.0.0:${port}`]) {
-      expect(await post(port, JSON.stringify(RPC_PING), { host })).toEqual({ status: 403,
-        body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Host header is not allowed.' } } });
+    for (const host of fakeRejectedHosts(port)) {
+      expect(await post(port, JSON.stringify(RPC_PING), { host })).toEqual(EXPECTED_BAD_HOST_REPLY);
     }
   });
 
   it('accepts localhost:<port> and 127.0.0.1:<port> as Host', async () => {
     const port = await startServer();
-    expect((await post(port, JSON.stringify(RPC_PING), { host: `localhost:${port}` })).status).toBe(200);
-    expect((await post(port, JSON.stringify(RPC_PING), { host: `LOCALHOST:${port}` })).status).toBe(200);
-    expect((await post(port, JSON.stringify(RPC_PING))).status).toBe(200);
+    for (const host of fakeAcceptedHosts(port)) {
+      expect((await post(port, JSON.stringify(RPC_PING), { host })).status).toBe(EXPECTED_OK_STATUS);
+    }
+    expect((await post(port, JSON.stringify(RPC_PING))).status).toBe(EXPECTED_OK_STATUS);
   });
 
   it('rejects a body over 64 KiB with 413, with or without a Content-Length header', async () => {
     const port = await startServer();
     const body = oversizedBody();
-    expect(Buffer.byteLength(body)).toBeGreaterThan(64 * 1024);
-    const expected = { status: 413, body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request payload exceeds 64 KiB limit.' } } };
-    expect(await post(port, body, { 'content-length': String(Buffer.byteLength(body)) })).toEqual(expected);
-    expect(await post(port, body, { 'transfer-encoding': 'chunked' })).toEqual(expected);
+    expect(Buffer.byteLength(body)).toBeGreaterThan(FAKE_BODY_LIMIT_BYTES);
+    expect(await post(port, body, { 'content-length': String(Buffer.byteLength(body)) })).toEqual(EXPECTED_TOO_LARGE_REPLY);
+    expect(await post(port, body, FAKE_CHUNKED_HEADERS)).toEqual(EXPECTED_TOO_LARGE_REPLY);
   });
 
   it('answers 404 for another path and 400 for invalid JSON', async () => {
     const port = await startServer();
-    expect(await post(port, JSON.stringify(RPC_PING), {}, '/other')).toEqual({ status: 404,
-      body: { jsonrpc: '2.0', id: null, error: { code: -32601, message: 'Not Found. Use POST /mcp.' } } });
-    expect(await post(port, '{not json')).toEqual({ status: 400,
-      body: { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: invalid JSON.' } } });
+    expect(await post(port, JSON.stringify(RPC_PING), {}, FAKE_OTHER_PATH)).toEqual(EXPECTED_NOT_FOUND_REPLY);
+    expect(await post(port, FAKE_INVALID_JSON)).toEqual(EXPECTED_PARSE_ERROR_REPLY);
   });
 });
 
 describe('McpHttpServer with the dispatcher', () => {
   it('answers initialize, notifications/initialized, ping, and tools/list over POST /mcp', async () => {
     const port = await startServer();
-    expect(await post(port, JSON.stringify(RPC_INITIALIZE))).toEqual({ status: 200, body: { jsonrpc: '2.0', id: 1, result: {
-      protocolVersion: '2024-11-05', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'linebridge-test', version: '0.0.0-test' } } } });
-    expect(await post(port, JSON.stringify(RPC_INITIALIZED))).toEqual({ status: 202, body: null });
-    expect(await post(port, JSON.stringify(RPC_PING))).toEqual({ status: 200, body: { jsonrpc: '2.0', id: 'ping-1', result: {} } });
-    expect(await post(port, JSON.stringify(RPC_TOOLS_LIST))).toEqual({ status: 200,
-      body: { jsonrpc: '2.0', id: 2, result: { tools: [FAKE_ECHO_TOOL.definition] } } });
+    expect(await post(port, JSON.stringify(RPC_INITIALIZE))).toEqual(EXPECTED_INITIALIZE_REPLY);
+    expect(await post(port, JSON.stringify(RPC_INITIALIZED))).toEqual(EXPECTED_INITIALIZED_REPLY);
+    expect(await post(port, JSON.stringify(RPC_PING))).toEqual(EXPECTED_PING_REPLY);
+    expect(await post(port, JSON.stringify(RPC_TOOLS_LIST))).toEqual(EXPECTED_TOOLS_LIST_REPLY);
   });
 });
