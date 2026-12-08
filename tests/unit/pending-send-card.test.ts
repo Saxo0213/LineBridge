@@ -7,8 +7,9 @@ import { PendingSendRepository } from '../../src/main/db/repositories/pending-se
 import { createDashboardIpcHandlers } from '../../src/main/ipc/index.ts';
 import { createApprovalBroker } from '../../src/main/permissions/index.ts';
 import { countdownText, pendingItemsView, remainingSeconds } from '../../src/renderer/components/dashboard-model.ts';
-import { dashboardDeps, FAKE_COUNTDOWN_CASES, FAKE_DECIDE_INVALID, FAKE_DECIDE_NOT_FOUND, FAKE_DECIDE_OK, FAKE_DECIDE_RESULT_CASES,
-  FAKE_DECIDE_UNAVAILABLE, FAKE_INVALID_DECISION_INPUTS, FAKE_PENDING_DECIDED, FAKE_PENDING_IDS,
+import { dashboardDeps, FAKE_BROKER_OK, FAKE_COUNTDOWN_CASES, FAKE_DECIDE_NOT_FOUND, FAKE_DECIDE_OK, FAKE_DECIDE_RESULT_CASES,
+  FAKE_DECISION_INPUT_A, FAKE_DECISION_INPUT_B, FAKE_INVALID_DECISION_INPUTS, FAKE_INVALID_INPUT_RESULT, FAKE_NO_DECIDED_IDS,
+  FAKE_PENDING_DECIDED, FAKE_PENDING_IDS, FAKE_UNAVAILABLE_RESULT,
   FAKE_PENDING_ITEMS_MIXED, FAKE_PENDING_ITEMS_MIXED_VIEW, FAKE_PENDING_ITEMS_NOT_A_LIST, FAKE_PENDING_ITEMS_NOT_A_LIST_VIEW, FAKE_PENDING_NOW, FAKE_PENDING_REQUEST_A, FAKE_PENDING_REQUEST_B,
   FAKE_PENDING_TIMEOUT_MS } from '../fixtures/dashboard.ts';
 
@@ -36,8 +37,8 @@ describe('pending send IPC', () => {
     const { store, broker, handlers, decided } = setup();
     const first = broker.request(FAKE_PENDING_REQUEST_A, new AbortController().signal);
     const second = broker.request(FAKE_PENDING_REQUEST_B, new AbortController().signal);
-    expect(handlers.approvePending({ id: ID_A })).toEqual(FAKE_DECIDE_OK);
-    expect(handlers.rejectPending({ id: ID_B })).toEqual(FAKE_DECIDE_OK);
+    expect(handlers.approvePending(FAKE_DECISION_INPUT_A)).toEqual(FAKE_DECIDE_OK);
+    expect(handlers.rejectPending(FAKE_DECISION_INPUT_B)).toEqual(FAKE_DECIDE_OK);
     expect([await first, await second]).toEqual(FAKE_PENDING_DECIDED.outcomes);
     expect([store.get(ID_A), store.get(ID_B)]).toMatchObject(FAKE_PENDING_DECIDED.rows);
     expect(decided).toEqual(FAKE_PENDING_DECIDED.decisions);
@@ -46,29 +47,29 @@ describe('pending send IPC', () => {
   it('reports a pending send that has already been decided as not found', async () => {
     const { broker, handlers } = setup();
     const first = broker.request(FAKE_PENDING_REQUEST_A, new AbortController().signal);
-    expect(handlers.rejectPending({ id: ID_A })).toEqual(FAKE_DECIDE_OK);
+    expect(handlers.rejectPending(FAKE_DECISION_INPUT_A)).toEqual(FAKE_DECIDE_OK);
     await first;
-    expect(handlers.approvePending({ id: ID_A })).toEqual(FAKE_DECIDE_NOT_FOUND);
+    expect(handlers.approvePending(FAKE_DECISION_INPUT_A)).toEqual(FAKE_DECIDE_NOT_FOUND);
   });
 
   // 核准元件的回傳結果（資料）→ IPC 結果。逾時本身由核准元件決定（T5.4 已測），這裡只斷言對應（T4.5 審查第 1 輪 P2）。
   it.each(FAKE_DECIDE_RESULT_CASES)('maps the broker result %j to %j', (result, expected) => {
     const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, () => result));
-    expect(handlers.approvePending({ id: ID_A })).toEqual(expected);
-    expect(handlers.rejectPending({ id: ID_A })).toEqual(expected);
+    expect(handlers.approvePending(FAKE_DECISION_INPUT_A)).toEqual(expected);
+    expect(handlers.rejectPending(FAKE_DECISION_INPUT_A)).toEqual(expected);
   });
 
   it.each(FAKE_INVALID_DECISION_INPUTS)('rejects %s without deciding', (_name, input) => {
     const calls: string[] = [];
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, (id) => { calls.push(id); return { ok: true }; }));
-    expect(handlers.approvePending(input)).toEqual(FAKE_DECIDE_INVALID);
-    expect(handlers.rejectPending(input)).toEqual(FAKE_DECIDE_INVALID);
-    expect(calls).toEqual([]);
+    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, (id) => { calls.push(id); return FAKE_BROKER_OK; }));
+    expect(handlers.approvePending(input)).toEqual(FAKE_INVALID_INPUT_RESULT);
+    expect(handlers.rejectPending(input)).toEqual(FAKE_INVALID_INPUT_RESULT);
+    expect(calls).toEqual(FAKE_NO_DECIDED_IDS);
   });
 
   it('reports unavailable before the approval broker exists', () => {
     const handlers = createDashboardIpcHandlers(dashboardDeps(null));
-    expect(handlers.approvePending({ id: ID_A })).toEqual(FAKE_DECIDE_UNAVAILABLE);
+    expect(handlers.approvePending(FAKE_DECISION_INPUT_A)).toEqual(FAKE_UNAVAILABLE_RESULT);
   });
 });
 

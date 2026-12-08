@@ -132,8 +132,13 @@ export const FAKE_PENDING_DECIDED = {
 /** T4.5：IPC 的成功與固定錯誤結果。 */
 export const FAKE_DECIDE_OK: DashboardIpcResult<null> = { ok: true, value: null };
 export const FAKE_DECIDE_NOT_FOUND: DashboardIpcResult<null> = { ok: false, code: 'dashboard_pending_not_found', cause: 'approval_not_pending' };
-export const FAKE_DECIDE_INVALID: DashboardIpcResult<null> = { ok: false, code: 'dashboard_invalid_input', cause: null };
-export const FAKE_DECIDE_UNAVAILABLE: DashboardIpcResult<null> = { ok: false, code: 'dashboard_unavailable', cause: null };
+
+/** T4.5：核准／拒絕的輸入（renderer 送來的 `{ id }`）。 */
+export const FAKE_DECISION_INPUT_A = { id: FAKE_PENDING_IDS[0] };
+export const FAKE_DECISION_INPUT_B = { id: FAKE_PENDING_IDS[1] };
+/** T4.5：核准元件替身的成功回傳，以及沒有呼叫核准元件時記到的 id（空）。 */
+export const FAKE_BROKER_OK: ApprovalDecideResult = { ok: true };
+export const FAKE_NO_DECIDED_IDS: string[] = [];
 
 /** T4.5：核准元件的回傳結果 → dashboard IPC 的結果（下層代碼保留在 cause，M4 里程碑審查 P2）。 */
 export const FAKE_DECIDE_RESULT_CASES: [ApprovalDecideResult, DashboardIpcResult<null>][] = [
@@ -248,3 +253,20 @@ export const FAKE_OLD_PROGRESS = { type: 'syncProgress', seq: 14, stage: 'counti
   committedRows: '0', eligibleRows: null } as const satisfies DashboardEvent;
 export const FAKE_NEW_PROGRESS = { type: 'syncProgress', seq: 15, stage: 'importing_history', copiedBytes: null, totalBytes: null,
   committedRows: '40', eligibleRows: '80' } as const satisfies DashboardEvent;
+
+/** 共用的 IPC 錯誤結果：輸入不合法、DB 沒有開啟或核准元件還沒建立。 */
+export const FAKE_INVALID_INPUT_RESULT = { ok: false, code: 'dashboard_invalid_input', cause: null } as const;
+export const FAKE_UNAVAILABLE_RESULT = { ok: false, code: 'dashboard_unavailable', cause: null } as const;
+
+/** T4.3：getSyncSnapshot 回傳 main 保存的最新值。 */
+export const FAKE_SYNC_SNAPSHOT_RESULT = { ok: true, value: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS } as const;
+/** T4.3：還沒有任何同步事件時，聊天室列表的刷新 key。 */
+export const FAKE_CHAT_REFRESH_INITIAL_KEY = 0;
+/** T4.3：listSendLog 的結果，以及沒有 DB 時的空清單。 */
+export const FAKE_SEND_LOG_RESULT = { ok: true, value: FAKE_SEND_LOG_ENTRIES } as const;
+export const FAKE_SEND_LOG_EMPTY_RESULT = { ok: true, value: [] } as const;
+/** T4.3：送出前再確認的設定（和 src/main/index.ts 相同：社群與討論串不能送出）。 */
+export const FAKE_SEND_RECHECK_CONFIG = { unsendableChatTypes: ['community', 'thread'] } as const;
+/** T4.3：打開停送開關的輸入；不合法輸入之後停送開關仍是關閉。 */
+export const FAKE_SEND_STOP_ON_INPUT = { stopped: true };
+export const FAKE_SEND_STOPPED_AFTER_INVALID = false;

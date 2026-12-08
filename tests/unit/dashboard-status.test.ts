@@ -5,10 +5,11 @@ import { createDashboardIpcHandlers, type DashboardStore } from '../../src/main/
 import { createSendRecheck } from '../../src/main/permissions/index.ts';
 import { chatListRefreshKey, progressPercent } from '../../src/renderer/components/dashboard-model.ts';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../../src/shared/dashboard-sync.ts';
-import { dashboardDeps, FAKE_CHAT_REFRESH_STEPS, FAKE_DASHBOARD_EVENTS, FAKE_INVALID_SEND_STOPPED_INPUTS, FAKE_NON_SYNC_EVENT,
-  FAKE_PROGRESS_PERCENT_CASES, FAKE_SEND_LOG_ENTRIES, FAKE_SEND_LOG_LIMIT_CASE, FAKE_SEND_STOP_INITIAL, FAKE_SEND_STOP_LEVELS,
-  FAKE_SEND_STOP_STEPS, FAKE_STORE_WRITE_ERROR, FAKE_STORE_WRITE_FAILED, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS, openDashboardFixture,
-  type FakeRecheckCase } from '../fixtures/dashboard.ts';
+import { dashboardDeps, FAKE_CHAT_REFRESH_INITIAL_KEY, FAKE_CHAT_REFRESH_STEPS, FAKE_DASHBOARD_EVENTS, FAKE_INVALID_INPUT_RESULT,
+  FAKE_INVALID_SEND_STOPPED_INPUTS, FAKE_NON_SYNC_EVENT, FAKE_PROGRESS_PERCENT_CASES, FAKE_SEND_LOG_EMPTY_RESULT, FAKE_SEND_LOG_LIMIT_CASE,
+  FAKE_SEND_LOG_RESULT, FAKE_SEND_RECHECK_CONFIG, FAKE_SEND_STOP_INITIAL, FAKE_SEND_STOP_LEVELS, FAKE_SEND_STOP_ON_INPUT, FAKE_SEND_STOP_STEPS,
+  FAKE_SEND_STOPPED_AFTER_INVALID, FAKE_STORE_WRITE_ERROR, FAKE_STORE_WRITE_FAILED, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS, FAKE_SYNC_SNAPSHOT_RESULT,
+  FAKE_UNAVAILABLE_RESULT, openDashboardFixture, type FakeRecheckCase } from '../fixtures/dashboard.ts';
 
 let db: DatabaseSync | null = null;
 afterEach(() => {
@@ -30,7 +31,7 @@ describe('sync snapshot', () => {
 
   it('returns the snapshot kept by main', () => {
     expect(createDashboardIpcHandlers(dashboardDeps(null, [], FAKE_SYNC_SNAPSHOT_AFTER_EVENTS)).getSyncSnapshot())
-      .toEqual({ ok: true, value: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS });
+      .toEqual(FAKE_SYNC_SNAPSHOT_RESULT);
   });
 
   it.each(FAKE_PROGRESS_PERCENT_CASES)('computes the progress percent of %j', (progress, percent) => {
@@ -39,7 +40,7 @@ describe('sync snapshot', () => {
 
   it('changes the chat list refresh key when the import completes or monitoring starts', () => {
     let snapshot = INITIAL_SYNC_SNAPSHOT;
-    expect(chatListRefreshKey(snapshot)).toBe(0);
+    expect(chatListRefreshKey(snapshot)).toBe(FAKE_CHAT_REFRESH_INITIAL_KEY);
     const keys = FAKE_CHAT_REFRESH_STEPS.map(([event]) => {
       snapshot = reduceSyncSnapshot(snapshot, event);
       return chatListRefreshKey(snapshot);
@@ -51,7 +52,7 @@ describe('sync snapshot', () => {
 describe('send log', () => {
   it('lists the newest send_log rows first, with the chat title', () => {
     const { store } = setup();
-    expect(createDashboardIpcHandlers(dashboardDeps(store)).listSendLog()).toEqual({ ok: true, value: FAKE_SEND_LOG_ENTRIES });
+    expect(createDashboardIpcHandlers(dashboardDeps(store)).listSendLog()).toEqual(FAKE_SEND_LOG_RESULT);
   });
 
   it('limits the list to the latest rows', () => {
@@ -60,7 +61,7 @@ describe('send log', () => {
   });
 
   it('returns an empty list without a DB', () => {
-    expect(createDashboardIpcHandlers(dashboardDeps(null)).listSendLog()).toEqual({ ok: true, value: [] });
+    expect(createDashboardIpcHandlers(dashboardDeps(null)).listSendLog()).toEqual(FAKE_SEND_LOG_EMPTY_RESULT);
   });
 });
 
@@ -72,7 +73,7 @@ describe('global send stop', () => {
     const settings = new SettingsRepository(opened);
     // MCP 的送出前再確認讀同一個 DB（src/main/index.ts createPermissionStore 的組合）。
     const recheck = createSendRecheck({ getLevel: (type, id) => permissions.getLevel(type, id), isSendStopped: () => settings.isSendStopped() },
-      { unsendableChatTypes: ['community', 'thread'] });
+      FAKE_SEND_RECHECK_CONFIG);
     const rechecked = (cases: readonly FakeRecheckCase[]) => cases.map(([target, approved]) => recheck(target, approved));
     const changes: boolean[] = [];
     const handlers = createDashboardIpcHandlers(dashboardDeps(store), { onSendStoppedChanged: (stopped) => changes.push(stopped) });
@@ -89,16 +90,16 @@ describe('global send stop', () => {
   it.each(FAKE_INVALID_SEND_STOPPED_INPUTS.map((input) => [input]))('rejects invalid input %j', (input) => {
     const { store } = setup();
     expect(createDashboardIpcHandlers(dashboardDeps(store)).setSendStopped(input))
-      .toEqual({ ok: false, code: 'dashboard_invalid_input', cause: null });
-    expect(store.isSendStopped()).toBe(false);
+      .toEqual(FAKE_INVALID_INPUT_RESULT);
+    expect(store.isSendStopped()).toBe(FAKE_SEND_STOPPED_AFTER_INVALID);
   });
 
   it('reports a missing DB and a failed write by code', () => {
     const { store } = setup();
     const handlers = createDashboardIpcHandlers(dashboardDeps(null));
-    expect(handlers.getSendStopped()).toEqual({ ok: false, code: 'dashboard_unavailable', cause: null });
-    expect(handlers.setSendStopped({ stopped: true })).toEqual({ ok: false, code: 'dashboard_unavailable', cause: null });
+    expect(handlers.getSendStopped()).toEqual(FAKE_UNAVAILABLE_RESULT);
+    expect(handlers.setSendStopped(FAKE_SEND_STOP_ON_INPUT)).toEqual(FAKE_UNAVAILABLE_RESULT);
     const failing: DashboardStore = { ...store, setSendStopped: () => { throw FAKE_STORE_WRITE_ERROR; } };
-    expect(createDashboardIpcHandlers(dashboardDeps(failing)).setSendStopped({ stopped: true })).toEqual(FAKE_STORE_WRITE_FAILED);
+    expect(createDashboardIpcHandlers(dashboardDeps(failing)).setSendStopped(FAKE_SEND_STOP_ON_INPUT)).toEqual(FAKE_STORE_WRITE_FAILED);
   });
 });
