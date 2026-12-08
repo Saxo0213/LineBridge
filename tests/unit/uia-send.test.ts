@@ -251,6 +251,7 @@ describe('file dialog (T6.3)', () => {
       [fail('uia_file_dialog_open_failed'), { code: 'file_dialog_not_verified', cause: 'uia_file_dialog_open_failed', mayHaveSent: false }],
       [fail('uia_file_dialog_navigate_failed'), { code: 'file_dialog_not_verified', cause: 'uia_file_dialog_navigate_failed', mayHaveSent: false }],
       [fail('uia_file_dialog_stuck'), { code: 'file_dialog_stuck', cause: 'uia_file_dialog_stuck', mayHaveSent: true }],
+      [fail('uia_file_dialog_close_failed'), { code: 'file_dialog_left_open', cause: 'uia_file_dialog_close_failed', mayHaveSent: false }],
       [{ ok: false, code: 'uia_client_timeout' }, { code: 'file_dialog_failed', cause: 'uia_client_timeout', mayHaveSent: true }],
     ];
     for (const [response, expected] of cases) {

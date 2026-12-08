@@ -128,7 +128,8 @@ internal static class LineUia {
     "uia_file_dialog_text_mismatch",   // send_file：檔名寫入後讀回不相等（送 WM_CLOSE 關閉）
     "uia_file_dialog_navigate_failed", // send_file：第 1 段切換到檔案所在資料夾沒有完成，或跳出訊息框（都送 WM_CLOSE 關閉；沒有送出）
     "uia_file_dialog_open_failed",  // send_file：按「開啟」後選檔視窗跳出訊息框（例如找不到檔案）而且還開著（都送 WM_CLOSE 關閉；沒有送出）
-    "uia_file_dialog_stuck",        // send_file：按「開啟」後時限內選檔視窗沒有關閉，或切換資料夾時選檔視窗自己關了（送 WM_CLOSE；是否送出不確定）
+    "uia_file_dialog_stuck",        // send_file：按「開啟」後時限內選檔視窗沒有關閉、按「開啟」後跳出訊息框但關不掉，或切換資料夾時選檔視窗自己關了（是否送出不確定；reason 帶原本的代碼）
+    "uia_file_dialog_close_failed", // send_file：最後一次按「開啟」之前的核對失敗，但 WM_CLOSE 後 2 秒內選檔視窗（或它的訊息框）沒有消失；沒有送出，視窗留著要使用者處理（reason 帶原本的代碼）
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
   };
@@ -1594,6 +1595,7 @@ internal static class LineUia {
   delegate bool EnumWindowsProc(IntPtr window, IntPtr param);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
@@ -1926,22 +1928,26 @@ internal static class LineUia {
     return found;
   }
 
-  // 選檔視窗自己擁有的視窗（例如「找不到檔案」訊息框），屬於 LINE 程序。
-  static List<IntPtr> OwnedPopups(LineProcess line, IntPtr owner) {
+  // 選檔視窗跳出的訊息框（例如「找不到檔案」）：LINE 程序、owner 是選檔視窗、class 與選檔視窗相同（#32770）、可見。
+  // 選檔視窗平常就擁有隱藏的視窗（IME 等），不能全部算進來（T6.3 實機 r3 A2）。
+  static List<IntPtr> OwnedPopups(FileDialogSpec spec, LineProcess line, IntPtr owner) {
     var found = new List<IntPtr>();
     EnumWindows(delegate (IntPtr w, IntPtr param) {
       uint pid;
-      if (GetWindow(w, GwOwner) == owner && GetWindowThreadProcessId(w, out pid) != 0 && line.ProcessIds.Contains((int)pid)) found.Add(w);
+      if (GetWindow(w, GwOwner) == owner && GetWindowThreadProcessId(w, out pid) != 0 && line.ProcessIds.Contains((int)pid)
+          && IsWindowVisible(w) && ClassOf(w) == spec.ClassName) found.Add(w);
       return true;
     }, IntPtr.Zero);
     return found;
   }
 
   // 關閉選檔視窗跳出的訊息框與選檔視窗本身（都用 WM_CLOSE，不按任何鈕）。
-  static UiaFailure ClosePopupsAndDialog(LineProcess line, IntPtr dialog, string code) {
-    foreach (IntPtr popup in OwnedPopups(line, dialog)) PostMessageW(popup, WmClose, IntPtr.Zero, IntPtr.Zero);
-    Thread.Sleep(200);
-    return CloseDialog(dialog, code);
+  // 先關訊息框（等它消失），再關選檔視窗，都要確認消失。afterOpen：已經按過最後一次「開啟」，關不掉時不確定有沒有送出，回 stuck。
+  static UiaFailure ClosePopupsAndDialog(FileDialogSpec spec, LineProcess line, IntPtr dialog, string code, bool afterOpen) {
+    bool closed = WaitClosed(OwnedPopups(spec, line, dialog)) && WaitClosed(new List<IntPtr> { dialog });
+    if (closed) return new UiaFailure(code);
+    return afterOpen ? new UiaFailure("uia_file_dialog_stuck").With("reason", code)
+      : new UiaFailure("uia_file_dialog_close_failed").With("reason", code);
   }
 
   // 寫入檔名欄並讀回核對。
@@ -1969,9 +1975,20 @@ internal static class LineUia {
     return edit;
   }
 
+  // 對選檔視窗送 WM_CLOSE，等 AlertCloseWaitMs 確認它消失。關不掉時回 uia_file_dialog_close_failed（選檔視窗還開著，要使用者處理；
+  // 原本的代碼放在 reason）。最後一次按「開啟」之後的失敗不走這裡，關不掉時是 stuck（ClosePopupsAndDialog 的 afterOpen）。
   static UiaFailure CloseDialog(IntPtr dialog, string code) {
-    if (IsWindow(dialog)) PostMessageW(dialog, WmClose, IntPtr.Zero, IntPtr.Zero);
-    return new UiaFailure(code);
+    return WaitClosed(new List<IntPtr> { dialog }) ? new UiaFailure(code) : new UiaFailure("uia_file_dialog_close_failed").With("reason", code);
+  }
+
+  static bool WaitClosed(List<IntPtr> windows) {
+    foreach (IntPtr w in windows) if (IsWindow(w)) PostMessageW(w, WmClose, IntPtr.Zero, IntPtr.Zero);
+    Stopwatch watch = Stopwatch.StartNew();
+    while (true) {
+      if (windows.TrueForAll(delegate (IntPtr w) { return !IsWindow(w); })) return true;
+      if (watch.ElapsedMilliseconds >= AlertCloseWaitMs) return false;
+      Thread.Sleep(50);
+    }
   }
 
   // 檔案 (b)：見檔頭。只操作 #32770 的直接子層 HWND；任何一項核對失敗就 WM_CLOSE（等同取消），不猜、不碰檔案清單。
@@ -2007,7 +2024,7 @@ internal static class LineUia {
       Thread.Sleep(pollMs);
     }
     if (dialogs.Count != 1) {
-      foreach (IntPtr d in dialogs) CloseDialog(d, "uia_file_dialog_ambiguous");
+      if (!WaitClosed(dialogs)) throw new UiaFailure("uia_file_dialog_close_failed").With("reason", "uia_file_dialog_ambiguous");
       throw new UiaFailure("uia_file_dialog_ambiguous");
     }
     IntPtr dialog = dialogs[0];
@@ -2028,30 +2045,30 @@ internal static class LineUia {
     while (true) {
       // 資料夾路徑不應該讓選檔視窗關閉；關了代表狀態不明（沒有選檔案，但不猜），當成 stuck。
       if (!IsWindow(dialog)) throw new UiaFailure("uia_file_dialog_stuck");
-      if (OwnedPopups(line, dialog).Count != 0) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_navigate_failed");
+      if (OwnedPopups(spec, line, dialog).Count != 0) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_navigate_failed", false);
       IntPtr current = FileNameEdit(dialog, spec.FileNameId);
       if (current != IntPtr.Zero && !String.Equals(TextOf(current), folderText, StringComparison.Ordinal)) break;
-      if (navigateWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_navigate_failed");
+      if (navigateWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_navigate_failed", false);
       Thread.Sleep(pollMs);
     }
     Thread.Sleep(FileDialogSettleMs);
     // 第 2 段：重新核對按鈕與檔名欄，寫入完整路徑並讀回。
     open = DialogButton(dialog, spec.OpenId, spec.OpenText);
     edit = FileNameEdit(dialog, spec.FileNameId);
-    if (open == IntPtr.Zero || DialogButton(dialog, spec.CancelId, spec.CancelText) == IntPtr.Zero) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_button_mismatch");
-    if (edit == IntPtr.Zero) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_edit_not_found");
-    if (!SetEditText(edit, path)) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_text_mismatch");
+    if (open == IntPtr.Zero || DialogButton(dialog, spec.CancelId, spec.CancelText) == IntPtr.Zero) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_button_mismatch", false);
+    if (edit == IntPtr.Zero) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_edit_not_found", false);
+    if (!SetEditText(edit, path)) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_text_mismatch", false);
     // 按下前最後一次確認：還是同一個對話框、同一顆開啟鈕、檔名欄還是這個路徑、沒有跳出的訊息框。
-    if (!IsWindow(dialog) || OwnedPopups(line, dialog).Count != 0 || DialogButton(dialog, spec.OpenId, spec.OpenText) != open
+    if (!IsWindow(dialog) || OwnedPopups(spec, line, dialog).Count != 0 || DialogButton(dialog, spec.OpenId, spec.OpenText) != open
         || FileNameEdit(dialog, spec.FileNameId) != edit || !String.Equals(TextOf(edit), path, StringComparison.Ordinal)) {
-      throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_text_mismatch");
+      throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_text_mismatch", false);
     }
-    if (!PostMessageW(open, BmClick, IntPtr.Zero, IntPtr.Zero)) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_button_mismatch");
+    if (!PostMessageW(open, BmClick, IntPtr.Zero, IntPtr.Zero)) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_button_mismatch", false);
     Stopwatch closeWatch = Stopwatch.StartNew();
     while (IsWindow(dialog)) {
       // 選檔視窗跳出訊息框（例如找不到檔案）：選檔視窗還開著，代表沒有送出。關閉兩者，回失敗。
-      if (OwnedPopups(line, dialog).Count != 0) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_open_failed");
-      if (closeWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_stuck");
+      if (OwnedPopups(spec, line, dialog).Count != 0) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_open_failed", true);
+      if (closeWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw ClosePopupsAndDialog(spec, line, dialog, "uia_file_dialog_stuck", true);
       Thread.Sleep(pollMs);
     }
     Dictionary<string, object> r = Ok();

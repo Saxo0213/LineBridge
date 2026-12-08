@@ -88,6 +88,7 @@ export const UIA_ERROR_CODES = [
   'uia_file_dialog_navigate_failed',
   'uia_file_dialog_open_failed',
   'uia_file_dialog_stuck',
+  'uia_file_dialog_close_failed',
   'uia_element_unavailable',
   'uia_internal',
 ];
