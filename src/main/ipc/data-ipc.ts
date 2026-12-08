@@ -3,9 +3,11 @@
 // - 清除所有資料、寫入 MCP 設定：分成預覽與執行兩步，執行只在使用者確認後呼叫；執行時核對預覽內容，不一致就不做。
 // 實際動作（shell.openPath、重新啟動、McpLocalClients）由 src/main/index.ts 注入；ipc 不 import mcp。
 // renderer 傳來的參數一律先驗證；失敗時回錯誤代碼，不回自由文字。
+// T8.1：變更介面語言（F7）。使用者在確認視窗按確認後才呼叫；寫入 settings 失敗時回 dashboard_write_failed。
 import { z } from 'zod';
 import { IPC_CHANNELS, MCP_CLIENT_KINDS, type DashboardIpcErrorCode, type DashboardIpcResult, type McpClientConfigPlan,
   type McpClientConfigResult } from '../../shared/ipc-contract.js';
+import { LOCALES } from '../../shared/i18n/index.js';
 import type { DataIpcDeps, DataIpcHandlers, DataIpcOptions, IpcHandleTarget } from './index.js';
 
 const ClearInputSchema = z.strictObject({ dataDir: z.string().min(1).max(1024) });
@@ -26,6 +28,7 @@ const PlanSchema = z.strictObject({
   port: z.number().int().min(1).max(65535),
   contentSha256: z.string().regex(/^[0-9a-f]{64}$/),
 }).refine((plan) => plan.entry.client === plan.client);
+const LocaleInputSchema = z.strictObject({ locale: z.enum(LOCALES) });
 
 /** client 設定元件的失敗 → cause（`<code>` 或 `<code>:<下層代碼>`）。 */
 function clientConfigCause(failure: { code: string; cause?: string }): string {
@@ -51,8 +54,7 @@ export function createDataIpcHandlers(deps: DataIpcDeps, options: DataIpcOptions
       try {
         deps.requestClear();
       } catch (err) {
-        const code = (err as { code?: unknown } | null)?.code;
-        return fail('dashboard_write_failed', typeof code === 'string' && /^E[A-Z0-9_]{1,31}$/.test(code) ? code : null);
+        return fail('dashboard_write_failed', errnoCause(err));
       }
       return { ok: true, value: null };
     },
@@ -73,7 +75,23 @@ export function createDataIpcHandlers(deps: DataIpcDeps, options: DataIpcOptions
       options.onMcpConfigWritten?.(value.client);
       return { ok: true, value };
     },
+    setLocale: (input) => {
+      const parsed = LocaleInputSchema.safeParse(input);
+      if (!parsed.success) return fail('dashboard_invalid_input', null);
+      try {
+        deps.setLocale(parsed.data.locale);
+      } catch (err) {
+        return fail('dashboard_write_failed', errnoCause(err));
+      }
+      return { ok: true, value: null };
+    },
   };
+}
+
+/** 寫檔失敗的 errno 代碼（例如 EACCES）；不是 errno 形式時不外傳。 */
+function errnoCause(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^E[A-Z0-9_]{1,31}$/.test(code) ? code : null;
 }
 
 export function registerDataIpc(target: IpcHandleTarget, handlers: DataIpcHandlers): void {
@@ -82,4 +100,5 @@ export function registerDataIpc(target: IpcHandleTarget, handlers: DataIpcHandle
   target.handle(IPC_CHANNELS.dataApplyClear, (_event, input) => handlers.applyClear(input));
   target.handle(IPC_CHANNELS.mcpClientPreview, (_event, input) => handlers.mcpPreview(input));
   target.handle(IPC_CHANNELS.mcpClientApply, (_event, input) => handlers.mcpApply(input));
+  target.handle(IPC_CHANNELS.settingsSetLocale, (_event, input) => handlers.setLocale(input));
 }

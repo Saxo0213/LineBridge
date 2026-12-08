@@ -8,7 +8,10 @@ import { CLEAR_DATA_ARG_PREFIX, ELECTRON_LOCK_FILE, clearDataItems, clearDataRel
 import { createDataIpcHandlers, type DataIpcDeps, type DataIpcMcpClients } from '../../src/main/ipc/index.ts';
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths.ts';
 import type { McpClientConfigPlan } from '../../src/shared/ipc-contract.ts';
-import { FAKE_CLAUDE_PLAN, FAKE_CODEX_PLAN, FAKE_DATA_DIR, FAKE_DATA_FILES } from '../fixtures/data-management.ts';
+import type { Locale } from '../../src/shared/i18n/index.ts';
+import { FAKE_BAD_LOCALE_INPUTS, FAKE_CLAUDE_PLAN, FAKE_CODEX_PLAN, FAKE_DATA_DIR, FAKE_DATA_FILES,
+  FAKE_LOCALE_INPUT } from '../fixtures/data-management.ts';
+import { fakeCodedError } from '../fixtures/errors.ts';
 
 let root: string | null = null;
 afterEach(() => {
@@ -75,10 +78,11 @@ describe('clear data request', () => {
   });
 });
 
-interface FakeDeps { deps: DataIpcDeps; cleared: number[]; applied: McpClientConfigPlan[]; errors: unknown[] }
+interface FakeDeps { deps: DataIpcDeps; cleared: number[]; applied: McpClientConfigPlan[]; locales: Locale[]; errors: unknown[] }
 
 function fakeDeps(overrides: Partial<DataIpcDeps> = {}, mcp: Partial<DataIpcMcpClients> = {}): FakeDeps {
   const cleared: number[] = [];
+  const locales: Locale[] = [];
   const applied: McpClientConfigPlan[] = [];
   const mcpClients: DataIpcMcpClients = {
     preview: (client) => Promise.resolve({ ok: true, plan: client === 'claude' ? FAKE_CLAUDE_PLAN : FAKE_CODEX_PLAN }),
@@ -87,8 +91,8 @@ function fakeDeps(overrides: Partial<DataIpcDeps> = {}, mcp: Partial<DataIpcMcpC
   };
   return {
     deps: { dataDir: FAKE_DATA_DIR, clearItems: ['linebridge.db', 'attachments'], openFolder: () => Promise.resolve(''),
-      requestClear: () => { cleared.push(1); }, mcpClients, ...overrides },
-    cleared, applied, errors: [],
+      requestClear: () => { cleared.push(1); }, mcpClients, setLocale: (locale) => { locales.push(locale); }, ...overrides },
+    cleared, applied, locales, errors: [],
   };
 }
 
@@ -159,5 +163,25 @@ describe('data IPC', () => {
     const handlers = createDataIpcHandlers(fakeDeps({ mcpClients: null }).deps);
     expect(await handlers.mcpPreview('claude')).toEqual({ ok: false, code: 'dashboard_unavailable', cause: null });
     expect(await handlers.mcpApply(FAKE_CLAUDE_PLAN)).toEqual({ ok: false, code: 'dashboard_unavailable', cause: null });
+  });
+
+  it('sets the interface language', () => {
+    const fake = fakeDeps();
+    expect(createDataIpcHandlers(fake.deps).setLocale(FAKE_LOCALE_INPUT)).toEqual({ ok: true, value: null });
+    expect(fake.locales).toEqual([FAKE_LOCALE_INPUT.locale]);
+  });
+
+  it.each(FAKE_BAD_LOCALE_INPUTS)('rejects the language input %j without changing it', (input) => {
+    const fake = fakeDeps();
+    expect(createDataIpcHandlers(fake.deps).setLocale(input)).toEqual({ ok: false, code: 'dashboard_invalid_input', cause: null });
+    expect(fake.locales).toEqual([]);
+  });
+
+  it('reports a failed language write with the lower errno code', () => {
+    const fake = fakeDeps({ setLocale: () => { throw fakeCodedError('EACCES'); } });
+    const errors: unknown[] = [];
+    const handlers = createDataIpcHandlers(fake.deps, { onError: (code, cause) => errors.push([code, cause]) });
+    expect(handlers.setLocale(FAKE_LOCALE_INPUT)).toEqual({ ok: false, code: 'dashboard_write_failed', cause: 'EACCES' });
+    expect(errors).toEqual([['dashboard_write_failed', 'EACCES']]);
   });
 });

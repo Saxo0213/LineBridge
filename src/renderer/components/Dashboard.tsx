@@ -11,6 +11,7 @@ import { dashboardClient } from '../api.js';
 import { useDashboardEvents } from '../hooks/useDashboardEvents.js';
 import { ChatList } from './ChatList.js';
 import { DataManagement } from './DataManagement.js';
+import { LanguageSetting } from './LanguageSetting.js';
 import { chatListRefreshKey, replaceChat, totalUnread } from './dashboard-model.js';
 import { Overview } from './Overview.js';
 import { PendingSends } from './PendingSendCard.js';
@@ -67,5 +68,6 @@ export function Dashboard() {
       onFailed={onFailed} />
     <SendLog entries={sendLog} />
     <DataManagement />
+    <LanguageSetting />
   </section>;
 }

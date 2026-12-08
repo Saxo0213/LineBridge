@@ -3,6 +3,7 @@ import type { DashboardApplyPermissionInput, DashboardChat, DashboardIpcErrorCod
   DashboardPermissionChange, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
   LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
   ViewerListMessagesInput, ViewerMessagePage, ViewerRetryResult, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
+import type { Locale } from '../shared/i18n/index.js';
 
 declare global {
   interface Window {
@@ -98,6 +99,16 @@ export function dataClient(): DataClient {
     mcpPreview: (client) => unwrapDashboard(mcpClient.preview(client)),
     mcpApply: (plan) => unwrapDashboard(mcpClient.apply(plan)),
   };
+}
+
+/** T8.1 介面語言（F7）。 */
+export interface SettingsClient {
+  setLocale(locale: Locale): Promise<null>;
+}
+
+export function settingsClient(): SettingsClient {
+  const { settings } = lineBridge();
+  return { setLocale: (locale) => unwrapDashboard(settings.setLocale({ locale })) };
 }
 
 export function viewerClient(): ViewerClient {

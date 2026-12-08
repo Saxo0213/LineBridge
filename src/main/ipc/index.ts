@@ -4,6 +4,7 @@ import type { DashboardChat, DashboardEvent, DashboardIpcErrorCode, DashboardIpc
   McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult, ViewerSearchResult } from '../../shared/ipc-contract.js';
 import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
 import type { ApprovalDecideResult } from '../permissions/index.js';
+import type { Locale } from '../../shared/i18n/index.js';
 
 export { VIEWER_IPC_ERROR_CODES, type ViewerIpcErrorCode, type ViewerIpcResult } from '../../shared/ipc-contract.js';
 export { DASHBOARD_IPC_ERROR_CODES, type DashboardIpcErrorCode, type DashboardIpcResult } from '../../shared/ipc-contract.js';
@@ -121,6 +122,8 @@ export interface DataIpcDeps {
   requestClear(): void;
   /** MCP server 的 client 設定；沒有時（建立失敗）為 null。 */
   mcpClients: DataIpcMcpClients | null;
+  /** T8.1 寫入介面語言並套用（重新載入畫面、系統匣選單）。寫檔失敗時拋出（帶 errno code）。 */
+  setLocale(locale: Locale): void;
 }
 
 export interface DataIpcOptions {
@@ -135,6 +138,7 @@ export interface DataIpcHandlers {
   applyClear(input: unknown): DashboardIpcResult<null>;
   mcpPreview(input: unknown): Promise<DashboardIpcResult<McpClientConfigPlan>>;
   mcpApply(input: unknown): Promise<DashboardIpcResult<McpClientConfigResult>>;
+  setLocale(input: unknown): DashboardIpcResult<null>;
 }
 
 export { createDataIpcHandlers, registerDataIpc } from './data-ipc.js';

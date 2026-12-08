@@ -181,6 +181,8 @@ export const mcpLocalClients = new McpLocalClients({
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+/** 目前的介面語言（F7）。app ready 後由 resolveLocale 決定，T8.1 切換語言時更新。 */
+let currentLocale: Locale = settings.locale ?? 'zh-TW';
 
 /**
  * T4.1：main 的單一 event bus（ARCHITECTURE〈模組依賴方向〉）。同步狀態、每輪監控、待核准送出、send_log 都從這裡發出，
@@ -272,6 +274,12 @@ function createWindow(locale: Locale): BrowserWindow {
     }
   });
 
+  loadPage(win, locale);
+  return win;
+}
+
+/** 載入畫面；介面語言用 query 傳給 renderer（F7）。 */
+function loadPage(win: BrowserWindow, locale: Locale): void {
   const devUrl = process.env['ELECTRON_RENDERER_URL'];
   if (devUrl) {
     const url = new URL(devUrl);
@@ -280,7 +288,28 @@ function createWindow(locale: Locale): BrowserWindow {
   } else {
     void win.loadFile(join(outDir, 'renderer', 'index.html'), { query: { locale } });
   }
-  return win;
+}
+
+/**
+ * T8.1 變更介面語言（F7）：先寫入 settings（失敗時拋出，不改任何東西），再更新視窗標題、重新載入畫面、
+ * 重建系統匣選單；之後的通知與 MCP 錯誤說明也用新的語言。
+ */
+function applyLocale(locale: Locale): void {
+  const next: AppSettings = { ...settings, locale };
+  writeSettings(paths.settingsFile, next);
+  settings = next;
+  currentLocale = locale;
+  logger.info('i18n', 'locale changed', { locale });
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setTitle(t(locale, 'app.name'));
+    // IPC 回覆之後才重新載入，renderer 收得到結果。
+    const win = mainWindow;
+    setImmediate(() => { if (!win.isDestroyed()) loadPage(win, locale); });
+  }
+  if (tray) {
+    tray.setToolTip(t(locale, 'app.name'));
+    tray.setContextMenu(trayMenu(locale));
+  }
 }
 
 function showWindow(): void {
@@ -307,21 +336,23 @@ function showPendingNotification(locale: Locale, chatTitle: string): void {
 function createTray(locale: Locale): Tray {
   const trayIcon = new Tray(createTrayIcon());
   trayIcon.setToolTip(t(locale, 'app.name'));
-  trayIcon.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: t(locale, 'tray.open'), click: showWindow },
-      { type: 'separator' },
-      {
-        label: t(locale, 'tray.quit'),
-        click: () => {
-          quitting = true;
-          app.quit();
-        },
-      },
-    ]),
-  );
+  trayIcon.setContextMenu(trayMenu(locale));
   trayIcon.on('click', showWindow);
   return trayIcon;
+}
+
+function trayMenu(locale: Locale): Electron.Menu {
+  return Menu.buildFromTemplate([
+    { label: t(locale, 'tray.open'), click: showWindow },
+    { type: 'separator' },
+    {
+      label: t(locale, 'tray.quit'),
+      click: () => {
+        quitting = true;
+        app.quit();
+      },
+    },
+  ]);
 }
 
 /** 開啟 %LOCALAPPDATA%\LineBridge\linebridge.db 並執行尚未套用的 migration（F2）。失敗時只記錄錯誤碼，不記錄內容。 */
@@ -684,6 +715,8 @@ async function startMcpServer(): Promise<void> {
     guard: createPermissionGuard({ store: permissionStore, config: PERMISSION_CONFIG, resolveTarget }),
     ...(send ? { approval: send.approval } : {}),
     onDiagnostic: (code) => logger.warn('mcp', 'failed', { code }),
+    // T8.1：錯誤回應的 data.description 用目前的介面語言（F7）；message 仍是代碼（F4）。
+    describeError: (code) => t(currentLocale, `mcpError.${code}`),
   });
   // settings 是預設 port 時不指定 port，讓照搬的 start() 在 EADDRINUSE 時改用隨機 port（F4〈Transport〉、LINEJS mcpHttpPort 未設定的行為）。
   const server = new McpHttpServer(dispatcher, {
@@ -782,21 +815,23 @@ async function startMcpServer(): Promise<void> {
         preview: (client) => mcpLocalClients.previewConnect(client),
         apply: (plan) => mcpLocalClients.applyConnect(plan),
       },
+      setLocale: applyLocale,
     }, {
       onError: (code, cause) => logger.warn('data', 'failed', { code, cause }),
       onMcpConfigWritten: (client) => logger.info('mcp', 'client config written', { client }),
     }));
+    // MCP 錯誤說明會用到介面語言，所以在啟動 MCP 之前決定。
+    currentLocale = resolveLocale();
     // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。
     startMcpServer().catch((err: unknown) => {
       logger.error('mcp', 'start failed', { code: syncLogCode((err as NodeJS.ErrnoException).code, 'mcp_start_failed') });
     });
-    const locale = resolveLocale();
-    mainWindow = createWindow(locale);
+    mainWindow = createWindow(currentLocale);
     // T4.1：儀表板事件轉給視窗；視窗已關閉（destroyed）時略過。
     forwardDashboardEvents((listener) => eventBus.subscribe(listener), (channel, event) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, event);
     });
-    tray = createTray(locale);
+    tray = createTray(currentLocale);
     // T4.5：有待確認的送出時跳出 Windows 通知（F6）；按通知打開視窗。
     const notifyStore = database ? new DashboardRepository(database) : null;
     eventBus.subscribe((event) => {
@@ -807,7 +842,7 @@ async function startMcpServer(): Promise<void> {
       } catch {
         // 讀不到名稱時通知不寫聊天室名稱。
       }
-      showPendingNotification(locale, title);
+      showPendingNotification(currentLocale, title);
     });
     if (database) {
       syncStarting = startOfficialSync(database).catch((err: unknown) => {

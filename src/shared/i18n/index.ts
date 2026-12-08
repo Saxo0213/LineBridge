@@ -1,8 +1,13 @@
 import { ZH_TW } from './zh-TW.js';
 import { EN } from './en.js';
+import { JA } from './ja.js';
+import { KO } from './ko.js';
 
 export const LOCALES = ['zh-TW', 'en', 'ja', 'ko'] as const;
 export type Locale = (typeof LOCALES)[number];
+
+/** 語言選單顯示的名稱：每個語言用自己的寫法，不隨介面語言翻譯（T8.1）。 */
+export const LOCALE_NAMES: Record<Locale, string> = { 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' };
 
 export type TextKey = keyof typeof ZH_TW;
 /** zh-TW 以外的語言檔可以缺 key，缺的 key 會 fallback。 */
@@ -14,7 +19,8 @@ export type TextArgs<K extends TextKey> = [Slots<(typeof ZH_TW)[K]>] extends [ne
   ? []
   : [values: Record<Slots<(typeof ZH_TW)[K]>, string | number>];
 
-const CATALOGS: Catalogs = { 'zh-TW': ZH_TW, en: EN, ja: {}, ko: {} };
+/** 各語言的文字檔（T8.1 補齊；測試檢查 key 與 {arg} 和 zh-TW 一致）。 */
+export const CATALOGS: Catalogs = { 'zh-TW': ZH_TW, en: EN, ja: JA, ko: KO };
 
 /** 找不到文字時，依序改用 en、zh-TW（F7〈語言〉）。 */
 export function resolveText(catalogs: Catalogs, locale: Locale, key: TextKey): string {

@@ -9,8 +9,9 @@
 // - 信封檢查、各方法的回應形狀、每個方法先過速率限制、tools/call 的結果形狀：
 //   照 mcp-service.ts `handleExternalJsonRpc` 的外部路徑。LINEJS 的帳號範圍、token 稽核、工具 scope 不搬（LineBridge 沒有 token）。
 // LineBridge 新寫：錯誤回應的 message 一律是代碼（ARCHITECTURE〈錯誤代碼〉），不回自由文字，也不帶回 client 傳入的內容。
+// T8.1（F7〈範圍〉）：McpDomainError 的回應在 error.data.description 加上錯誤碼的說明文字（依介面語言）；message 與 data.code 不變。
 import type { RateLimiter } from '../system/index.js';
-import { McpDomainError, type McpTool, type McpToolDefinition } from './contracts.js';
+import { McpDomainError, type McpErrorCode, type McpTool, type McpToolDefinition } from './contracts.js';
 
 /**
  * dispatcher 的錯誤代碼（JSON-RPC error 的 message）：
@@ -78,14 +79,48 @@ export interface McpDispatcherDeps {
   approval?: McpApprovalGate;
   /** 只收到代碼，不含 request 內容。 */
   onDiagnostic?: (code: McpDispatcherErrorCode) => void;
+  /** T8.1：錯誤碼的說明文字（依介面語言，由 src/main/index.ts 傳入）；沒有傳入時不加 description。 */
+  describeError?: McpErrorDescriber;
 }
 
 export function mapErrorToJsonRpc(
   id: string | number | null,
   error: unknown,
   onDiagnostic?: (code: McpDispatcherErrorCode) => void,
+  describe?: McpErrorDescriber,
 ): { httpStatus: number; body: Record<string, unknown> } {
-  if (error instanceof McpDomainError) {
+  const mapped = error instanceof McpDomainError ? mapDomainError(id, error) : null;
+  if (mapped && error instanceof McpDomainError) return describe ? withDescription(mapped, error.code, describe) : mapped;
+  try { onDiagnostic?.('mcp_internal_error'); }
+  catch { /* Diagnostics cannot affect the response or disclose the exception. */ }
+  return {
+    httpStatus: 500,
+    body: {
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32603,
+        message: 'Internal MCP server error.',
+      },
+    },
+  };
+}
+
+/** F7〈範圍〉：錯誤碼的說明文字（依介面語言），放在 error.data.description；沒有說明或拋出時不加（T8.1，LineBridge 新增）。 */
+export type McpErrorDescriber = (code: McpErrorCode) => string | null;
+
+function withDescription(result: { httpStatus: number; body: Record<string, unknown> }, code: McpErrorCode,
+  describe: McpErrorDescriber): { httpStatus: number; body: Record<string, unknown> } {
+  let description: string | null;
+  try { description = describe(code); } catch { description = null; }
+  if (!description) return result;
+  const error = result.body['error'] as { data?: Record<string, unknown> } & Record<string, unknown>;
+  return { ...result, body: { ...result.body, error: { ...error, data: { ...error.data, description } } } };
+}
+
+/** 照搬 LINEJS 的對照表（代碼 → HTTP 狀態、JSON-RPC code）；對照表以外的代碼回 null，和 LINEJS 一樣落到 500。 */
+function mapDomainError(id: string | number | null, error: McpDomainError): { httpStatus: number; body: Record<string, unknown> } | null {
+  {
     if (error.code === 'AUTH_INVALID' || error.code === 'REVOKED' || error.code === 'EXPIRED') {
       return {
         httpStatus: 401,
@@ -137,19 +172,7 @@ export function mapErrorToJsonRpc(
       };
     }
   }
-  try { onDiagnostic?.('mcp_internal_error'); }
-  catch { /* Diagnostics cannot affect the response or disclose the exception. */ }
-  return {
-    httpStatus: 500,
-    body: {
-      jsonrpc: '2.0',
-      id,
-      error: {
-        code: -32603,
-        message: 'Internal MCP server error.',
-      },
-    },
-  };
+  return null;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -195,7 +218,7 @@ export class McpDispatcher {
           return { httpStatus: 404, body: { jsonrpc: '2.0', id, error: { code: -32601, message: 'mcp_method_not_found' } } };
       }
     } catch (error) {
-      return mapErrorToJsonRpc(id, error, this.deps.onDiagnostic);
+      return mapErrorToJsonRpc(id, error, this.deps.onDiagnostic, this.deps.describeError);
     }
   }
 

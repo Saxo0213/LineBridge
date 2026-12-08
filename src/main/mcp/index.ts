@@ -5,7 +5,7 @@ export type { McpHttpServerOptions, McpJsonRpcHandler, McpJsonRpcResponse } from
 // 工具與 dispatcher 共用的契約（contracts.ts）：工具只依賴它，不 import dispatcher。
 export { McpDomainError } from './contracts.js';
 export type { McpErrorCode, McpTool, McpToolCallContext, McpToolDefinition } from './contracts.js';
-export { McpDispatcher, MCP_DISPATCHER_ERROR_CODES, createToolRegistry, mapErrorToJsonRpc } from './dispatcher.js';
+export { McpDispatcher, MCP_DISPATCHER_ERROR_CODES, createToolRegistry, mapErrorToJsonRpc, type McpErrorDescriber } from './dispatcher.js';
 export type { McpApprovalGate, McpDispatchResult, McpDispatcherConfig, McpDispatcherDeps, McpDispatcherErrorCode,
   McpToolCallDecision, McpToolCallGuard, McpToolRegistry } from './dispatcher.js';
 // T5.5 send_to_target（F4〈工具〉〈送出規則〉）。

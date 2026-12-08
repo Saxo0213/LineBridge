@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { detectLocale, formatText, resolveText, type Catalogs } from '../../src/shared/i18n/index.js';
+import { CATALOGS, LOCALES, LOCALE_NAMES, detectLocale, formatText, resolveText, type Catalogs,
+  type TextKey } from '../../src/shared/i18n/index.js';
+import { EXPECTED_LOCALE_NAMES, EXPECTED_MCP_ERROR_KEYS } from '../fixtures/i18n.ts';
 
 // F7〈語言〉：找不到文字時，依序改用 en、再改用 zh-TW。
 describe('resolveText fallback', () => {
@@ -28,6 +30,34 @@ describe('resolveText fallback', () => {
 describe('formatText', () => {
   it('fills named slots and keeps unknown slots', () => {
     expect(formatText('{count} 則未讀，{x}', { count: 3 })).toBe('3 則未讀，{x}');
+  });
+});
+
+// T8.1：四個語言的文字表 key 相同，每個文字的 {參數} 也相同；MCP 錯誤代碼都有說明文字。
+describe('catalogs', () => {
+  const slots = (template: string | undefined): string[] => [...(template ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1] ?? '').sort();
+  const baseKeys = Object.keys(CATALOGS['zh-TW']).sort();
+
+  it.each(LOCALES)('%s has the same keys as zh-TW', (locale) => {
+    expect(Object.keys(CATALOGS[locale]).sort()).toEqual(baseKeys);
+  });
+
+  it.each(LOCALES)('%s uses the same {slots} as zh-TW in every text', (locale) => {
+    const mismatched = baseKeys.filter((key) =>
+      slots(CATALOGS[locale][key as TextKey]).join(',') !== slots(CATALOGS['zh-TW'][key as TextKey]).join(','));
+    expect(mismatched).toEqual([]);
+  });
+
+  it.each(LOCALES)('%s has no empty text', (locale) => {
+    expect(baseKeys.filter((key) => !CATALOGS[locale][key as TextKey])).toEqual([]);
+  });
+
+  it('has a description for every MCP error code', () => {
+    expect(baseKeys.filter((key) => key.startsWith('mcpError.'))).toEqual([...EXPECTED_MCP_ERROR_KEYS].sort());
+  });
+
+  it('names each locale in its own language', () => {
+    expect(LOCALE_NAMES).toEqual(EXPECTED_LOCALE_NAMES);
   });
 });
 

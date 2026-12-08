@@ -37,6 +37,9 @@ const api: LineBridgeApi = {
     preview: (client) => ipcRenderer.invoke(IPC_CHANNELS.mcpClientPreview, client),
     apply: (plan) => ipcRenderer.invoke(IPC_CHANNELS.mcpClientApply, plan),
   },
+  settings: {
+    setLocale: (input) => ipcRenderer.invoke(IPC_CHANNELS.settingsSetLocale, input),
+  },
 };
 
 contextBridge.exposeInMainWorld('lineBridge', api);

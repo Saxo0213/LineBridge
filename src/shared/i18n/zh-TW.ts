@@ -205,4 +205,21 @@ export const ZH_TW = {
   'pending.notFound': '這筆送出已經結束等待',
   'pending.expired': '已超過等待期限，沒有送出',
   'pending.failed': '沒有變更（{arg0}）',
+  // F7 介面語言切換（T8.1）。語言名稱用各語言自己的寫法（LOCALE_NAMES），不翻譯。
+  'settings.title': '介面語言',
+  'settings.language': '語言',
+  'settings.languageConfirmTitle': '變更介面語言',
+  'settings.languageConfirmBody': '介面語言從「{arg0}」改成「{arg1}」。儀表板、系統匣選單、通知與 MCP 錯誤說明都會改用新的語言，畫面會重新載入。',
+  'settings.languageFailed': '介面語言沒有變更，請稍後再試',
+  // F7〈範圍〉MCP 錯誤的說明文字（JSON-RPC error.data.description）；錯誤碼本身維持英文（T8.1）。
+  'mcpError.MCP_INVALID_ACCOUNT_SCOPE': '帳號範圍不正確。',
+  'mcpError.AUTH_INVALID': '驗證失敗。',
+  'mcpError.REVOKED': '授權已被撤銷。',
+  'mcpError.EXPIRED': '授權已過期。',
+  'mcpError.SCOPE_DENIED': '這筆資料不在可以讀取的範圍內。',
+  'mcpError.PERMISSION_DENIED': '這個聊天室的權限不允許這個操作，或使用者沒有核准。',
+  'mcpError.RATE_LIMITED': '呼叫太頻繁，請稍後再試。',
+  'mcpError.CONTROL_CHANGED': '處理期間帳號控制權改變，可以重試。',
+  'mcpError.APPROVAL_REQUIRED': '這個操作需要使用者核准。',
+  'mcpError.INVALID_INPUT': '參數不正確。',
 } as const;

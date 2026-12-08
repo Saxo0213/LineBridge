@@ -1,10 +1,12 @@
 // T3.1 dispatcher：給定 JSON-RPC request（假資料），斷言回傳的 HTTP 狀態與 JSON-RPC body。
 import { describe, expect, it } from 'vitest';
-import { createToolRegistry, McpDispatcher, McpDomainError, mapErrorToJsonRpc, type McpDispatcherErrorCode, type McpTool,
+import { createToolRegistry, McpDispatcher, McpDomainError, mapErrorToJsonRpc, type McpDispatcherErrorCode, type McpErrorDescriber, type McpTool,
   type McpToolCallGuard } from '../../src/main/mcp/index.ts';
 import { SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
-import { FAKE_ECHO_TOOL, FAKE_MCP_CONFIG, FAKE_REFUSING_TOOL, FAKE_THROWING_TOOL, RPC_BAD_ENVELOPE, RPC_INITIALIZE, RPC_INITIALIZED,
-  RPC_PING, RPC_TOOLS_LIST, RPC_UNKNOWN_METHOD, rpcToolsCall } from '../fixtures/mcp.ts';
+import { FAKE_DOMAIN_ERROR_TOOL, FAKE_ECHO_TOOL, FAKE_ERROR_DESCRIPTION, FAKE_MCP_CONFIG, FAKE_REFUSING_TOOL, FAKE_THROWING_TOOL,
+  RPC_BAD_ENVELOPE, RPC_INITIALIZE, RPC_INITIALIZED, RPC_PING, RPC_TOOLS_LIST, RPC_UNKNOWN_METHOD, expectedDescribedInvalidInput,
+  expectedInternalError, expectedUndescribedInvalidInput, rpcToolsCall } from '../fixtures/mcp.ts';
+import { fakeCodedError } from '../fixtures/errors.ts';
 
 function dispatcher(options: { tools?: McpTool[]; limit?: number; guard?: McpToolCallGuard;
   diagnostics?: McpDispatcherErrorCode[] } = {}): McpDispatcher {
@@ -151,5 +153,43 @@ describe('mapErrorToJsonRpc (LINEJS mapping)', () => {
   it('maps any other error to 500 without the error text', () => {
     expect(mapErrorToJsonRpc(1, new Error('secret detail'))).toEqual({ httpStatus: 500,
       body: { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'Internal MCP server error.' } } });
+  });
+});
+
+// T8.1：錯誤回應的 message 仍是代碼；有 describeError 時 data 多一個依介面語言產生的 description。
+describe('mapErrorToJsonRpc description (T8.1)', () => {
+  const domainError = (): McpDomainError => new McpDomainError('INVALID_INPUT', 'fake_code');
+
+  it('adds the description for a domain error', () => {
+    expect(mapErrorToJsonRpc(7, domainError(), undefined, () => FAKE_ERROR_DESCRIPTION))
+      .toEqual({ httpStatus: 400, body: expectedDescribedInvalidInput(7) });
+  });
+
+  const silentDescribers: [string, McpErrorDescriber][] = [
+    ['returns null', () => null],
+    ['returns an empty text', () => ''],
+    ['throws', () => { throw fakeCodedError(); }],
+  ];
+  it.each(silentDescribers)('keeps the response without a description when the describer %s', (_name, describer) => {
+    expect(mapErrorToJsonRpc(7, domainError(), undefined, describer)).toEqual({ httpStatus: 400, body: expectedUndescribedInvalidInput(7) });
+  });
+
+  it('does not describe an internal error', () => {
+    expect(mapErrorToJsonRpc(7, new Error('secret detail'), undefined, () => FAKE_ERROR_DESCRIPTION))
+      .toEqual({ httpStatus: 500, body: expectedInternalError(7) });
+  });
+
+  it('passes the error code to the describer through the dispatcher', async () => {
+    const asked: string[] = [];
+    const d = new McpDispatcher({
+      config: FAKE_MCP_CONFIG,
+      tools: createToolRegistry([FAKE_DOMAIN_ERROR_TOOL]),
+      rateLimiter: new SlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 }),
+      describeError: (code) => { asked.push(code); return FAKE_ERROR_DESCRIPTION; },
+    });
+    await d.handleExternalJsonRpc(RPC_INITIALIZE);
+    expect(await d.handleExternalJsonRpc(rpcToolsCall('fake_domain_error', {}, 7)))
+      .toEqual({ httpStatus: 400, body: expectedDescribedInvalidInput(7) });
+    expect(asked).toEqual(['INVALID_INPUT']);
   });
 });

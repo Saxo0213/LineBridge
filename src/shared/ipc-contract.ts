@@ -5,6 +5,7 @@
 // （LineBridge 的附件沒有手動下載）。
 import type { ChatType } from './contracts/account.js';
 import type { MessageContent, MessageKind } from './contracts/line.js';
+import type { Locale } from './i18n/index.js';
 
 export const IPC_CHANNELS = {
   viewerListConversations: 'viewer:listConversations',
@@ -30,7 +31,13 @@ export const IPC_CHANNELS = {
   dataApplyClear: 'data:applyClear',
   mcpClientPreview: 'mcpClient:preview',
   mcpClientApply: 'mcpClient:apply',
+  settingsSetLocale: 'settings:setLocale',
 } as const;
+
+/** T8.1 變更介面語言（F7〈實作〉：存在 settings，之後的畫面、系統匣、通知、MCP 錯誤說明都用新的語言）。 */
+export interface SettingsLocaleInput {
+  locale: Locale;
+}
 
 /** T4.4「清除所有資料」的預覽（F6〈變更確認〉：確認視窗列出要刪除什麼）。 */
 export interface DataClearPreview {
@@ -418,5 +425,10 @@ export interface LineBridgeApi {
     preview(client: McpClientKind): Promise<DashboardIpcResult<McpClientConfigPlan>>;
     /** 寫入設定（使用者確認後才呼叫；先備份原本的設定檔）。 */
     apply(plan: McpClientConfigPlan): Promise<DashboardIpcResult<McpClientConfigResult>>;
+  };
+  /** T8.1 介面語言（F7）。 */
+  settings: {
+    /** 變更介面語言（使用者確認後才呼叫）：存檔後重新載入畫面、更新系統匣選單。 */
+    setLocale(input: SettingsLocaleInput): Promise<DashboardIpcResult<null>>;
   };
 }
