@@ -169,7 +169,7 @@ function openAppDatabase(): DatabaseSync | null {
     logger.info('db', 'ready', { from: result.from, to: result.to, applied: result.applied.join(',') });
     return db;
   } catch (err) {
-    logger.error('db', 'open failed', { code: (err as NodeJS.ErrnoException).code ?? (err as Error).message.split(':')[0] ?? null });
+    logger.error('db', 'open failed', { code: syncLogCode((err as NodeJS.ErrnoException).code ?? (err as Error).message, 'db_open_failed') });
     db?.close();
     return null;
   }
@@ -177,7 +177,8 @@ function openAppDatabase(): DatabaseSync | null {
 
 /**
  * log 只記代碼（ARCHITECTURE〈錯誤代碼〉）：`code` 或 `code:phase:detail` 形式（大小寫英數與底線）才保留，其他（自由文字）換成 fallback。
- * 代碼清單：sync_import_failed（匯入失敗，但下層沒有給代碼）。
+ * 代碼清單：sync_import_failed（匯入失敗，但下層沒有給代碼）、sync_start_failed（同步啟動拋錯，沒有代碼）、
+ * db_open_failed（開 DB 或 migration 失敗，沒有代碼）。
  */
 function syncLogCode<T extends string | null>(message: string | null | undefined, fallback: T): string | T {
   // 小寫的元件代碼（external_monitor_*）與大寫的結果代碼（EXTERNAL_IMPORT_UNAVAILABLE）都保留；有空白或標點的自由文字不保留。
@@ -353,7 +354,7 @@ if (!app.requestSingleInstanceLock()) {
     tray = createTray(locale);
     if (database) {
       startOfficialSync(database).catch((err: unknown) => {
-        logger.error('sync', 'start failed', { code: (err as Error).message.split(':')[0]?.slice(0, 64) ?? null });
+        logger.error('sync', 'start failed', { code: syncLogCode((err as Error).message, 'sync_start_failed') });
       });
     }
   });
