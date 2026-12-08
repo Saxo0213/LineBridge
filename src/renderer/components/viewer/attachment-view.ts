@@ -14,6 +14,15 @@ export function formatAttachmentSize(bytes: number, locale: string): string {
   return `${number(bytes / (1024 * 1024), 1)} MB`;
 }
 
+/**
+ * 檔案卡片顯示的大小（LineBridge 新增，F8「檔名與大小」）。ready 的附件大小已知，0 位元組也顯示 `0 B`；
+ * 還沒取得的附件 size_bytes 是 0（未知），不顯示（M7 里程碑審查 P3）。
+ */
+export function attachmentSizeLabel(attachment: Pick<ViewerAttachment, 'status' | 'sizeBytes'>, locale: string): string | null {
+  if (attachment.status !== 'ready' && attachment.sizeBytes <= 0) return null;
+  return formatAttachmentSize(attachment.sizeBytes, locale);
+}
+
 export interface AttachmentActions {
   /** 圖片直接顯示在訊息裡（lb-attachment://），點擊放大。 */
   inlineImage: boolean;

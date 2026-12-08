@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { migrate, openDatabase, ViewerRepository, type DatabaseSync } from '../../src/main/db/index.ts';
 import { conversationPreview } from '../../src/main/db/repositories/viewer.ts';
 import { createViewerIpcHandlers } from '../../src/main/ipc/index.ts';
-import { at, ATT_QUEUED, ATT_READY, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT,
+import { ATT_QUEUED, ATT_READY, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT,
   FAKE_OTHER_SENDER, FAKE_SENDER, isoAt, seedReadFixture, seedUnicodeChat } from '../fixtures/mcp-read.ts';
+import { FAKE_EDIT_REVISED_AT, FAKE_INVALID_LIST_INPUTS, FAKE_PREVIEW_CASES, seedEditAndReply } from '../fixtures/viewer-repository.ts';
 import { FAKE_INVALID_SEARCH_INPUTS, FAKE_SEARCH_CASES, FAKE_SEARCH_IPC_CASE } from '../fixtures/viewer-search.ts';
 
 let db: DatabaseSync | null = null;
@@ -34,16 +35,8 @@ describe('ViewerRepository.listConversations', () => {
 });
 
 describe('conversationPreview', () => {
-  const base = { text: null, kind: 'text', content: null, sourceDeleted: false, postNotificationType: null, attachment: null } as const;
-  it('uses text, then the attachment label with its status, then the content and kind labels', () => {
-    expect(conversationPreview({ ...base, text: ' fake hi \u{F0001}' })).toBe('fake hi');
-    expect(conversationPreview({ ...base, kind: 'file', attachment: { kind: 'file', name: 'fake.pdf', status: 'queued' } })).toBe('fake.pdf（等待下載）');
-    expect(conversationPreview({ ...base, kind: 'file', attachment: { kind: 'file', name: null, status: 'ready' } })).toBe('檔案');
-    expect(conversationPreview({ ...base, kind: 'location', content: { format: 1, type: 'location', title: null, address: null, latitude: null, longitude: null } })).toBe('位置');
-    expect(conversationPreview({ ...base, kind: 'sticker' })).toBe('貼圖');
-    expect(conversationPreview({ ...base, text: 'fake', content: { format: 1, type: 'unsent' } })).toBe('已收回訊息');
-    expect(conversationPreview({ ...base, kind: 'event', text: 'Call History : 1 millisecs',
-      content: { format: 1, type: 'event', nativeContentType: 6, text: null, call: null } })).toBe('通話');
+  it.each(FAKE_PREVIEW_CASES)('$name', ({ input, expected }) => {
+    expect(conversationPreview(input)).toBe(expected);
   });
 });
 
@@ -77,15 +70,12 @@ describe('ViewerRepository.listMessages', () => {
 
   it('marks source-deleted rows, lists earlier edited versions, and summarizes the replied message', () => {
     const { viewer, db: opened } = setup();
-    opened.prepare(`INSERT INTO message_revisions(revision_id, message_id, text_content, reason, digest, revised_at)
-      VALUES ('r-1', 'm-d1', 'fake direct hello v1', 'edit', 'fake-digest-1', ?)`).run(at(5.5));
-    opened.prepare(`INSERT INTO messages(message_id, event_id, chat_type, chat_id, sender_id, kind, text_content, reply_to_message_id,
-      ingestion_source, occurred_at, raw) VALUES ('m-d3', 'fake-event:m-d3', 'direct', ?, ?, 'text', 'fake answer', 'm-d1', 'history', ?, '{}')`)
-      .run(FAKE_DIRECT_CHAT, FAKE_DIRECT_CHAT, at(8));
+    seedEditAndReply(opened);
     const byId = new Map(viewer.listMessages({ chatType: 'direct', chatId: FAKE_DIRECT_CHAT, cursor: null, limit: 50 }).messages
       .map((m) => [m.messageId, m]));
     expect(byId.get('m-d2')).toMatchObject({ deleted: true, deletedAtSource: true, text: 'fake source deleted' });
-    expect(byId.get('m-d1')?.edited).toEqual({ editedAt: isoAt(5.5), versions: [{ text: 'fake direct hello v1', until: isoAt(5.5) }] });
+    expect(byId.get('m-d1')?.edited).toEqual({ editedAt: isoAt(FAKE_EDIT_REVISED_AT),
+      versions: [{ text: 'fake direct hello v1', until: isoAt(FAKE_EDIT_REVISED_AT) }] });
     expect(byId.get('m-d3')).toMatchObject({ senderName: 'Fake Buddy', replyToMessageId: 'm-d1',
       replyTo: { messageId: 'm-d1', senderId: FAKE_DIRECT_CHAT, senderName: 'Fake Buddy', direction: 'inbound', preview: 'fake direct hello' } });
   });
@@ -116,10 +106,7 @@ describe('viewer IPC handlers', () => {
     const { viewer } = setup();
     const errors: Array<[string, string | null]> = [];
     const handlers = createViewerIpcHandlers(viewer, { onError: (code, cause) => errors.push([code, cause]) });
-    const invalid = [null, { chatType: 'nope', chatId: 'x', cursor: null, limit: 10 },
-      { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 0 },
-      { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 201 },
-      { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 10, extra: 1 }];
+    const invalid = FAKE_INVALID_LIST_INPUTS;
     for (const input of invalid) {
       expect(handlers.listMessages(input)).toEqual({ ok: false, code: 'viewer_invalid_input', cause: null });
     }

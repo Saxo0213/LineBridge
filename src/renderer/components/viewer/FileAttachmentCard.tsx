@@ -6,7 +6,7 @@
 // LineBridge 新增：檔案大小（F8〈訊息呈現〉「檔名與大小」）。
 import { useText } from '../../../shared/i18n/useText.js';
 import type { ViewerAttachment } from '../../../shared/ipc-contract.js';
-import { attachmentActions, formatAttachmentSize } from './attachment-view.js';
+import { attachmentActions, attachmentSizeLabel } from './attachment-view.js';
 
 export function FileAttachmentCard({ attachment, durationMs, locale, retrying, onRetry }: {
   attachment: ViewerAttachment;
@@ -19,11 +19,12 @@ export function FileAttachmentCard({ attachment, durationMs, locale, retrying, o
   const statusLabel: Record<string, string> = { queued: text('viewer.notDownloaded'), downloading: text('viewer.downloading'),
     ready: text('viewer.readyToOpen'), failed: text('viewer.downloadFailed'), expired: text('viewer.downloadRetryPeriodExpired') };
   const { canRetry } = attachmentActions(attachment);
+  const size = attachmentSizeLabel(attachment, locale);
   return <div className="file-attachment-card">
     <span className="file-attachment-icon" aria-hidden="true"><svg className="file-attachment-glyph" viewBox="0 0 24 24" width="28" height="28" focusable="false"><path fill="currentColor" d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V9h5.5L13 3.5z" /></svg></span>
     <span className="file-attachment-details">
       <strong title={attachment.name || undefined}>{attachment.kind === 'image' ? text('viewer.image') : attachment.name || text('viewer.unnamedFile')}</strong>
-      <small>{statusLabel[attachment.status] ?? text('viewer.processing')}{attachment.sizeBytes > 0 ? ` · ${formatAttachmentSize(attachment.sizeBytes, locale)}` : ''}</small>
+      <small>{statusLabel[attachment.status] ?? text('viewer.processing')}{size ? ` · ${size}` : ''}</small>
       {durationMs != null && <small>{Math.floor(durationMs / 60000)}:{String(Math.floor(durationMs / 1000) % 60).padStart(2, '0')}</small>}
     </span>
     {canRetry && <button type="button" disabled={retrying} aria-busy={retrying} onClick={onRetry}>{text('viewer.download')}</button>}

@@ -2,12 +2,12 @@
 // 斷言顯示用的輸出、跳轉方向、跳轉頁面併入時間軸的結果與 viewer:retryAttachment 的 IPC 結果。
 import { describe, expect, it } from 'vitest';
 import { createViewerIpcHandlers, type ViewerAttachmentActions } from '../../src/main/ipc/index.ts';
-import { attachmentActions, formatAttachmentSize, retryResultTextKey } from '../../src/renderer/components/viewer/attachment-view.ts';
+import { attachmentActions, attachmentSizeLabel, formatAttachmentSize, retryResultTextKey } from '../../src/renderer/components/viewer/attachment-view.ts';
 import type { ViewerRetryResult } from '../../src/shared/ipc-contract.ts';
 import { byCursorOrder, isNewerThanLoaded, mergeJumpPages } from '../../src/renderer/components/viewer/search-jump.ts';
 import { FAKE_ATTACHMENT_ACTION_CASES, FAKE_CURSOR_ORDER_EXPECTED, FAKE_CURSOR_ORDER_INPUT,FAKE_JUMP_DIRECTION_CASES, FAKE_JUMP_MERGE_CASES, FAKE_RETRY_FAILED_RESULT, FAKE_RETRY_INVALID_INPUTS, FAKE_RETRY_INVALID_RESULT, FAKE_RETRY_IPC_CASES,
   FAKE_RETRY_IPC_INPUT, FAKE_RETRY_TEXT_CASES, FAKE_RETRY_THROWN_CODE, FAKE_RETRY_UNAVAILABLE_RESULT, FAKE_SIZE_CASES,
-  FAKE_SIZE_LOCALE } from '../fixtures/viewer-attachment-view.ts';
+  FAKE_SIZE_LABEL_CASES, FAKE_SIZE_LOCALE } from '../fixtures/viewer-attachment-view.ts';
 
 /** retry 回傳固定結果的替身；其他動作不在這裡測。 */
 function actionsReturning(result: () => Promise<ViewerRetryResult>): ViewerAttachmentActions {
@@ -23,6 +23,12 @@ describe('attachmentActions', () => {
 describe('formatAttachmentSize', () => {
   it.each(FAKE_SIZE_CASES)('$bytes bytes', ({ bytes, expected }) => {
     expect(formatAttachmentSize(bytes, FAKE_SIZE_LOCALE)).toBe(expected);
+  });
+});
+
+describe('attachmentSizeLabel', () => {
+  it.each(FAKE_SIZE_LABEL_CASES)('$status $sizeBytes bytes', ({ status, sizeBytes, expected }) => {
+    expect(attachmentSizeLabel({ status, sizeBytes }, FAKE_SIZE_LOCALE)).toBe(expected);
   });
 });
 

@@ -30,6 +30,14 @@ export const FAKE_SIZE_CASES: Array<{ bytes: number; expected: string }> = [
   { bytes: 25 * 1024 * 1024 + 512 * 1024, expected: '25.5 MB' },
 ];
 
+/** 檔案卡片的大小：狀態與位元組數 → 顯示（null 是不顯示）。 */
+export const FAKE_SIZE_LABEL_CASES: Array<{ status: Status; sizeBytes: number; expected: string | null }> = [
+  { status: 'ready', sizeBytes: 0, expected: '0 B' },
+  { status: 'ready', sizeBytes: 1536, expected: '1.5 KB' },
+  { status: 'queued', sizeBytes: 0, expected: null },
+  { status: 'queued', sizeBytes: 2048, expected: '2.0 KB' },
+];
+
 /** 重新取得的結果代碼 → 說明的 key（null 是不顯示）。 */
 export const FAKE_RETRY_TEXT_CASES: Array<{ result: ViewerRetryResult; expected: string | null }> = [
   { result: 'LOCAL_CACHE_READY', expected: null },
