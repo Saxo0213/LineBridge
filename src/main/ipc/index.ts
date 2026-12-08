@@ -17,14 +17,30 @@ export interface ViewerIpcHandlers {
   listConversations(): ViewerIpcResult<ViewerConversation[]>;
   listMessages(input: unknown): ViewerIpcResult<ViewerMessagePage>;
   search(input: unknown): ViewerIpcResult<ViewerSearchResult[]>;
+  openAttachment(input: unknown): Promise<ViewerIpcResult<null>>;
+  revealAttachment(input: unknown): Promise<ViewerIpcResult<null>>;
+}
+
+/** 附件的開啟與顯示（T7.2）：由 src/main/index.ts 注入（路徑解析用 attachment-protocol.ts 的 resolveAttachmentPath，動作用 Electron shell）。 */
+export interface ViewerAttachmentActions {
+  /** attachment_id → 存放目錄內的路徑；不能用時回 null。 */
+  resolvePath(attachmentId: string): Promise<string | null>;
+  /** shell.openPath：成功回空字串，失敗回錯誤訊息（不外傳）。 */
+  open(path: string): Promise<string>;
+  /** shell.showItemInFolder。 */
+  reveal(path: string): void;
 }
 
 export interface ViewerIpcOptions {
   /** 失敗時通知組裝點記 log（只記代碼）。 */
   onError?: (code: ViewerIpcErrorCode, cause: string | null) => void;
+  /** 沒有提供時（DB 沒有開啟），開啟與顯示都回 viewer_attachment_unavailable。 */
+  attachments?: ViewerAttachmentActions;
 }
 
 export { createViewerIpcHandlers, registerViewerIpc } from './viewer-ipc.js';
+export { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, parseAttachmentUrl, resolveAttachmentPath,
+  type AttachmentFileDeps } from './attachment-protocol.js';
 
 /** 儀表板事件的訂閱函式（event bus 的 subscribe，由 src/main/index.ts 傳入）。 */
 export type DashboardEventSubscribe = (listener: (event: DashboardEvent) => void) => () => void;

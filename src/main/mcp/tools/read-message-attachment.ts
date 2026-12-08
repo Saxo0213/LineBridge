@@ -4,9 +4,7 @@
 // - 能不能讀：D:\LINEJS\apps\desktop\src\main\services\mcp-service.ts callReadMessageAttachment（getReadableMessageAttachment；
 //   不存在與看不到回同一個錯誤）。
 // - 結果：D:\LINEJS\apps\desktop\src\main\services\mcp-attachment-read.ts readMessageAttachmentForJob 的 unavailable／ready 形狀與狀態判斷。
-// - 存放路徑：D:\LINEJS\apps\desktop\src\main\services\attachment-service.ts resolveReadyPath（相對路徑檢查、realpath、不能跑出存放目錄）。
-// - 檔案驗證：D:\LINEJS\apps\desktop\src\main\services\agent-attachments.ts copyReadyFile（約第 139–160 行）的大小與 SHA-256 檢查
-//   （DB 記錄的 size_bytes 必須是非負安全整數、sha256 必須有值；讀出的位元組數與 SHA-256 必須相同，SHA-256 比對小寫）。
+// - 存放路徑與檔案驗證：src/main/attachment-file.ts（resolveReadyPath、readVerifiedFile；LINEJS 來源寫在那裡）。
 // 刪除（LineBridge 沒有）：
 // - job、job workspace、fileRead 授權、複製到 `.agent-attachments/<jobId>/`、已存在複本的重用：F4 只要求回傳本機路徑，
 //   直接回傳附件存放目錄中的檔案路徑；copyReadyFile 對複本做的檢查改成對存放的檔案本身做。
@@ -16,9 +14,7 @@
 // LineBridge：
 // - 注入的 isVisible 回 false 的聊天室（系統用來拿掉 F5 的 hidden）的附件，和不存在的附件一樣回 `read_attachment_unavailable`。
 // - `reason` 是錯誤代碼（LINEJS 是英文短句）；`relativePath` 是附件存放目錄底下的路徑。
-import { createHash } from 'node:crypto';
-import { readFile, realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { readVerifiedFile, resolveReadyPath } from '../../attachment-file.js';
 import type { AttachmentStore } from '../../db/index.js';
 import { McpReadMessageAttachmentInputSchema, type McpReadMessageAttachmentOutput } from '../../../shared/mcp-schemas.js';
 import { McpDomainError, type McpTool } from '../contracts.js';
@@ -40,31 +36,6 @@ export interface ReadMessageAttachmentDeps extends ReadToolQueryDeps {
   attachments: Pick<AttachmentStore, 'getAttachment'>;
   /** 附件存放目錄（paths.attachmentsDir），由 src/main/index.ts 傳入。 */
   attachmentsRoot: string;
-}
-
-/** attachment-service.ts resolveReadyPath：只接受 ready 的列，相對路徑不能有 `\`、`..`、空段，實際路徑必須在存放目錄內。 */
-async function resolveReadyPath(root: string, item: { status: string; relativePath: string | null }): Promise<string | null> {
-  if (item.status !== 'ready' || !item.relativePath || item.relativePath.includes('\\')
-    || item.relativePath.startsWith('/') || item.relativePath.split('/').some((part) => !part || part === '..' || part === '.')) return null;
-  const realRoot = await realpath(root);
-  const target = await realpath(resolve(realRoot, ...item.relativePath.split('/')));
-  const rel = relative(realRoot, target);
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
-  return target;
-}
-
-/**
- * agent-attachments.ts copyReadyFile 的驗證：DB 記錄的大小必須是非負安全整數且有 sha256；
- * 檔案的位元組數與 SHA-256（小寫 hex）必須和記錄相同。讀不到檔案也算驗證失敗（LINEJS 的 catch → fail）。
- */
-async function verifyStoredFile(path: string, row: { sizeBytes: number | null; sha256: string | null }): Promise<boolean> {
-  const expectedSize = Number(row.sizeBytes);
-  if (row.sizeBytes === null || !Number.isSafeInteger(expectedSize) || expectedSize < 0 || !row.sha256) return false;
-  const expectedHash = row.sha256.toLowerCase();
-  try {
-    const stored = await readFile(path);
-    return stored.byteLength === expectedSize && createHash('sha256').update(stored).digest('hex') === expectedHash;
-  } catch { return false; }
 }
 
 const STATUS_REASONS: Record<Exclude<McpReadMessageAttachmentOutput['status'], 'ready'>, ReadToolErrorCode> = {
@@ -93,7 +64,7 @@ export function createReadMessageAttachmentTool(deps: ReadMessageAttachmentDeps)
       if (known.status !== 'ready') return unavailable(STATUS_REASONS[known.status]);
       const absolutePath = await resolveReadyPath(deps.attachmentsRoot, known).catch(() => null);
       if (!absolutePath || !known.relativePath) return unavailable('read_attachment_missing');
-      if (!await verifyStoredFile(absolutePath, known)) return unavailable('read_attachment_integrity_failed');
+      if (!await readVerifiedFile(absolutePath, known)) return unavailable('read_attachment_integrity_failed');
       signal.throwIfAborted();
       const output: McpReadMessageAttachmentOutput = {
         attachmentId: known.attachmentId, name: found.name, kind: known.kind, mimeType: known.mimeType, sizeBytes: known.sizeBytes,

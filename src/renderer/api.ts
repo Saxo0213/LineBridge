@@ -29,6 +29,8 @@ export interface ViewerClient {
   listConversations(): Promise<ViewerConversation[]>;
   listMessages(input: ViewerListMessagesInput): Promise<ViewerMessagePage>;
   search(input: ViewerSearchInput): Promise<ViewerSearchResult[]>;
+  openAttachment(attachmentId: string): Promise<null>;
+  revealAttachment(attachmentId: string): Promise<null>;
 }
 
 /** dashboard IPC 回傳失敗代碼時丟出，畫面只依代碼顯示固定文字；下層代碼保留在 cause。 */
@@ -103,5 +105,7 @@ export function viewerClient(): ViewerClient {
     listConversations: () => unwrap(viewer.listConversations()),
     listMessages: (input) => unwrap(viewer.listMessages(input)),
     search: (input) => unwrap(viewer.search(input)),
+    openAttachment: (attachmentId) => unwrap(viewer.openAttachment({ attachmentId })),
+    revealAttachment: (attachmentId) => unwrap(viewer.revealAttachment({ attachmentId })),
   };
 }

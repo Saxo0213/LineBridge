@@ -7,6 +7,8 @@ const api: LineBridgeApi = {
     listConversations: () => ipcRenderer.invoke(IPC_CHANNELS.viewerListConversations),
     listMessages: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerListMessages, input),
     search: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerSearch, input),
+    openAttachment: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerOpenAttachment, input),
+    revealAttachment: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerRevealAttachment, input),
   },
   dashboard: {
     onEvent: (listener) => {

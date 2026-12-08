@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, screen, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, Notification, protocol, Tray, nativeImage, screen, shell } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,11 +8,12 @@ import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-sync.js';
-import type { DashboardSyncSnapshot } from '../shared/ipc-contract.js';
+import { ATTACHMENT_SCHEME, type DashboardSyncSnapshot } from '../shared/ipc-contract.js';
 import { AttachmentRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
   PermissionRepository, SendLogRepository, SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
-import { createDashboardIpcHandlers, createDataIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc,
-  registerDataIpc, registerViewerIpc, type DashboardStore } from './ipc/index.js';
+import { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, createDashboardIpcHandlers, createDataIpcHandlers,
+  createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerViewerIpc, resolveAttachmentPath,
+  type DashboardStore } from './ipc/index.js';
 import { createEventBus, type EventBus } from './events/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
@@ -733,12 +734,23 @@ async function startMcpServer(): Promise<void> {
 
   // T4.5：Windows 通知要有 AppUserModelID，和安裝程式建立的捷徑相同（electron-builder.yml 的 appId）。
   app.setAppUserModelId('app.linebridge');
+  // T7.2：lb-attachment:// 要在 ready 之前登記權限（LINEJS main.ts 相同）。
+  protocol.registerSchemesAsPrivileged([{ scheme: ATTACHMENT_SCHEME, privileges: ATTACHMENT_SCHEME_PRIVILEGES }]);
   void app.whenReady().then(() => {
     logger.info('app', 'started', { version: app.getVersion() });
     database = openAppDatabase();
-    // F8 檢視器（唯讀）：視窗載入前註冊。DB 開啟失敗時回空結果。
+    // F8 檢視器（唯讀）：視窗載入前註冊。DB 開啟失敗時回空結果；附件的圖片、開啟、在資料夾中顯示都回「無法取得」。
+    const attachmentFiles = database ? { attachments: new AttachmentRepository(database), attachmentsRoot: paths.attachmentsDir } : null;
+    protocol.handle(ATTACHMENT_SCHEME, attachmentFiles
+      ? createAttachmentProtocolHandler(attachmentFiles)
+      : () => Promise.resolve(new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })));
     registerViewerIpc(ipcMain, createViewerIpcHandlers(database ? new ViewerRepository(database) : null, {
       onError: (code, cause) => logger.warn('viewer', 'failed', { code, cause }),
+      ...(attachmentFiles ? { attachments: {
+        resolvePath: (attachmentId: string) => resolveAttachmentPath(attachmentFiles, attachmentId),
+        open: (path: string) => shell.openPath(path),
+        reveal: (path: string) => shell.showItemInFolder(path),
+      } } : {}),
     }));
     // T4.2、T4.3 儀表板：聊天室列表、待核准清單、權限變更（預覽與執行兩步）、同步狀態、送出紀錄、全域停送開關。
     // 權限與停送開關寫入後，MCP 下一次呼叫就讀到新的值。
