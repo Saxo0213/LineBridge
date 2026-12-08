@@ -174,6 +174,17 @@ describe('createChatWindowFinder with message content (F3 同名聊天室)', () 
       .toEqual({ ok: false, code: 'chat_window_verify_failed', cause: 'uia_message_list_not_found' });
   });
 
+  it('reports another same-name chat being open when the preexisting chat fails verification', async () => {
+    const preexisting: UiaResponse = { ok: false, code: 'uia_open_title_preexisting', version: MEASURED_VERSION, window: 'main' };
+    const other = tableClient({ find_chat: twins, open_chat: preexisting, read_messages: messages([`${NAME}, fake bye, 上午 7:00`]) });
+    expect(await createChatWindowFinder(other, CONFIG).find(NAME, signal, expectation))
+      .toEqual({ ok: false, code: 'chat_window_same_name_open', cause: 'uia_open_title_preexisting', lineVersion: MEASURED_VERSION });
+    const target = tableClient({ find_chat: twins, open_chat: preexisting, read_messages: messages([`${NAME}, fake hello, 上午 7:26`]) });
+    expect(await createChatWindowFinder(target, CONFIG).find(NAME, signal, expectation)).toEqual({
+      ok: true, title: NAME, window: 'main', alreadyOpen: true, titleMatch: null, chatKind: null, contentVerified: true, lineVersion: MEASURED_VERSION,
+    });
+  });
+
   it('checks content even for a single listed candidate when the DB has other same-name chats', async () => {
     const single: UiaResponse = { ok: true, version: MEASURED_VERSION, candidates: [item(1, 'fake bye')] };
     const client = tableClient({ find_chat: single });

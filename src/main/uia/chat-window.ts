@@ -10,7 +10,8 @@
 // - 只有一個但名稱不確定 → 拒絕（不能確定就是這個聊天室）。
 // - 開啟後無法用標題分辨兩個同名聊天室（T5.1 實測：兩個同名 1:1、兩個同名群組的標題都相同），所以同名一定在開啟前決定。
 // - open_chat 回 uia_open_title_preexisting（開啟前已有標題相符的聊天室開著）：清單中只有這一個候選，相符的開著的聊天室就是它，
-//   視為已開啟（alreadyOpen）。用訊息內容確認時，已開著的那一個一樣要通過開啟後的比對。
+//   視為已開啟（alreadyOpen）。用訊息內容確認時，已開著的那一個一樣要通過開啟後的比對；不通過就是另一個同名聊天室開著
+//   （chat_window_same_name_open）。
 // - 用訊息內容確認：DB 有其他同名聊天室時，即使清單只列出一個候選也要比對（清單可能少列，例如從聊天列表刪除的聊天室）。
 // 回傳的 candidates 不含清單項目原始 Name（含預覽，可能屬於 hidden 聊天室；F3〈同名聊天室〉第 4 項）。
 import { decideByContent, verifyMessages, type ChatContentExpectation, type ChatContentFormat } from './chat-content.js';
@@ -24,12 +25,14 @@ import type { UiaClient, UiaResponse } from './uia-client.js';
  * - `chat_window_content_unverifiable`：要用訊息內容確認，但目標聊天室最新一則一般訊息不是純文字（回傳 candidates）。
  * - `chat_window_content_mismatch`：預覽比對不是剛好一個候選相符，或相符的候選也符合其他同名聊天室（回傳 candidates）。
  * - `chat_window_verify_failed`：開啟後訊息清單沒有任何一則和目標聊天室的訊息相符；聊天室已開啟，但不能當成目標聊天室（cause：read_messages 失敗時的代碼）。
+ * - `chat_window_same_name_open`：要用訊息內容確認，open_chat 因已有標題相符的聊天室開著而沒有點開候選，而開著的那個比對失敗：
+ *   它是另一個同名聊天室（cause：uia_open_title_preexisting）。使用者先在 LINE 切到別的聊天室再試。
  * - `chat_window_find_failed`：find_chat 失敗（cause：例如 uia_version_unsupported、uia_filter_switch_failed、uia_client_timeout）。
  * - `chat_window_open_failed`：open_chat 失敗（cause：例如 uia_candidate_changed、uia_open_title_mismatch、uia_chat_kind_mismatch）。
  * - `chat_window_bad_response`：LineUia 的成功回應缺少必要欄位。
  */
 export const CHAT_WINDOW_ERROR_CODES = ['chat_window_not_found', 'chat_window_ambiguous', 'chat_window_name_uncertain',
-  'chat_window_content_unverifiable', 'chat_window_content_mismatch', 'chat_window_verify_failed',
+  'chat_window_content_unverifiable', 'chat_window_content_mismatch', 'chat_window_verify_failed', 'chat_window_same_name_open',
   'chat_window_find_failed', 'chat_window_open_failed', 'chat_window_bad_response'] as const;
 export type ChatWindowErrorCode = typeof CHAT_WINDOW_ERROR_CODES[number];
 
@@ -202,7 +205,10 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       if (!read.ok) return failed('chat_window_verify_failed', read);
       const names = Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
       if (!names) return failed('chat_window_bad_response', read);
-      if (!verifyMessages(names, expectation.recent, config.format)) return failed('chat_window_verify_failed', read);
+      if (!verifyMessages(names, expectation.recent, config.format)) {
+        // 沒有點開候選（已有同名的開著），開著的又不是目標：是另一個同名聊天室（F3〈同名聊天室〉第 3 項）。
+        return result.alreadyOpen ? failed('chat_window_same_name_open', opened) : failed('chat_window_verify_failed', read);
+      }
       return result;
     },
   };
