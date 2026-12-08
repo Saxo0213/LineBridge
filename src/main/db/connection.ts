@@ -13,6 +13,11 @@ export function openDatabase(file: string): DatabaseSync {
   return db;
 }
 
+/** 唯讀開啟（T2.6 驗收腳本）：不改 PRAGMA、不寫入；App 執行中（WAL）也能讀。 */
+export function openDatabaseReadOnly(file: string): DatabaseSync {
+  return new DatabaseSync(file, { readOnly: true, readBigInts: true });
+}
+
 export interface TransactionOptions {
   /** 在這次 transaction 內延後 FK 檢查到 COMMIT（PRAGMA defer_foreign_keys，只在當次 transaction 有效）。 */
   deferForeignKeys?: boolean;

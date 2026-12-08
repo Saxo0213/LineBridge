@@ -1,5 +1,7 @@
 // db 模組對外的介面（ARCHITECTURE〈模組依賴方向〉：使用的一方只 import 這個檔案）。
-export { openDatabase, transaction } from './connection.js';
+export { openDatabase, openDatabaseReadOnly, transaction } from './connection.js';
+export { inspectMessage } from './repositories/message-inspect.js';
+export type { MessageInspection } from './repositories/message-inspect.js';
 export { migrate } from './migrate.js';
 export type { DatabaseSync } from './sqlite.js';
 export { ExternalMonitorRepository } from './repositories/external-monitor.js';

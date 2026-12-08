@@ -20,6 +20,7 @@
     "build:native": "powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1 && node native/build-reader.mjs",
     "package": "npm run build:native && electron-vite build && electron-builder --win zip --x64",
     "verify:sqlite": "electron scripts/verify-sqlite.ts",
+    "inspect:message": "node scripts/run-ts.mjs scripts/inspect-message.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run"
