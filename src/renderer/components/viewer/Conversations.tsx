@@ -13,7 +13,7 @@
 //   改成選中的聊天室定期分頁重讀全部已載入的訊息，收回、編輯、reaction、附件狀態的變更都會反映。
 // 版面、class 名稱、泡泡分組（run）、日期分隔、收回／刪除／編輯標示、系統事件與內容卡片的判斷照搬。
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { VIEWER_PAGE_LIMIT_MAX, type ViewerConversation, type ViewerMessage } from '../../../shared/ipc-contract.js';
+import { VIEWER_PAGE_LIMIT_MAX, type ViewerConversation, type ViewerMessage, type ViewerSearchResult } from '../../../shared/ipc-contract.js';
 import { rendererLocale, useText } from '../../../shared/i18n/useText.js';
 import { viewerClient } from '../../api.js';
 import { AvatarPlaceholder, AvatarWithTypeBadge } from './Avatar.js';
@@ -22,6 +22,7 @@ import { ChatSearch } from './ChatSearch.js';
 import { FileAttachmentCard } from './FileAttachmentCard.js';
 import { ImageLightbox } from './ImageLightbox.js';
 import { LineMediaImage } from './LineMediaImage.js';
+import { isNewerThanLoaded } from './search-jump.js';
 import { MessageReactions } from './MessageReactions.js';
 import { renderMessageText } from './MessageText.js';
 import {
@@ -282,28 +283,50 @@ export function Conversations() {
     return () => clearTimeout(timer);
   }, [highlighted]);
 
-  /** 搜尋結果：已載入就直接捲過去；否則往前分頁載入，直到找到或到達 JUMP_MAX_PAGES。 */
-  async function jumpToMessage(messageId: string): Promise<void> {
+  /**
+   * 搜尋結果：已載入就直接捲過去。否則依結果的時間決定方向（審查 T7.3 第 1 輪 P2）：
+   * - 比已載入最新的一則還新（定期重讀還沒讀到）：從最新一頁往回讀，讀到目標或已載入最新的那一則為止，用 mergeRefreshed 併入。
+   * - 其他：從 cursor 往前分頁載入。
+   * 最多 JUMP_MAX_PAGES 頁；每讀完一頁都重新確認目標是不是已經被定期重讀載入。
+   */
+  async function jumpToMessage(result: ViewerSearchResult): Promise<void> {
     const target = conversation;
+    const messageId = result.messageId;
     if (!target || jumping.current) return;
-    if (messagesRef.current.some((item) => item.messageId === messageId)) { revealMessage(messageId); return; }
+    setNotice(null);
+    const loaded = (): boolean => messagesRef.current.some((item) => item.messageId === messageId);
+    if (loaded()) { revealMessage(messageId); return; }
     const generation = requestGeneration.current;
+    const newest = messagesRef.current.at(-1);
+    const newer = isNewerThanLoaded(result, newest);
     jumping.current = true;
     try {
-      let pageCursor = cursorRef.current;
+      let pageCursor = newer ? null : cursorRef.current;
       const collected: ViewerMessage[] = [];
       let found = false;
-      for (let pageIndex = 0; pageIndex < JUMP_MAX_PAGES && pageCursor && !found; pageIndex += 1) {
-        const page = await api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: pageCursor, limit: PAGE_SIZE });
+      let alreadyLoaded = false;
+      for (let pageIndex = 0; pageIndex < JUMP_MAX_PAGES && (newer || pageCursor) && !found; pageIndex += 1) {
+        const page = await api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: pageCursor,
+          limit: newer ? VIEWER_PAGE_LIMIT_MAX : PAGE_SIZE });
         if (generation !== requestGeneration.current) return;
+        if (loaded()) { alreadyLoaded = true; break; }
         collected.push(...page.messages);
         pageCursor = page.olderCursor;
         found = page.messages.some((item) => item.messageId === messageId);
+        // 往回讀到已載入最新的那一則：再往前的已經在畫面上。
+        if (newer && (!pageCursor || (newest && page.messages.some((item) => item.messageId === newest.messageId)))) break;
       }
+      if (alreadyLoaded) { revealMessage(messageId); return; }
       if (collected.length > 0) {
         if (found) jumpTarget.current = messageId;
-        setMessages((current) => chronological([...collected.filter((item) => !current.some((existing) => existing.messageId === item.messageId)), ...current]));
-        setCursor(pageCursor);
+        if (newer) {
+          // 原本沒有訊息：讀到的就是最新的幾頁，cursor 從最後一頁接下去。
+          if (!newest) setCursor(pageCursor);
+          setMessages((current) => mergeRefreshed(current, collected));
+        } else {
+          setMessages((current) => chronological([...collected.filter((item) => !current.some((existing) => existing.messageId === item.messageId)), ...current]));
+          setCursor(pageCursor);
+        }
       }
       if (!found) setNotice(text('viewer.searchMessageNotLoaded'));
     } catch {
@@ -414,7 +437,7 @@ export function Conversations() {
         <header className="chat-header line-chat-header"><div className="chat-title-wrap">
           <AvatarWithTypeBadge chatType={conversation.chatType}><AvatarPlaceholder kind={conversation.chatType === 'direct' ? 'person' : 'group'} className="chat-conversation-avatar" /></AvatarWithTypeBadge>
           <h2>{conversation.title || conversationFallbackTitle(text, conversation.chatType)}</h2></div></header>
-        <ChatSearch api={api} chatType={conversation.chatType} chatId={conversation.chatId} locale={locale} onPick={(messageId) => void jumpToMessage(messageId)} />
+        <ChatSearch api={api} chatType={conversation.chatType} chatId={conversation.chatId} locale={locale} onPick={(result) => void jumpToMessage(result)} />
         {notice && <p className="viewer-notice" role="status">{notice}<button type="button" className="viewer-notice-close" aria-label={text('viewer.close')} onClick={() => setNotice(null)}>×</button></p>}
         <div className="timeline-frame">
         <div className="timeline" id="timeline" tabIndex={-1} ref={timeline} onScroll={(event) => {

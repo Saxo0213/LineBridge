@@ -41,6 +41,17 @@ export const FAKE_RETRY_TEXT_CASES: Array<{ result: ViewerRetryResult; expected:
   { result: null, expected: 'viewer.unableToDownloadAttachmentTryAgainLater' },
 ];
 
+/** 搜尋結果跳轉：結果與已載入最新一則 → 是否要從最新一頁往回讀。 */
+const NEWEST = { occurredAt: '2026-01-01T00:05:00.000Z', messageId: 'm-5' } as const;
+export const FAKE_JUMP_DIRECTION_CASES: Array<{ name: string; result: { occurredAt: string; messageId: string };
+  newest: { occurredAt: string; messageId: string } | undefined; expected: boolean }> = [
+  { name: 'nothing loaded', result: { occurredAt: '2026-01-01T00:01:00.000Z', messageId: 'm-1' }, newest: undefined, expected: true },
+  { name: 'later time', result: { occurredAt: '2026-01-01T00:06:00.000Z', messageId: 'm-0' }, newest: NEWEST, expected: true },
+  { name: 'same time, larger id', result: { occurredAt: NEWEST.occurredAt, messageId: 'm-6' }, newest: NEWEST, expected: true },
+  { name: 'same time, smaller id', result: { occurredAt: NEWEST.occurredAt, messageId: 'm-4' }, newest: NEWEST, expected: false },
+  { name: 'earlier time', result: { occurredAt: '2026-01-01T00:04:00.000Z', messageId: 'm-9' }, newest: NEWEST, expected: false },
+];
+
 /** viewer:retryAttachment：collector 回傳的結果 → IPC 結果。 */
 export const FAKE_RETRY_IPC_INPUT = { attachmentId: ATT_QUEUED } as const;
 export const FAKE_RETRY_IPC_CASES: Array<{ collected: ViewerRetryResult; expected: unknown }> = [

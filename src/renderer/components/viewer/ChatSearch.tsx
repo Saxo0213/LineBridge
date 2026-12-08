@@ -15,7 +15,8 @@ export function ChatSearch({ api, chatType, chatId, locale, onPick }: {
   chatType: ChatType;
   chatId: string;
   locale: string;
-  onPick(messageId: string): void;
+  /** 點結果：呼叫端依結果的時間決定往新或往舊載入。 */
+  onPick(result: ViewerSearchResult): void;
 }) {
   const text = useText();
   const [query, setQuery] = useState('');
@@ -54,7 +55,7 @@ export function ChatSearch({ api, chatType, chatId, locale, onPick }: {
     {results !== null && <div className="chat-search-results">
       <p className="chat-search-status" role="status">{results.length > 0 ? text('viewer.searchResultsArg0', { arg0: results.length }) : text('viewer.searchNoResults')}</p>
       {results.length > 0 && <ul>{results.map((item) => <li key={item.messageId}>
-        <button type="button" className="chat-search-result" onClick={() => onPick(item.messageId)}>
+        <button type="button" className="chat-search-result" onClick={() => onPick(item)}>
           <span className="chat-search-result-meta"><strong>{item.direction === 'outbound' ? text('viewer.me') : item.senderName ?? text('viewer.otherPerson')}</strong>
             <time dateTime={item.occurredAt}>{new Date(item.occurredAt).toLocaleDateString(locale)} {formatMessageTime(item.occurredAt, locale)}</time></span>
           <span className="chat-search-result-text">{item.text ?? text('viewer.messageContent')}</span>
