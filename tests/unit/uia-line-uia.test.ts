@@ -260,19 +260,39 @@ describe('send result decision for one poll of the input box and the message lis
   const base = { command: 'decide_send_result', version: MEASURED_VERSION, text, beforeCount: 3, beforeLast: 'Fake Person A, 早安, 上午 9:00' };
   const poll = (fields: object) => ({ ...base, ...fields });
 
-  it('reports sent when the input is empty and the new last item is this text sent by me', () => {
+  /** 送鍵前的最後一項移到倒數第二項（在最後新增了一項）。 */
+  const appended = { afterPrev: base.beforeLast };
+
+  it('reports sent when the input is empty and my text was appended as the last item', () => {
     const responses = pure([
-      poll({ value: '', afterCount: 4, afterLast: `${text}, 上午 9:01`, timedOut: false }),
-      poll({ value: '', afterCount: 3, afterLast: `${text}, 上午 9:01, 已讀`, timedOut: false }),
+      poll({ value: '', afterCount: 4, ...appended, afterLast: `${text}, 上午 9:01`, timedOut: false }),
+      poll({ value: '', afterCount: 3, ...appended, afterLast: `${text}, 下午 12:01, 已讀`, timedOut: false }),
+      poll({ value: '', beforeCount: 0, beforeLast: null, afterCount: 1, afterPrev: null, afterLast: `${text}, 上午 9:01`, timedOut: false }),
     ]);
-    expect(responses).toEqual([{ ok: true, result: 'sent' }, { ok: true, result: 'sent' }]);
+    expect(responses).toEqual(Array.from({ length: 3 }, () => ({ ok: true, result: 'sent' })));
+  });
+
+  it('does not take an incoming message that starts with the text as mine', () => {
+    const responses = pure([
+      poll({ text: 'Fake Sender', value: '', afterCount: 4, ...appended, afterLast: 'Fake Sender, Incoming message, 上午 9:01', timedOut: true }),
+      poll({ value: '', afterCount: 4, ...appended, afterLast: `${text}, 不是時間`, timedOut: true }),
+    ]);
+    expect(responses).toEqual([{ ok: true, result: 'unknown' }, { ok: true, result: 'unknown' }]);
+  });
+
+  it('does not take a shrunk or scrolled list as a new item', () => {
+    const responses = pure([
+      poll({ value: '', afterCount: 2, afterPrev: 'Fake Person A, 更早, 上午 8:00', afterLast: `${text}, 上午 8:30`, timedOut: true }),
+      poll({ value: '', afterCount: 3, afterPrev: 'Fake Person A, 更早, 上午 8:00', afterLast: `${text}, 上午 8:30`, timedOut: true }),
+    ]);
+    expect(responses).toEqual([{ ok: true, result: 'unknown' }, { ok: true, result: 'unknown' }]);
   });
 
   it('keeps polling before the time limit while the result is not clear', () => {
     const responses = pure([
       poll({ value: text, afterCount: 3, afterLast: base.beforeLast, timedOut: false }),
       poll({ value: '', afterCount: 3, afterLast: base.beforeLast, timedOut: false }),
-      poll({ value: '', afterCount: 4, afterLast: 'Fake Person A, 另一則, 上午 9:01', timedOut: false }),
+      poll({ value: '', afterCount: 4, ...appended, afterLast: 'Fake Person A, 另一則, 上午 9:01', timedOut: false }),
       poll({ value: null, afterCount: null, afterLast: null, timedOut: false }),
     ]);
     expect(responses).toEqual(Array.from({ length: 4 }, () => ({ ok: true, result: null })));
@@ -285,9 +305,9 @@ describe('send result decision for one poll of the input box and the message lis
   it('reports unknown at the time limit for any other state, and never sent when the list did not change', () => {
     const responses = pure([
       poll({ value: '', afterCount: 3, afterLast: base.beforeLast, timedOut: true }),
-      poll({ value: 'someone typed', afterCount: 4, afterLast: `${text}, 上午 9:01`, timedOut: true }),
+      poll({ value: 'someone typed', afterCount: 4, ...appended, afterLast: `${text}, 上午 9:01`, timedOut: true }),
       poll({ value: null, afterCount: null, afterLast: null, timedOut: true }),
-      poll({ value: '', afterCount: 3, beforeLast: `${text}, 上午 9:01`, afterLast: `${text}, 上午 9:01`, timedOut: true }),
+      poll({ value: '', afterCount: 3, beforeLast: `${text}, 上午 9:01`, afterPrev: `${text}, 上午 9:01`, afterLast: `${text}, 上午 9:01`, timedOut: true }),
     ]);
     expect(responses).toEqual(Array.from({ length: 4 }, () => ({ ok: true, result: 'unknown' })));
   });

@@ -19,12 +19,14 @@
 //   T5.3（F3〈元件拆分〉，每個指令是一個元件的一步，彼此不互相呼叫；都先做同一個「定位」：標題相符的已開聊天室剛好一個
 //   （DecideOpened 的規則），在主視窗時要在「聊天」分頁，它所在的視窗裡標題列剛好一個、輸入框剛好一個而且有 ValuePattern）：
 //   check_state {title}                          狀態檢查：輸入框是空的（有草稿就拒絕，不動草稿）；回傳 inputFocused。不改變畫面
-//   set_text {title, text, timeoutMs?, pollMs?}  文字輸入：輸入框是空的才 SetValue，等 Value 等於 text；不相等就清空並回 uia_text_mismatch
-//   send_enter {title, text}                     送出動作：輸入框 Value 等於 text、鍵盤焦點在輸入框（不在就 SetFocus 後等）才把
-//                                                VK_RETURN 用 PostMessage 送到該視窗的頂層 hwnd；回傳送鍵前訊息清單的項目數與最後一項 Name
-//   check_result {title, text, beforeCount, beforeLast, timeoutMs?, pollMs?}
+//   set_text {title, text, timeoutMs?, pollMs?}  文字輸入：輸入框是空的才 SetValue，等 Value 等於 text；不相等回 uia_text_mismatch
+//                                                （內容還是 text 才清空，別的內容不動）
+//   send_enter {title, text}                     送出動作：輸入框 Value 等於 text、鍵盤焦點在輸入框（不在就 SetFocus 後等），
+//                                                重新定位確認還是同一個視窗與輸入框，才把 VK_RETURN 用 PostMessage 送到該視窗的頂層 hwnd；
+//                                                回傳送鍵前訊息清單的項目數與最後一項 Name
+//   check_result {title, text, beforeCount, beforeLast, timeoutMs?, pollMs?, settleMs?}
 //                                                結果檢查：輪詢輸入框與訊息清單 → sent、failed（時限內 Value 還是 text：清空輸入框，
-//                                                不讓遲到的 Enter 送出）、unknown。不重試
+//                                                等 settleMs 後清單沒有變化才算）、unknown。不重試
 //   text 只收一行（不含控制字元）：多行與 Tab 沒有實測。
 // --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
@@ -91,6 +93,7 @@ internal static class LineUia {
     "uia_send_input_mismatch",      // send_enter：輸入框 Value 不等於 text，不送鍵
     "uia_send_focus_failed",        // send_enter：鍵盤焦點不在輸入框，SetFocus 後也沒有移過去，不送鍵
     "uia_send_window_invalid",      // send_enter：讀不到該視窗的頂層 hwnd，或 hwnd 不屬於 LINE 程序，不送鍵
+    "uia_send_target_changed",      // send_enter：等焦點後重新定位，已經不是同一個視窗或同一個輸入框，不送鍵
     "uia_send_post_failed",         // send_enter：PostMessage WM_KEYDOWN 失敗（沒有送出按鍵）
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
@@ -139,6 +142,8 @@ internal static class LineUia {
     public string Separator;
     public Regex UnreadCount;    // 第 1 組是數字
     public Regex MemberCount;    // 第 1 組是數字，例如 ^(\d+)人$
+    public Regex TimeLabel;      // T5.3：訊息項目 Name 的時間欄（自己傳的訊息「內容, 時間[, 已讀]」）
+    public Regex ReadLabel;      // T5.3：訊息項目 Name 的已讀欄
   }
 
   internal sealed class Profile {
@@ -211,6 +216,8 @@ internal static class LineUia {
         p.Format.Separator = Str(f, "separator");
         p.Format.UnreadCount = CountRx(Str(f, "unreadCount"));
         p.Format.MemberCount = CountRx(Str(f, "memberCount"));
+        p.Format.TimeLabel = Rx(Str(f, "timeLabel"));
+        p.Format.ReadLabel = Rx(Str(f, "readLabel"));
         object[] checkpoints = Arr(v, "checkpoints");
         if (checkpoints.Length == 0) throw Invalid();
         foreach (object item in checkpoints) {
@@ -533,12 +540,13 @@ internal static class LineUia {
       object rawAfter;
       int? afterCount = null;
       if (request.TryGetValue("afterCount", out rawAfter) && rawAfter != null) afterCount = RequireInt(request, "afterCount", 0, MaxListIndex);
+      string afterPrev = OptionalText(request, "afterPrev");
       string afterLast = OptionalText(request, "afterLast");
       object rawTimedOut;
       if (!request.TryGetValue("timedOut", out rawTimedOut) || !(rawTimedOut is bool)) throw new UiaFailure("uia_argument_invalid").With("argument", "timedOut");
       Profile p = RequireProfile(whitelist, version);
       Dictionary<string, object> r = Ok();
-      r["result"] = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterLast, (bool)rawTimedOut, p.Format.Separator);
+      r["result"] = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterPrev, afterLast, (bool)rawTimedOut, p.Format);
       return r;
     }
     if (command == "chat_kind") {
@@ -581,7 +589,7 @@ internal static class LineUia {
         && command != "check_state" && command != "set_text" && command != "send_enter" && command != "check_result") throw new UiaFailure("uia_command_unknown");
     // 先檢查參數，參數不對就不碰 LINE。
     string title = null, itemName = null, text = null, beforeLast = null;
-    int index = 0, timeoutMs = 0, pollMs = 0, count = 0, beforeCount = 0;
+    int index = 0, timeoutMs = 0, pollMs = 0, count = 0, beforeCount = 0, settleMs = 0;
     if (command == "check_state" || command == "set_text" || command == "send_enter" || command == "check_result") {
       title = RequireString(request, "title", MaxNameChars);
     }
@@ -595,6 +603,7 @@ internal static class LineUia {
       beforeLast = OptionalText(request, "beforeLast");
       timeoutMs = OptionalInt(request, "timeoutMs", 500, 30000, 5000);
       pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
+      settleMs = OptionalInt(request, "settleMs", 500, 10000, 1500);
     }
     if (command == "find_chat" || command == "open_chat") {
       title = RequireString(request, "title", MaxNameChars);
@@ -629,7 +638,7 @@ internal static class LineUia {
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
       if (command == "set_text") return SetText(profile, scene, title, text, timeoutMs, pollMs, line.Version);
       if (command == "send_enter") return SendEnter(profile, scene, line, title, text);
-      if (command == "check_result") return CheckResult(profile, line, title, text, beforeCount, beforeLast, timeoutMs, pollMs);
+      if (command == "check_result") return CheckResult(profile, line, title, text, beforeCount, beforeLast, timeoutMs, pollMs, settleMs);
       return CurrentTitle(profile, scene, line.Version);
     } catch (UiaFailure f) {
       if (!f.Extra.ContainsKey("version")) f.Extra["version"] = line.Version;
@@ -1213,32 +1222,55 @@ internal static class LineUia {
     return t.Value.Current.Value ?? "";
   }
 
-  // 該視窗訊息清單的項目數與最後一項的 Name（清單是空的時為 null）。訊息清單要剛好一個。
-  static int MessageSnapshot(Profile profile, WindowTree tree, out string last) {
+  // 該視窗訊息清單的項目數、最後一項與倒數第二項的 Name（沒有時為 null）。訊息清單要剛好一個。
+  static int MessageSnapshot(Profile profile, WindowTree tree, out string prev, out string last) {
     List<Node> lists = tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.MessageList, n); });
     if (lists.Count != 1) throw new UiaFailure("uia_message_list_not_found").With("matched", lists.Count);
     var items = new List<Node>();
     foreach (Node child in lists[0].Children) if (Matches(profile.MessageItem, child)) items.Add(child);
     last = items.Count == 0 ? null : LiveName(items[items.Count - 1]);
+    prev = items.Count < 2 ? null : LiveName(items[items.Count - 2]);
     return items.Count;
   }
 
   /// <summary>
-  /// 結果檢查一輪的判斷（純函式）。value＝輸入框 Value（讀不到為 null）；afterCount／afterLast＝訊息清單（afterCount 讀不到為 null）。
-  /// 回傳 sent、failed、unknown；null＝下一輪再讀。
-  /// - sent：輸入框是空的，訊息清單有變化（項目數增加或最後一項 Name 改變），而且最後一項是自己傳的這段文字
-  ///   （Name 以「text + 分隔字串」開頭，F3〈同名聊天室〉第 3 項的自己傳的格式；LINE 去掉頭尾空白時也接受）。
-  /// - failed：時限到了，輸入框還是 text（Enter 沒有作用）。
-  /// - unknown：時限到了，其他情況（輸入框空了但清單看不出是這則、輸入框是別的文字、讀不到）。不重試。
+  /// 訊息清單是否在最後「新增」了一項（純函式）：項目數沒有變少；送鍵前的最後一項現在是倒數第二項（往前移了一格）；
+  /// 而且項目數增加，或最後一項和送鍵前不同（清單項目數有上限時，新增一項後數量不變）。
+  /// 捲動或虛擬化換掉清單內容時，送鍵前的最後一項不會剛好在倒數第二項，不算新增（第 1 輪審查 P1-3）。
   /// </summary>
-  internal static string DecideSendResult(string value, string text, int beforeCount, string beforeLast, int? afterCount, string afterLast,
-      bool timedOut, string separator) {
-    if (value != null && afterCount.HasValue && value.Length == 0 && afterLast != null) {
-      bool changed = afterCount.Value > beforeCount || !String.Equals(afterLast, beforeLast, StringComparison.Ordinal);
-      bool mine = afterLast.StartsWith(text + separator, StringComparison.Ordinal)
-        || afterLast.StartsWith(text.Trim() + separator, StringComparison.Ordinal);
-      if (changed && mine) return "sent";
+  internal static bool Appended(int beforeCount, string beforeLast, int afterCount, string afterPrev, string afterLast) {
+    if (afterLast == null || afterCount < beforeCount) return false;
+    if (!String.Equals(afterPrev, beforeLast, StringComparison.Ordinal)) return false;
+    return afterCount > beforeCount || !String.Equals(afterLast, beforeLast, StringComparison.Ordinal);
+  }
+
+  /// <summary>
+  /// 訊息項目 Name 是不是自己傳的這段文字（純函式）：完整等於「text, 時間」或「text, 時間, 已讀」（F3〈同名聊天室〉第 3 項的自己傳的格式；
+  /// 時間欄、已讀欄的格式在白名單 nameFormat）。對方傳的是「寄件者, 內容, 時間」，多一欄，所以不會相符（第 1 輪審查 P1-2）；
+  /// 唯一的例外是 text 本身就是「寄件者, 內容」的樣子，F3 已寫明。LINE 去掉頭尾空白時也接受。
+  /// </summary>
+  internal static bool IsOwnMessage(string name, string text, NameFormat format) {
+    foreach (string body in new string[] { text, text.Trim() }) {
+      string prefix = body + format.Separator;
+      if (body.Length == 0 || !name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+      string[] fields = name.Substring(prefix.Length).Split(new string[] { format.Separator }, StringSplitOptions.None);
+      if (fields.Length == 1 && format.TimeLabel.IsMatch(fields[0])) return true;
+      if (fields.Length == 2 && format.TimeLabel.IsMatch(fields[0]) && format.ReadLabel.IsMatch(fields[1])) return true;
     }
+    return false;
+  }
+
+  /// <summary>
+  /// 結果檢查一輪的判斷（純函式）。value＝輸入框 Value（讀不到為 null）；afterCount／afterPrev／afterLast＝訊息清單（afterCount 讀不到為 null）。
+  /// 回傳 sent、failed、unknown；null＝下一輪再讀。
+  /// - sent：輸入框是空的，訊息清單在最後新增了一項（Appended），而且那一項是自己傳的這段文字（IsOwnMessage）。
+  /// - failed：時限到了，輸入框還是 text。這只是「可能沒送出」：CheckResult 還要清空並觀察一段時間，確認清單沒有變化才回 failed。
+  /// - unknown：時限到了，其他情況（輸入框空了但看不出新增的是這則、輸入框是別的文字、讀不到）。不重試。
+  /// </summary>
+  internal static string DecideSendResult(string value, string text, int beforeCount, string beforeLast, int? afterCount, string afterPrev,
+      string afterLast, bool timedOut, NameFormat format) {
+    if (value != null && afterCount.HasValue && value.Length == 0
+        && Appended(beforeCount, beforeLast, afterCount.Value, afterPrev, afterLast) && IsOwnMessage(afterLast, text, format)) return "sent";
     if (!timedOut) return null;
     return value != null && String.Equals(value, text, StringComparison.Ordinal) ? "failed" : "unknown";
   }
@@ -1255,7 +1287,8 @@ internal static class LineUia {
   }
 
   // 文字輸入：再確認一次輸入框是空的（狀態檢查之後使用者可能又打字），SetValue，等 Value 等於 text。
-  // 不相等（或 SetValue 失敗）就清空：輸入框原本是空的，留下的只會是這次填的內容，清掉才不會被之後的 Enter 送出。
+  // 不相等（或 SetValue 失敗）時，只有輸入框的內容剛好是這次填的 text 才清空（ClearOwnText）；是別的內容（使用者在這期間打的字、
+  // 或 LINE 改過的文字）就不動它（第 1 輪審查 P1-1）。這段文字不會被送出：送出動作要求 Value 完全等於 text。
   static Dictionary<string, object> SetText(Profile profile, Scene scene, string title, string text, int timeoutMs, int pollMs, string version) {
     InputTarget t = LocateInput(profile, scene, title);
     if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
@@ -1264,11 +1297,11 @@ internal static class LineUia {
     } catch (ElementNotAvailableException) {
       throw;
     } catch (Exception) {
-      throw new UiaFailure("uia_text_set_failed").With("cleared", ClearInput(t));
+      throw new UiaFailure("uia_text_set_failed").With("cleared", ClearOwnText(t, text));
     }
     Stopwatch watch = Stopwatch.StartNew();
     while (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) {
-      if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_text_mismatch").With("cleared", ClearInput(t));
+      if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_text_mismatch").With("cleared", ClearOwnText(t, text));
       Thread.Sleep(pollMs);
     }
     Dictionary<string, object> r = Ok();
@@ -1277,9 +1310,12 @@ internal static class LineUia {
     return r;
   }
 
-  // 清空輸入框，回傳清空後 Value 是否為空字串。
-  static bool ClearInput(InputTarget t) {
+  // 只在輸入框的內容完全等於這次填的 text 時清空，回傳是否清空成功（清空後 Value 是空字串）。內容不是 text 就不動，回 false。
+  // UIA 的 ValuePattern 沒有「比對後寫入」：讀到 text 和寫入 "" 之間（同一個程序內連續兩個呼叫）使用者剛好打字的話，那幾個字會被清掉；
+  // 這個空窗無法再縮小，F3 已寫明。
+  static bool ClearOwnText(InputTarget t, string text) {
     try {
+      if (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) return false;
       t.Value.SetValue("");
       return InputValue(t).Length == 0;
     } catch (Exception) {
@@ -1289,16 +1325,13 @@ internal static class LineUia {
 
   // 送出動作：輸入框 Value 等於 text、鍵盤焦點在輸入框（〈實測〉第 6 項：搜尋列開著時焦點在搜尋框），才把 Enter 用 PostMessage
   // 送到這個聊天室所在視窗的頂層 hwnd（確認屬於 LINE 程序）。按鍵只進 LINE 的這個視窗，不經過全域輸入。
+  // 等焦點的期間使用者可能切換聊天室或焦點（第 1 輪審查 P1-5）：焦點到了之後重新取得畫面、重新定位（標題、分頁、輸入框），
+  // 要求還是同一個視窗、同一個輸入框元素（RuntimeId 相同），而且這個輸入框有焦點、Value 等於 text，才立刻送鍵；送鍵前的訊息清單也在這時讀。
+  // 剩下的空窗是「最後一次確認」到「LINE 處理 PostMessage 的按鍵」之間（同一個程序內連續的呼叫，毫秒級），F3 已寫明。
   static Dictionary<string, object> SendEnter(Profile profile, Scene scene, LineProcess line, string title, string text) {
     InputTarget t = LocateInput(profile, scene, title);
     if (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
-    string beforeLast;
-    int beforeCount = MessageSnapshot(profile, t.Chat.Tree, out beforeLast);
-    IntPtr window = new IntPtr(t.Chat.Tree.Nodes[0].Element.Current.NativeWindowHandle);
-    uint pid;
-    if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0 || !line.ProcessIds.Contains((int)pid)) {
-      throw new UiaFailure("uia_send_window_invalid");
-    }
+    IntPtr window = TopWindowHandle(t, line);
     AutomationElement input = t.Input.Element;
     if (!input.Current.HasKeyboardFocus) {
       try {
@@ -1312,54 +1345,72 @@ internal static class LineUia {
         Thread.Sleep(FocusPollMs);
       }
     }
-    // 送鍵前最後再確認一次內容。
-    if (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
+    // 送鍵前重新定位並確認目標沒有變。
+    InputTarget now = LocateInput(profile, Observe(line, profile), title);
+    if (TopWindowHandle(now, line) != window || !Automation.Compare(now.Input.Element, input)) throw new UiaFailure("uia_send_target_changed");
+    if (!now.Input.Element.Current.HasKeyboardFocus) throw new UiaFailure("uia_send_focus_failed");
+    if (!String.Equals(InputValue(now), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
+    string beforePrev, beforeLast;
+    int beforeCount = MessageSnapshot(profile, now.Chat.Tree, out beforePrev, out beforeLast);
     if (!PostMessageW(window, WmKeyDown, (IntPtr)VkReturn, (IntPtr)ReturnDownLParam)) throw new UiaFailure("uia_send_post_failed");
     PostMessageW(window, WmKeyUp, (IntPtr)VkReturn, (IntPtr)ReturnUpLParam);
     Dictionary<string, object> r = Ok();
     r["version"] = line.Version;
-    r["window"] = t.Chat.Window;
+    r["window"] = now.Chat.Window;
     r["beforeCount"] = beforeCount;
     r["beforeLast"] = beforeLast;
     return r;
   }
 
+  // 聊天室所在視窗的頂層 hwnd，並確認屬於 LINE 程序。
+  static IntPtr TopWindowHandle(InputTarget t, LineProcess line) {
+    IntPtr window = new IntPtr(t.Chat.Tree.Nodes[0].Element.Current.NativeWindowHandle);
+    uint pid;
+    if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0 || !line.ProcessIds.Contains((int)pid)) {
+      throw new UiaFailure("uia_send_window_invalid");
+    }
+    return window;
+  }
+
   // 結果檢查：每 pollMs 重新取得畫面、定位、讀輸入框與訊息清單，交給 DecideSendResult。讀不到（畫面切換、使用者切走聊天室）
-  // 就下一輪再讀，時限到了是 unknown。failed（Enter 沒有作用）時清空輸入框：不讓這段文字留在輸入框被之後的 Enter 送出；
-  // 清空後再讀一次，輸入框不是空的或訊息清單有變化（Enter 剛好在這時生效）就改回 unknown。
+  // 就下一輪再讀，時限到了是 unknown。
+  // DecideSendResult 回 failed（時限到了輸入框還是 text）時：只在內容還是 text 時清空（不讓這段文字留在輸入框被之後的 Enter 送出），
+  // 再等 settleMs，輸入框是空的、訊息清單和送鍵前完全相同，才回 failed；否則是 unknown（Enter 可能在讀取和清空之間生效，
+  // 而清單還沒更新，第 1 輪審查 P1-4）。不論 failed 或 unknown，呼叫者都不重送（F4〈送出規則〉）。
   static Dictionary<string, object> CheckResult(Profile profile, LineProcess line, string title, string text, int beforeCount, string beforeLast,
-      int timeoutMs, int pollMs) {
+      int timeoutMs, int pollMs, int settleMs) {
     Stopwatch watch = Stopwatch.StartNew();
     string result;
     InputTarget last = null;
     while (true) {
       bool timedOut = watch.ElapsedMilliseconds >= timeoutMs;
-      string value = null, afterLast = null;
+      string value = null, afterPrev = null, afterLast = null;
       int? afterCount = null;
       last = null;
       try {
         InputTarget t = LocateInput(profile, Observe(line, profile), title);
         value = InputValue(t);
-        afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterLast);
+        afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterPrev, out afterLast);
         last = t;
       } catch (UiaFailure) {
         value = null;
       } catch (ElementNotAvailableException) {
         value = null;
       }
-      result = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterLast, timedOut, profile.Format.Separator);
+      result = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterPrev, afterLast, timedOut, profile.Format);
       if (result != null) break;
       Thread.Sleep(pollMs);
     }
     bool cleared = false;
     if (result == "failed") {
-      cleared = last != null && ClearInput(last);
       result = "unknown";
+      cleared = last != null && ClearOwnText(last, text);
       if (cleared) {
+        Thread.Sleep(settleMs);
         try {
           InputTarget t = LocateInput(profile, Observe(line, profile), title);
-          string afterLast;
-          int afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterLast);
+          string afterPrev, afterLast;
+          int afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterPrev, out afterLast);
           if (InputValue(t).Length == 0 && afterCount == beforeCount && String.Equals(afterLast, beforeLast, StringComparison.Ordinal)) result = "failed";
         } catch (UiaFailure) {
         } catch (ElementNotAvailableException) {

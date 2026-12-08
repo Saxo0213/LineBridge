@@ -8,6 +8,10 @@
 // - signal 中止後，還沒開始的項目標為 skipped；正在送的那一項不中斷。
 // 佇列不寫 send_log、不碰 UIA：每一項做什麼由呼叫者傳入的送出函式決定（F4〈系統元件〉：由 dispatcher 組合）。
 
+/** 送出佇列的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。`send_queue_invalid_config`：間隔設定不合法（建立佇列時拋出）。 */
+export const SEND_QUEUE_ERROR_CODES = ['send_queue_invalid_config'] as const;
+export type SendQueueErrorCode = typeof SEND_QUEUE_ERROR_CODES[number];
+
 export const QUEUE_SEND_RESULTS = ['sent', 'failed', 'unknown'] as const;
 export type QueueSendResult = typeof QUEUE_SEND_RESULTS[number];
 export type QueueItemState = QueueSendResult | 'skipped';

@@ -21,6 +21,7 @@
     "package": "npm run build:native && electron-vite build && electron-builder --win zip --x64",
     "verify:sqlite": "electron scripts/verify-sqlite.ts",
     "inspect:message": "node scripts/run-ts.mjs scripts/inspect-message.ts",
+    "verify:approval": "node scripts/run-ts.mjs scripts/verify-approval.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run"

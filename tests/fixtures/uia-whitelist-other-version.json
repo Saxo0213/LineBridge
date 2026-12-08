@@ -18,7 +18,7 @@
       "chatKind": { "class": "LcImage", "oneToOne": "撥號", "group": "開始通話" },
       "messageList": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView$" },
       "messageItem": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView/_$", "controlType": "Text" },
-      "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$" },
+      "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$", "timeLabel": "^(上午|下午) \\d{1,2}:\\d{2}$", "readLabel": "^已讀( \\d+)?$" },
       "checkpoints": [
         {
           "id": "CH-01", "window": "main", "appliesIf": null,

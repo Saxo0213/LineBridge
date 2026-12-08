@@ -5,6 +5,7 @@ import { openDatabase } from '../../src/main/db/connection.ts';
 import { migrate } from '../../src/main/db/migrate.ts';
 import { SendLogRepository } from '../../src/main/db/repositories/send-log.ts';
 import {
+  approvalLogState,
   createSendLogger,
   createSendQueue,
   intervalMs,
@@ -80,6 +81,16 @@ describe('send queue interval', () => {
   });
 });
 
+describe('send log state for an approval outcome', () => {
+  it('writes nothing for approved, and rejected, expired, cancelled or a store failure with its code', () => {
+    expect(approvalLogState('approved')).toBeNull();
+    expect(approvalLogState('rejected', 'approval_rejected')).toEqual({ state: 'rejected', error: 'approval_rejected' });
+    expect(approvalLogState('expired', 'approval_expired')).toEqual({ state: 'expired', error: 'approval_expired' });
+    expect(approvalLogState('cancelled')).toEqual({ state: 'expired', error: 'approval_cancelled' });
+    expect(approvalLogState('error')).toEqual({ state: 'failed', error: 'approval_store_failed' });
+  });
+});
+
 describe('send log', () => {
   function setup() {
     const db = openDatabase(':memory:');
@@ -122,7 +133,11 @@ describe('send log', () => {
   it('rejects an unknown state, and reports a write failure as a code', () => {
     const { repository } = setup();
     expect(() => repository.append({ chatType: 'direct', chatId: 'c1', text: null, requestedAt: 1, state: 'done' as never })).toThrow('send_log_invalid_state');
-    const logger = createSendLogger({ append: () => { throw new Error('disk full'); } });
-    expect(logger.record({ chatType: 'direct', chatId: 'c1', text: null, requestedAt: 1, state: 'queued' })).toEqual({ ok: false, code: 'send_log_write_failed' });
+    const entry = { chatType: 'direct', chatId: 'c1', text: null, requestedAt: 1, state: 'queued' as const };
+    // 下層的代碼保留在 cause；自由文字（可能含內容）不帶出。
+    expect(createSendLogger(repository).record({ ...entry, state: 'done' as never })).toEqual({ ok: false, code: 'send_log_write_failed', cause: 'send_log_invalid_state' });
+    const sqliteError = Object.assign(new Error('SQLITE_FULL: database or disk is full'), { code: 'ERR_SQLITE_ERROR' });
+    expect(createSendLogger({ append: () => { throw sqliteError; } }).record(entry)).toEqual({ ok: false, code: 'send_log_write_failed', cause: 'ERR_SQLITE_ERROR' });
+    expect(createSendLogger({ append: () => { throw new Error('disk full'); } }).record(entry)).toEqual({ ok: false, code: 'send_log_write_failed' });
   });
 });

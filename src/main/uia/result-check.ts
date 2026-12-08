@@ -1,7 +1,8 @@
 // F3 T5.3「結果檢查」元件（F3〈元件拆分〉、〈送出流程〉第 4、5 步）。LineBridge 新寫。
 // 呼叫 LineUia check_result：在時限內輪詢輸入框與訊息清單，回傳 sent、failed、unknown（判斷規則見 LineUia DecideSendResult）。
 // - sent：輸入框清空，而且訊息清單最後一項變成自己傳的這段文字。
-// - failed：時限內輸入框還是這段文字（Enter 沒有作用）；LineUia 會清空輸入框，不讓遲到的 Enter 送出。
+// - failed：時限內輸入框還是這段文字（Enter 沒有作用）；LineUia 在內容還是這段文字時清空輸入框（不讓遲到的 Enter 送出），
+//   再觀察 settleMs，訊息清單沒有變化才算 failed。
 // - unknown：其他情況。不重試（F4〈送出規則〉）。
 // 只用 UIA 判斷，不回查 DB（docs/todo/M5.md T5.3）。只依賴 uia-client 的介面，不碰 db。
 import type { UiaClient } from './uia-client.js';
@@ -22,6 +23,8 @@ export interface ResultCheckConfig {
   /** 輪詢的上限與間隔（毫秒；LineUia 的範圍 500～30000、50～2000）。 */
   timeoutMs: number;
   pollMs: number;
+  /** failed 前清空輸入框後，再觀察多久確認訊息清單沒有變化（毫秒；LineUia 的範圍 500～10000）。 */
+  settleMs: number;
 }
 
 export type ResultCheckResult =
@@ -41,7 +44,7 @@ export function createResultChecker(client: UiaClient, config: ResultCheckConfig
   return {
     async check(title, text, before, signal) {
       const response = await client.request('check_result', { title, text, beforeCount: before.count, beforeLast: before.last,
-        timeoutMs: config.timeoutMs, pollMs: config.pollMs }, signal);
+        timeoutMs: config.timeoutMs, pollMs: config.pollMs, settleMs: config.settleMs }, signal);
       const lineVersion = typeof response.version === 'string' ? response.version : undefined;
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) return { ok: false, code: 'result_check_failed', cause: response.code, ...version };

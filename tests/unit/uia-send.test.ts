@@ -119,12 +119,12 @@ describe('send action (Enter)', () => {
 });
 
 describe('result check', () => {
-  const checker = (entry: TableEntry) => createResultChecker(tableClient({ check_result: entry }), { timeoutMs: 5000, pollMs: 250 });
+  const checker = (entry: TableEntry) => createResultChecker(tableClient({ check_result: entry }), { timeoutMs: 5000, pollMs: 250, settleMs: 1500 });
   const before = { count: 12, last: 'Fake Person B, 早安, 上午 9:00' };
 
   it('passes the text, the snapshot and the limits, and returns the decided result', async () => {
     const entry: TableEntry = (p) => (p.title === NAME && p.text === TEXT && p.beforeCount === 12 && p.beforeLast === before.last
-      && p.timeoutMs === 5000 && p.pollMs === 250 ? { ok: true, version: MEASURED_VERSION, result: 'sent', cleared: false } : fail('uia_argument_invalid'));
+      && p.timeoutMs === 5000 && p.pollMs === 250 && p.settleMs === 1500 ?{ ok: true, version: MEASURED_VERSION, result: 'sent', cleared: false } : fail('uia_argument_invalid'));
     expect(await checker(entry).check(NAME, TEXT, before, signal)).toEqual({ ok: true, result: 'sent', cleared: false, lineVersion: MEASURED_VERSION });
     expect(await checker({ ok: true, result: 'failed', cleared: true }).check(NAME, TEXT, before, signal)).toEqual({
       ok: true, result: 'failed', cleared: true, lineVersion: null,

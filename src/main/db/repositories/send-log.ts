@@ -3,6 +3,9 @@
 // requested_at 由系統的紀錄元件給（同一個程序內嚴格遞增，src/main/system/send-log.ts）。
 import type { DatabaseSync } from '../sqlite.js';
 
+/** send_log repository 的錯誤代碼（拋出的 Error message）。`send_log_invalid_state`：state 不在 SEND_LOG_STATES。 */
+export const SEND_LOG_STORE_ERROR_CODES = ['send_log_invalid_state'] as const;
+
 /** send_log.state（和 001_init.sql 的 CHECK 一致）。 */
 export const SEND_LOG_STATES = ['queued', 'sent', 'confirmed', 'failed', 'unknown', 'skipped', 'denied', 'rejected', 'expired'] as const;
 export type SendLogState = typeof SEND_LOG_STATES[number];

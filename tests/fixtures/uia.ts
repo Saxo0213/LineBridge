@@ -65,6 +65,7 @@ export const UIA_ERROR_CODES = [
   'uia_send_input_mismatch',
   'uia_send_focus_failed',
   'uia_send_window_invalid',
+  'uia_send_target_changed',
   'uia_send_post_failed',
   'uia_element_unavailable',
   'uia_internal',
