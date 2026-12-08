@@ -159,21 +159,28 @@ export function endOfCentralDirectoryCandidates(tail: Uint8Array): number[] {
   return found;
 }
 
+/** 一個 EOCD 候選解析成功的中央目錄：EOCD 的檔案位置、中央目錄的範圍 [dirStart, dirEnd)、項目。 */
+export interface ZipDirectoryReading<T> {
+  at: number;
+  dirStart: number;
+  dirEnd: number;
+  entries: readonly T[];
+}
+
 /**
- * 從所有解析成功的中央目錄（每個 EOCD 候選；有 ZIP64 locator 時另有 ZIP64 讀法）選出一份。
- * 假 EOCD 可以藏在 zip 註解裡（在真的後面），也可以藏在中央目錄最後一個項目的註解裡（在真的前面），
- * 靠位置分不出真假。規則：有項目的目錄全部相同就用它；沒有任何有項目的目錄時用第一份（空目錄）；
- * 有項目的目錄彼此不同時分不出哪份是真的，拋出 `package_zip_invalid`（不會誤判 PASS）。一份都沒有時也拋出。
+ * 從各 EOCD 候選解析成功的中央目錄選出一份。假 EOCD 只能藏在註解裡：
+ * - 中央目錄項目的註解（在真的 EOCD 前面）：位置落在另一個候選解析出的中央目錄範圍內。真的 EOCD 不會在中央目錄裡，先排除這些。
+ * - zip 註解（在真的 EOCD 後面）：剩下的候選裡，後面的都在最前面那個的註解裡（每個候選的註解都到檔尾）。所以取位置最前面的。
+ * 一份都沒有時拋出 `package_zip_invalid`。
  */
-export function selectZipDirectory<T>(parsed: readonly (readonly T[])[]): readonly T[] {
-  const first = parsed[0];
-  if (first === undefined) throw new Error('package_zip_invalid');
-  const nonEmpty = parsed.filter((directory) => directory.length > 0);
-  const chosen = nonEmpty[0];
-  if (chosen === undefined) return first;
-  const key = JSON.stringify(chosen);
-  if (nonEmpty.some((directory) => JSON.stringify(directory) !== key)) throw new Error('package_zip_invalid');
-  return chosen;
+export function selectZipDirectory<T>(readings: readonly ZipDirectoryReading<T>[]): readonly T[] {
+  let chosen: ZipDirectoryReading<T> | undefined;
+  for (const reading of readings) {
+    const insideDirectory = readings.some((other) => other.at !== reading.at && reading.at >= other.dirStart && reading.at < other.dirEnd);
+    if (!insideDirectory && (chosen === undefined || reading.at < chosen.at)) chosen = reading;
+  }
+  if (chosen === undefined) throw new Error('package_zip_invalid');
+  return chosen.entries;
 }
 
 /** asar 檔頭需要讀的長度：offset 4 的 uint32 LE 是檔頭 pickle 的大小，加上前 8 bytes。 */

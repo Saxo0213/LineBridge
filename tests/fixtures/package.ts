@@ -1,5 +1,5 @@
 // T8.5 發佈包檢查的假清單：zip 與 app.asar 的檔案路徑（不含任何真實資料）。
-import type { PackageCheckResult } from '../../scripts/package-rules.ts';
+import type { PackageCheckResult, ZipDirectoryReading } from '../../scripts/package-rules.ts';
 
 /** 合格的 zip 清單（含資料夾項目，檢查時略過）。 */
 export const GOOD_ZIP_ENTRIES: readonly string[] = [
@@ -171,19 +171,24 @@ export const FAKE_ZIP_TAIL_CASES: readonly [string, Uint8Array, unknown][] = [
     { ok: false, code: 'package_zip_invalid' }],
 ];
 
-/** 中央目錄解析結果（假項目名稱）。 */
+/** 中央目錄解析結果（假項目名稱）。真的中央目錄在 [5000, 5200)，真的 EOCD 在 5200。 */
 const FAKE_DIRECTORY = ['LineBridge.exe', 'resources/app.asar'];
-const FAKE_OTHER_DIRECTORY = ['LineBridge.exe'];
+const FAKE_FIRST_ENTRY = ['LineBridge.exe'];
+const REAL_READING = { at: 5200, dirStart: 5000, dirEnd: 5200, entries: FAKE_DIRECTORY };
 /**
- * selectZipDirectory：輸入是各候選（與各讀法）解析成功的目錄，依解析順序。
- * 假 EOCD 在真的前面（中央目錄項目的註解）或後面（zip 註解）時都解析成空目錄。
+ * selectZipDirectory：輸入是各 EOCD 候選解析成功的目錄。
+ * 假 EOCD 在最後一筆中央目錄項目的註解裡時位置在 [5000, 5200) 內；在 zip 註解裡時位置在 5222 之後。
  */
-export const FAKE_DIRECTORY_SELECTION_CASES: readonly [string, string[][], unknown][] = [
-  ['one directory', [FAKE_DIRECTORY], { ok: true, value: FAKE_DIRECTORY }],
-  ['a fake empty directory before the real one', [[], FAKE_DIRECTORY], { ok: true, value: FAKE_DIRECTORY }],
-  ['a fake empty directory after the real one', [FAKE_DIRECTORY, []], { ok: true, value: FAKE_DIRECTORY }],
-  ['the same directory read twice (ZIP64 and plain)', [FAKE_DIRECTORY, FAKE_DIRECTORY], { ok: true, value: FAKE_DIRECTORY }],
-  ['only empty directories', [[], []], { ok: true, value: [] }],
-  ['two different directories', [FAKE_DIRECTORY, FAKE_OTHER_DIRECTORY], { ok: false, code: 'package_zip_invalid' }],
+export const FAKE_DIRECTORY_SELECTION_CASES: readonly [string, ZipDirectoryReading<string>[], unknown][] = [
+  ['one directory', [REAL_READING], { ok: true, value: FAKE_DIRECTORY }],
+  ['a fake empty directory inside the real central directory',
+    [{ at: 5178, dirStart: 5178, dirEnd: 5178, entries: [] }, REAL_READING], { ok: true, value: FAKE_DIRECTORY }],
+  ['a fake directory of the first entry only, inside the real central directory',
+    [{ at: 5178, dirStart: 5000, dirEnd: 5104, entries: FAKE_FIRST_ENTRY }, REAL_READING], { ok: true, value: FAKE_DIRECTORY }],
+  ['a fake empty directory in the zip comment', [REAL_READING, { at: 5222, dirStart: 5222, dirEnd: 5222, entries: [] }],
+    { ok: true, value: FAKE_DIRECTORY }],
+  ['a fake directory of the first entry only, in the zip comment',
+    [REAL_READING, { at: 5222, dirStart: 5000, dirEnd: 5104, entries: FAKE_FIRST_ENTRY }], { ok: true, value: FAKE_DIRECTORY }],
+  ['an empty zip', [{ at: 0, dirStart: 0, dirEnd: 0, entries: [] }], { ok: true, value: [] }],
   ['nothing parsed', [], { ok: false, code: 'package_zip_invalid' }],
 ];

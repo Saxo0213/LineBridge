@@ -5,7 +5,8 @@
 import { open, readFile, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
-import { asarHeaderSize, checkPackage, endOfCentralDirectoryCandidates, listAsarHeader, selectZipDirectory } from './package-rules.ts';
+import { asarHeaderSize, checkPackage, endOfCentralDirectoryCandidates, listAsarHeader, selectZipDirectory,
+  type ZipDirectoryReading } from './package-rules.ts';
 
 interface ZipEntry { name: string; method: number; compressedSize: number; size: number; localOffset: number }
 
@@ -27,8 +28,10 @@ async function readExactly(handle: FileHandle, length: number, position: number)
   return out;
 }
 
+type Reading = ZipDirectoryReading<ZipEntry>;
+
 /** 只把 `package_zip_invalid` 當成「這種讀法不成立」；其他錯誤（讀檔失敗）照樣拋出。 */
-async function attempt(read: () => Promise<ZipEntry[]>): Promise<ZipEntry[] | null> {
+async function attempt(read: () => Promise<Reading>): Promise<Reading | null> {
   try {
     return await read();
   } catch (err) {
@@ -38,7 +41,7 @@ async function attempt(read: () => Promise<ZipEntry[]>): Promise<ZipEntry[] | nu
 }
 
 /**
- * 讀中央目錄：每個 EOCD 候選都完整解析（ZIP64 讀法與一般讀法各試一次），解析成功的交給 selectZipDirectory 選。
+ * 讀中央目錄：每個 EOCD 候選都完整解析（先試 ZIP64 讀法，不成立再用一般讀法），解析成功的交給 selectZipDirectory 選。
  * 全部失敗時回 `package_zip_invalid`。
  */
 async function readZipDirectory(handle: FileHandle): Promise<readonly ZipEntry[]> {
@@ -47,14 +50,14 @@ async function readZipDirectory(handle: FileHandle): Promise<readonly ZipEntry[]
   const tailLength = Math.min(size, 22 + 65_535);
   const tailOffset = size - tailLength;
   const tail = await readExactly(handle, tailLength, tailOffset);
-  const parsed: ZipEntry[][] = [];
+  const readings: Reading[] = [];
   for (const eocd of endOfCentralDirectoryCandidates(tail)) {
-    for (const read of [readZip64DirectoryAt, readPlainDirectoryAt]) {
-      const entries = await attempt(() => read(handle, tail, tailOffset + eocd, eocd));
-      if (entries) parsed.push(entries);
-    }
+    const eocdAt = tailOffset + eocd;
+    const reading = await attempt(() => readZip64DirectoryAt(handle, eocdAt))
+      ?? await attempt(() => readPlainDirectoryAt(handle, tail, eocdAt, eocd));
+    if (reading) readings.push(reading);
   }
-  return selectZipDirectory(parsed);
+  return selectZipDirectory(readings);
 }
 
 /**
@@ -63,7 +66,7 @@ async function readZipDirectory(handle: FileHandle): Promise<readonly ZipEntry[]
  * （註解很長時 locator 可能不在 tail 裡）。中央目錄必須在 ZIP64 record 之前結束。
  * 中央目錄項目的註解剛好是 locator 簽章時這個讀法會失敗，由一般讀法處理。
  */
-async function readZip64DirectoryAt(handle: FileHandle, _tail: Buffer, eocdAt: number): Promise<ZipEntry[]> {
+async function readZip64DirectoryAt(handle: FileHandle, eocdAt: number): Promise<Reading> {
   const locatorAt = eocdAt - 20;
   if (locatorAt < 0) throw invalidZip();
   const locator = await readExactly(handle, 20, locatorAt);
@@ -72,20 +75,21 @@ async function readZip64DirectoryAt(handle: FileHandle, _tail: Buffer, eocdAt: n
   if (zip64Offset + 56 > locatorAt) throw invalidZip();
   const record = await readExactly(handle, 56, zip64Offset);
   if (record.readUInt32LE(0) !== 0x06064b50) throw invalidZip();
-  return readDirectory(handle, Number(record.readBigUInt64LE(32)), Number(record.readBigUInt64LE(40)),
+  return readDirectory(handle, eocdAt, Number(record.readBigUInt64LE(32)), Number(record.readBigUInt64LE(40)),
     Number(record.readBigUInt64LE(48)), zip64Offset);
 }
 
 /** 一般讀法：用 EOCD 的值；有 sentinel（值放不下，必須用 ZIP64）時不成立。中央目錄必須在 EOCD 之前結束。 */
-async function readPlainDirectoryAt(handle: FileHandle, tail: Buffer, eocdAt: number, eocd: number): Promise<ZipEntry[]> {
+async function readPlainDirectoryAt(handle: FileHandle, tail: Buffer, eocdAt: number, eocd: number): Promise<Reading> {
   const count = tail.readUInt16LE(eocd + 10);
   const dirSize = tail.readUInt32LE(eocd + 12);
   const dirOffset = tail.readUInt32LE(eocd + 16);
   if (count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff) throw invalidZip();
-  return readDirectory(handle, count, dirSize, dirOffset, eocdAt);
+  return readDirectory(handle, eocdAt, count, dirSize, dirOffset, eocdAt);
 }
 
-async function readDirectory(handle: FileHandle, count: number, dirSize: number, dirOffset: number, dirLimit: number): Promise<ZipEntry[]> {
+async function readDirectory(handle: FileHandle, eocdAt: number, count: number, dirSize: number, dirOffset: number,
+  dirLimit: number): Promise<Reading> {
   if (dirSize > MAX_DIRECTORY_BYTES || dirOffset + dirSize > dirLimit || count * 46 > dirSize) throw invalidZip();
   const dir = await readExactly(handle, dirSize, dirOffset);
   const entries: ZipEntry[] = [];
@@ -131,7 +135,7 @@ async function readDirectory(handle: FileHandle, count: number, dirSize: number,
   }
   // 中央目錄的大小要剛好是這些項目。
   if (at !== dir.length) throw invalidZip();
-  return entries;
+  return { at: eocdAt, dirStart: dirOffset, dirEnd: dirOffset + dirSize, entries };
 }
 
 /** 讀出 zip 裡某個檔案的前 `length` bytes（stored 直接讀；deflate 每次讀 64 KiB 壓縮資料解壓，夠長或資料讀完就停）。 */
