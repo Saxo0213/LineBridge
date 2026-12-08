@@ -120,20 +120,44 @@ export const BAD_ASAR_HEADERS: readonly [string, Uint8Array][] = [
 ];
 export const EXPECTED_ASAR_INVALID = { ok: false, code: 'package_asar_invalid' } as const;
 
-/** zip 檔尾（End of Central Directory 在最後 22＋註解長度 bytes）。註解可以包含 EOCD 簽章。 */
-export function fakeZipTail(comment: Uint8Array, leading = 10): Uint8Array {
+/** 檔案中 tail 開始的位置（假的 zip：前面有 1000 bytes 的檔案資料）。 */
+export const FAKE_TAIL_OFFSET = 1000;
+/** 中央目錄的假大小：tail 的前 10 bytes 是中央目錄的最後一段，EOCD 在 tail 的第 10 byte。 */
+const FAKE_DIR_SIZE = 100;
+
+/**
+ * zip 檔尾：EOCD（中央目錄緊接在它前面：位置＋大小＝EOCD 的位置）＋註解。
+ * `dirOffset` 傳入時改用那個值（用來做「中央目錄不在 EOCD 前面」的假 EOCD）。
+ */
+export function fakeZipTail(comment: Uint8Array, options: { dirOffset?: number; entries?: number } = {}): Uint8Array {
+  const leading = 10;
   const out = new Uint8Array(leading + 22 + comment.length);
   const view = new DataView(out.buffer);
   view.setUint32(leading, 0x06054b50, true);
+  view.setUint16(leading + 8, options.entries ?? 3, true);
+  view.setUint16(leading + 10, options.entries ?? 3, true);
+  view.setUint32(leading + 12, FAKE_DIR_SIZE, true);
+  view.setUint32(leading + 16, options.dirOffset ?? FAKE_TAIL_OFFSET + leading - FAKE_DIR_SIZE, true);
   view.setUint16(leading + 20, comment.length, true);
   out.set(comment, leading + 22);
   return out;
 }
-/** 註解裡放了一個 EOCD 簽章（PK\x05\x06）與 22 bytes 的填充。 */
-export const FAKE_TRICKY_COMMENT = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array<number>(22).fill(0)]);
+/** 註解是一個完整的假 EOCD：簽章＋18 個 0（註解長度欄位是 0，剛好到檔尾）。 */
+export const FAKE_TRICKY_COMMENT = new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array<number>(18).fill(0)]);
+/** ZIP64 的 EOCD：數量、大小、位置都是 sentinel。 */
+function fakeZip64Tail(): Uint8Array {
+  const tail = fakeZipTail(new Uint8Array(0), { entries: 0xffff });
+  const view = new DataView(tail.buffer);
+  view.setUint32(22, 0xffffffff, true);
+  view.setUint32(26, 0xffffffff, true);
+  return tail;
+}
 export const FAKE_ZIP_TAIL_CASES: readonly [string, Uint8Array, unknown][] = [
   ['no comment', fakeZipTail(new Uint8Array(0)), { ok: true, value: 10 }],
-  ['a comment holding the EOCD signature', fakeZipTail(FAKE_TRICKY_COMMENT), { ok: true, value: 10 }],
+  ['a comment holding a whole fake EOCD', fakeZipTail(FAKE_TRICKY_COMMENT), { ok: true, value: 10 }],
+  ['ZIP64 sentinels', fakeZip64Tail(), { ok: true, value: 10 }],
+  ['a central directory that does not end at the EOCD', fakeZipTail(new Uint8Array(0), { dirOffset: 0 }),
+    { ok: false, code: 'package_zip_invalid' }],
   ['no EOCD', new Uint8Array(40), { ok: false, code: 'package_zip_invalid' }],
   ['a comment length past the end', (() => { const t = fakeZipTail(new Uint8Array(0)); new DataView(t.buffer).setUint16(30, 5, true); return t; })(),
     { ok: false, code: 'package_zip_invalid' }],

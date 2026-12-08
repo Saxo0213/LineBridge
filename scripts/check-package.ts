@@ -4,13 +4,15 @@
 // 結果：通過時 exit 0；不通過時列出不合格、缺少、禁止、不在白名單的檔案並 exit 1；zip 讀不到或格式不對時印錯誤代碼並 exit 2。
 import { open, readFile, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { constants as zlibConstants, createInflateRaw } from 'node:zlib';
+import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
 import { asarHeaderSize, checkPackage, findEndOfCentralDirectory, listAsarHeader } from './package-rules.ts';
 
 interface ZipEntry { name: string; method: number; compressedSize: number; size: number; localOffset: number }
 
 /** app.asar 檔頭的長度上限（目前約 1 KiB；超過就當成格式不對，不讀進記憶體）。 */
 const MAX_ASAR_HEADER_BYTES = 16 * 1024 * 1024;
+/** 解壓 app.asar 前段時的輸出上限（超過就當成格式不對）。 */
+const MAX_INFLATE_BYTES = 256 * 1024 * 1024;
 /** 中央目錄的長度上限。 */
 const MAX_DIRECTORY_BYTES = 64 * 1024 * 1024;
 
@@ -29,17 +31,21 @@ async function readZipDirectory(handle: FileHandle): Promise<ZipEntry[]> {
   const { size } = await handle.stat();
   if (size < 22) throw invalidZip();
   const tailLength = Math.min(size, 22 + 65_535);
-  const tail = await readExactly(handle, tailLength, size - tailLength);
-  const eocd = findEndOfCentralDirectory(tail);
+  const tailOffset = size - tailLength;
+  const tail = await readExactly(handle, tailLength, tailOffset);
+  const eocd = findEndOfCentralDirectory(tail, tailOffset);
   let count = tail.readUInt16LE(eocd + 10);
   let dirSize = tail.readUInt32LE(eocd + 12);
   let dirOffset = tail.readUInt32LE(eocd + 16);
   // ZIP64：數量、中央目錄大小或位置任一個是 sentinel 時，真正的值在 ZIP64 end of central directory。
+  // locator 固定在 EOCD 前 20 bytes；用檔案中的絕對位置另外讀（註解很長時 locator 可能不在 tail 裡）。
   if (count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff) {
-    const locatorAt = eocd - 20;
-    if (locatorAt < 0 || tail.readUInt32LE(locatorAt) !== 0x07064b50) throw invalidZip();
-    const zip64Offset = Number(tail.readBigUInt64LE(locatorAt + 8));
-    if (zip64Offset + 56 > size) throw invalidZip();
+    const locatorAt = tailOffset + eocd - 20;
+    if (locatorAt < 0) throw invalidZip();
+    const locator = await readExactly(handle, 20, locatorAt);
+    if (locator.readUInt32LE(0) !== 0x07064b50) throw invalidZip();
+    const zip64Offset = Number(locator.readBigUInt64LE(8));
+    if (zip64Offset + 56 > locatorAt) throw invalidZip();
     const record = await readExactly(handle, 56, zip64Offset);
     if (record.readUInt32LE(0) !== 0x06064b50) throw invalidZip();
     count = Number(record.readBigUInt64LE(32));
@@ -99,26 +105,22 @@ async function readEntryPrefix(handle: FileHandle, entry: ZipEntry, length: numb
   const want = Math.min(length, entry.size);
   if (entry.method === 0) return readExactly(handle, want, dataStart);
   if (entry.method !== 8) throw new Error('package_zip_method_unsupported');
-  const inflate = createInflateRaw();
-  const chunks: Buffer[] = [];
-  let got = 0;
-  let failed: Error | null = null;
-  inflate.on('data', (chunk: Buffer) => { chunks.push(chunk); got += chunk.length; });
-  inflate.on('error', () => { failed = new Error('package_asar_invalid'); });
-  try {
-    for (let read = 0; got < want && read < entry.compressedSize && !failed;) {
-      const step = Math.min(65_536, entry.compressedSize - read);
-      const compressed = await readExactly(handle, step, dataStart + read);
-      read += step;
-      await new Promise<void>((resolve) => { inflate.write(compressed, () => resolve()); });
-      await new Promise<void>((resolve) => { inflate.flush(zlibConstants.Z_SYNC_FLUSH, () => resolve()); });
+  // 每次多讀 64 KiB 壓縮資料，對已讀的部分做同步解壓（Z_SYNC_FLUSH：資料還沒讀完不算錯）；解出的長度夠了或資料讀完就停。
+  // 壓縮資料損壞時 zlib 同步拋出錯誤，轉成 package_asar_invalid。輸出量上限 MAX_INFLATE_BYTES。
+  const parts: Buffer[] = [];
+  for (let read = 0; read < entry.compressedSize;) {
+    const step = Math.min(65_536, entry.compressedSize - read);
+    parts.push(await readExactly(handle, step, dataStart + read));
+    read += step;
+    let inflated: Buffer;
+    try {
+      inflated = inflateRawSync(Buffer.concat(parts), { finishFlush: zlibConstants.Z_SYNC_FLUSH, maxOutputLength: MAX_INFLATE_BYTES });
+    } catch {
+      throw new Error('package_asar_invalid');
     }
-  } finally {
-    inflate.destroy();
+    if (inflated.length >= want) return inflated.subarray(0, want);
   }
-  if (failed) throw failed;
-  if (got < want) throw new Error('package_asar_invalid');
-  return Buffer.concat(chunks).subarray(0, want);
+  throw new Error('package_asar_invalid');
 }
 
 async function defaultZipPath(): Promise<string> {

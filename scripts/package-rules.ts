@@ -140,14 +140,26 @@ export function listAsarHeader(head: Uint8Array): string[] {
 }
 
 /**
- * 在 zip 檔尾找 End of Central Directory：從後往前找簽章 `PK\x05\x06`，而且「固定 22 bytes ＋ 註解長度」剛好到檔尾的那一個。
- * 註解裡出現同樣的簽章時不會誤認。找不到時拋出 `package_zip_invalid`。回傳在 tail 中的位置。
+ * 在 zip 檔尾找 End of Central Directory（EOCD）。`tail` 是檔案最後一段，`tailOffset` 是它在檔案中的位置。
+ * 從後往前找簽章 `PK\x05\x06`，候選要同時符合：
+ * - 「固定 22 bytes ＋ 註解長度」剛好到檔尾；
+ * - 只有一個磁碟（兩個磁碟編號都是 0，本磁碟項目數＝總項目數）；
+ * - 不是 ZIP64 時，中央目錄緊接在 EOCD 前面（中央目錄位置＋大小＝EOCD 的位置）。ZIP64 時由呼叫端再驗證 locator 與 record。
+ * 註解裡出現同樣的簽章或假的 EOCD 時不會誤認。找不到時拋出 `package_zip_invalid`。回傳在 tail 中的位置。
  */
-export function findEndOfCentralDirectory(tail: Uint8Array): number {
+export function findEndOfCentralDirectory(tail: Uint8Array, tailOffset: number): number {
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
   for (let at = tail.byteLength - 22; at >= 0; at -= 1) {
     if (view.getUint32(at, true) !== 0x06054b50) continue;
-    if (at + 22 + view.getUint16(at + 20, true) === tail.byteLength) return at;
+    if (at + 22 + view.getUint16(at + 20, true) !== tail.byteLength) continue;
+    if (view.getUint16(at + 4, true) !== 0 || view.getUint16(at + 6, true) !== 0) continue;
+    const entriesOnDisk = view.getUint16(at + 8, true);
+    const entries = view.getUint16(at + 10, true);
+    if (entriesOnDisk !== entries) continue;
+    const dirSize = view.getUint32(at + 12, true);
+    const dirOffset = view.getUint32(at + 16, true);
+    const zip64 = entries === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff;
+    if (zip64 || dirOffset + dirSize === tailOffset + at) return at;
   }
   throw new Error('package_zip_invalid');
 }

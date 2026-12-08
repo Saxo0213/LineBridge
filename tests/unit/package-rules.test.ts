@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { asarHeaderSize, checkPackage, findEndOfCentralDirectory, listAsarHeader } from '../../scripts/package-rules.ts';
 import {
   BACKSLASH_ZIP_ENTRIES, BAD_ASAR_HEADERS, EXPECTED_ASAR_FILES, EXPECTED_ASAR_HEADER_SIZE, EXPECTED_ASAR_INVALID, EXPECTED_FORBIDDEN_RESULT,
-  EXPECTED_GOOD_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_MISSING_RESULT, EXPECTED_UNEXPECTED_RESULT, FAKE_ASAR_TREE, FAKE_ZIP_TAIL_CASES,
+  EXPECTED_GOOD_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_MISSING_RESULT, EXPECTED_UNEXPECTED_RESULT, FAKE_ASAR_TREE, FAKE_TAIL_OFFSET, FAKE_ZIP_TAIL_CASES,
   FORBIDDEN_ASAR_EXTRA, FORBIDDEN_ZIP_EXTRA, GOOD_ASAR_ENTRIES, GOOD_ZIP_ENTRIES, INVALID_ASAR_EXTRA, INVALID_ZIP_EXTRA, MISSING_ASAR_ENTRIES,
   MISSING_ZIP_ENTRIES, UNEXPECTED_ASAR_EXTRA, UNEXPECTED_ZIP_EXTRA, fakeAsarHeader,
 } from '../fixtures/package.ts';
@@ -60,6 +60,6 @@ describe('app.asar header', () => {
 
 describe('zip end of central directory', () => {
   it.each(FAKE_ZIP_TAIL_CASES)('finds it with %s', (_name, tail, expected) => {
-    expect(outcome(() => findEndOfCentralDirectory(tail))).toEqual(expected);
+    expect(outcome(() => findEndOfCentralDirectory(tail, FAKE_TAIL_OFFSET))).toEqual(expected);
   });
 });
