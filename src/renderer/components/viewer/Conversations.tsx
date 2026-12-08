@@ -28,9 +28,15 @@ const NEAR_BOTTOM_PX = 40;
 /** 聊天室列表與選中聊天室時間軸重新整理的間隔。 */
 const CONVERSATION_REFRESH_MS = 5_000;
 
-/** 用最新讀到的訊息更新已載入的訊息；內容沒變的保留原物件，什麼都沒變時回傳原陣列（不重畫）。 */
+/**
+ * 用重讀到的訊息更新已載入的訊息；內容沒變的保留原物件，什麼都沒變時回傳原陣列（不重畫）。
+ * 新的訊息只併入不比已載入最舊那一則更舊的：更舊的歷史只由「載入較舊」加入，cursor 才會和畫面範圍一致。
+ */
 function mergeRefreshed(current: ViewerMessage[], fresh: ViewerMessage[]): ViewerMessage[] {
-  const byId = new Map(fresh.map((item) => [item.messageId, item]));
+  const oldest = current[0];
+  const known = new Set(current.map((item) => item.messageId));
+  const inRange = oldest ? fresh.filter((item) => known.has(item.messageId) || item.occurredAt > oldest.occurredAt) : fresh;
+  const byId = new Map(inRange.map((item) => [item.messageId, item]));
   let changed = false;
   const kept = current.map((item) => {
     const next = byId.get(item.messageId);
@@ -154,9 +160,11 @@ export function Conversations() {
           const limit = oldestId ? VIEWER_PAGE_LIMIT_MAX : PAGE_SIZE;
           const page = await api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: pageCursor, limit });
           if (!alive || generation !== requestGeneration.current) return;
-          fresh.push(...page.messages);
           if (pageIndex === 0) olderCursorWhenEmpty = page.olderCursor;
-          if (!oldestId || !page.olderCursor || page.messages.some((item) => item.messageId === oldestId)) break;
+          // 頁內由舊到新：讀到已載入最舊的那一則時，只取它之後的部分，不把更舊的歷史帶進來。
+          const boundary = oldestId ? page.messages.findIndex((item) => item.messageId === oldestId) : -1;
+          fresh.push(...(boundary >= 0 ? page.messages.slice(boundary) : page.messages));
+          if (!oldestId || !page.olderCursor || boundary >= 0) break;
           pageCursor = page.olderCursor;
         }
         const node = timeline.current;
