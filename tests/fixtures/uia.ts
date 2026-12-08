@@ -327,11 +327,18 @@ export const CHAT_TYPE_ITEM_CASES: { label: string; chatType: string; title: str
     expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, dateLabel: '2026年12月8日' },
   },
   {
-    label: 'community: an unread count before the member count',
+    label: 'community: two leading numbers (unread and member, or member and a numeric preview) leave both counts unknown',
     chatType: 'community',
     title: 'Fake Community C',
     name: 'Fake Community C, 2, 84, fake preview, 上午 9:41, fake community description',
-    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, unreadCount: 2, dateLabel: '上午 9:41' },
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', dateLabel: '上午 9:41' },
+  },
+  {
+    label: 'community: a preview that starts with a number and contains the separator does not become the member count',
+    chatType: 'community',
+    title: 'Fake Community C',
+    name: 'Fake Community C, 84, 123, fake preview, 2026年12月8日, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', dateLabel: '2026年12月8日' },
   },
   {
     label: 'community: a numeric field in the preview is not the member count',
@@ -348,11 +355,11 @@ export const CHAT_TYPE_ITEM_CASES: { label: string; chatType: string; title: str
     expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, dateLabel: '2026年12月8日' },
   },
   {
-    label: 'community: unread count, member count and a preview with the separator and a number',
+    label: 'community: a later numeric field after a text preview is not the member count',
     chatType: 'community',
     title: 'Fake Community C',
-    name: 'Fake Community C, 2, 84, fake preview, 456, 上午 9:41, fake community description',
-    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, unreadCount: 2, dateLabel: '上午 9:41' },
+    name: 'Fake Community C, 84, fake preview, 456, 上午 9:41, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, dateLabel: '上午 9:41' },
   },
   {
     label: 'thread uses the community format',

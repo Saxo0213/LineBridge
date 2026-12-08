@@ -51,15 +51,14 @@ internal static partial class LineUia {
     int memberAt = -1;
     if (kind != null && kind.ListMemberFirst) {
       // T9.2：人數欄只在名稱後面第一欄，或未讀數後面（社群「名稱, [未讀數, ]N, 預覽, 日期, 說明」；人數和未讀數都是純數字）。
-      // 預覽一定在人數欄之後：「未讀數, 人數」要後面還有預覽欄與日期欄才成立，否則第一欄就是人數。
       // 預覽裡的數字欄不會被當成人數（第 1 輪審查 P2）。
+      // 前兩欄都是數字、後面還有預覽欄與日期欄時，「未讀數, 人數, 預覽」和「人數, 以數字開頭的預覽」分不出來（第 2 輪審查 P2）：
+      // 兩種讀法的名稱都是 title，人數和未讀數不確定，都不回傳。第二欄不是數字時，第一欄就是人數。
       info.UnreadCount = null;
       start = 0;
-      int? unread = CountOf(f.UnreadCount, fields[0]);
-      int? second = fields.Length - dateSpan >= 3 ? CountOf(memberCount, fields[1]) : null;
+      bool twoNumbers = fields.Length - dateSpan >= 3 && CountOf(f.UnreadCount, fields[0]).HasValue && CountOf(memberCount, fields[1]).HasValue;
       int? first = fields.Length - dateSpan >= 1 ? CountOf(memberCount, fields[0]) : null;
-      if (unread.HasValue && second.HasValue) { info.UnreadCount = unread; info.MemberCount = second; memberAt = 1; start = 1; }
-      else if (first.HasValue) { info.MemberCount = first; memberAt = 0; }
+      if (!twoNumbers && first.HasValue) { info.MemberCount = first; memberAt = 0; }
     } else {
       for (int i = start; i < fields.Length - (dateSpan - 1); i++) {
         int? members = CountOf(memberCount, fields[i]);
