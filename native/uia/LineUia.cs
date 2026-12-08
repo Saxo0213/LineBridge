@@ -126,7 +126,9 @@ internal static class LineUia {
     "uia_file_dialog_button_mismatch", // send_file：開啟／取消鈕的 class、ctrlId、父視窗或文字不符（送 WM_CLOSE 關閉，不按任何鈕）
     "uia_file_dialog_edit_not_found",  // send_file：找不到檔名欄（ComboBoxEx32 → ComboBox → Edit，ctrlId 都是 1148；送 WM_CLOSE 關閉）
     "uia_file_dialog_text_mismatch",   // send_file：檔名寫入後讀回不相等（送 WM_CLOSE 關閉）
-    "uia_file_dialog_stuck",        // send_file：按「開啟」後時限內選檔視窗沒有關閉（送 WM_CLOSE；是否送出不確定）
+    "uia_file_dialog_navigate_failed", // send_file：第 1 段切換到檔案所在資料夾沒有完成，或跳出訊息框（都送 WM_CLOSE 關閉；沒有送出）
+    "uia_file_dialog_open_failed",  // send_file：按「開啟」後選檔視窗跳出訊息框（例如找不到檔案）而且還開著（都送 WM_CLOSE 關閉；沒有送出）
+    "uia_file_dialog_stuck",        // send_file：按「開啟」後時限內選檔視窗沒有關閉，或切換資料夾時選檔視窗自己關了（送 WM_CLOSE；是否送出不確定）
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
   };
@@ -1634,6 +1636,7 @@ internal static class LineUia {
   [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr window);
   static readonly IntPtr HwndMessage = new IntPtr(-3);
   const int AlertCloseWaitMs = 2000;
+  const int FileDialogSettleMs = 300;   // 選檔視窗切換資料夾後，再等一下才寫入完整路徑
 
   // 剪貼簿的 owner：自己建立的 message-only 視窗。OpenClipboard(NULL) 後 EmptyClipboard 會讓 owner 變成 NULL，SetClipboardData 依文件會失敗
   // （T6.3 第 1 輪審查 P1）；用自己的 hwnd 當 owner，之後也用「owner 還是這個 hwnd」確認剪貼簿還是自己寫的（別的程式寫入就會換 owner）。
@@ -1923,6 +1926,30 @@ internal static class LineUia {
     return found;
   }
 
+  // 選檔視窗自己擁有的視窗（例如「找不到檔案」訊息框），屬於 LINE 程序。
+  static List<IntPtr> OwnedPopups(LineProcess line, IntPtr owner) {
+    var found = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr w, IntPtr param) {
+      uint pid;
+      if (GetWindow(w, GwOwner) == owner && GetWindowThreadProcessId(w, out pid) != 0 && line.ProcessIds.Contains((int)pid)) found.Add(w);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  // 關閉選檔視窗跳出的訊息框與選檔視窗本身（都用 WM_CLOSE，不按任何鈕）。
+  static UiaFailure ClosePopupsAndDialog(LineProcess line, IntPtr dialog, string code) {
+    foreach (IntPtr popup in OwnedPopups(line, dialog)) PostMessageW(popup, WmClose, IntPtr.Zero, IntPtr.Zero);
+    Thread.Sleep(200);
+    return CloseDialog(dialog, code);
+  }
+
+  // 寫入檔名欄並讀回核對。
+  static bool SetEditText(IntPtr edit, string text) {
+    SendMessageW(edit, WmSetText, IntPtr.Zero, text);
+    return String.Equals(TextOf(edit), text, StringComparison.Ordinal);
+  }
+
   // 選檔視窗的直接子層按鈕：GetDlgItem 拿到的 hwnd 的父視窗是對話框、class 是 Button、ctrlId 相同、文字完全相等。
   // 不用 UIA 的 AutomationId（檔案清單項目的 AutomationId 也是 1、2…，T6.1 誤送事故）。
   static IntPtr DialogButton(IntPtr dialog, int id, string text) {
@@ -1990,15 +2017,41 @@ internal static class LineUia {
     if (open == IntPtr.Zero || cancel == IntPtr.Zero) throw CloseDialog(dialog, "uia_file_dialog_button_mismatch");
     IntPtr edit = FileNameEdit(dialog, spec.FileNameId);
     if (edit == IntPtr.Zero) throw CloseDialog(dialog, "uia_file_dialog_edit_not_found");
-    SendMessageW(edit, WmSetText, IntPtr.Zero, path);
-    if (!String.Equals(TextOf(edit), path, StringComparison.Ordinal)) throw CloseDialog(dialog, "uia_file_dialog_text_mismatch");
-    // 按下前最後一次確認：還是同一個對話框、同一顆開啟鈕、檔名欄還是這個路徑。
-    if (!IsWindow(dialog) || DialogButton(dialog, spec.OpenId, spec.OpenText) != open || FileNameEdit(dialog, spec.FileNameId) != edit
-        || !String.Equals(TextOf(edit), path, StringComparison.Ordinal)) throw CloseDialog(dialog, "uia_file_dialog_text_mismatch");
+    // 第 1 段：先切到檔案所在的資料夾。選檔視窗收到完整路徑時，會在切換資料夾完成前就在原本的資料夾找檔名，
+    // 跳出「找不到檔案」（T6.3 實機 A2）。資料夾路徑（結尾是 \）按「開啟」只會切換資料夾，不會送出。
+    string folder = Path.GetDirectoryName(path);
+    if (String.IsNullOrEmpty(folder)) throw CloseDialog(dialog, "uia_file_dialog_text_mismatch");
+    string folderText = folder.EndsWith("\\", StringComparison.Ordinal) ? folder : folder + "\\";
+    if (!SetEditText(edit, folderText)) throw CloseDialog(dialog, "uia_file_dialog_text_mismatch");
     if (!PostMessageW(open, BmClick, IntPtr.Zero, IntPtr.Zero)) throw CloseDialog(dialog, "uia_file_dialog_button_mismatch");
+    Stopwatch navigateWatch = Stopwatch.StartNew();
+    while (true) {
+      // 資料夾路徑不應該讓選檔視窗關閉；關了代表狀態不明（沒有選檔案，但不猜），當成 stuck。
+      if (!IsWindow(dialog)) throw new UiaFailure("uia_file_dialog_stuck");
+      if (OwnedPopups(line, dialog).Count != 0) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_navigate_failed");
+      IntPtr current = FileNameEdit(dialog, spec.FileNameId);
+      if (current != IntPtr.Zero && !String.Equals(TextOf(current), folderText, StringComparison.Ordinal)) break;
+      if (navigateWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_navigate_failed");
+      Thread.Sleep(pollMs);
+    }
+    Thread.Sleep(FileDialogSettleMs);
+    // 第 2 段：重新核對按鈕與檔名欄，寫入完整路徑並讀回。
+    open = DialogButton(dialog, spec.OpenId, spec.OpenText);
+    edit = FileNameEdit(dialog, spec.FileNameId);
+    if (open == IntPtr.Zero || DialogButton(dialog, spec.CancelId, spec.CancelText) == IntPtr.Zero) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_button_mismatch");
+    if (edit == IntPtr.Zero) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_edit_not_found");
+    if (!SetEditText(edit, path)) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_text_mismatch");
+    // 按下前最後一次確認：還是同一個對話框、同一顆開啟鈕、檔名欄還是這個路徑、沒有跳出的訊息框。
+    if (!IsWindow(dialog) || OwnedPopups(line, dialog).Count != 0 || DialogButton(dialog, spec.OpenId, spec.OpenText) != open
+        || FileNameEdit(dialog, spec.FileNameId) != edit || !String.Equals(TextOf(edit), path, StringComparison.Ordinal)) {
+      throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_text_mismatch");
+    }
+    if (!PostMessageW(open, BmClick, IntPtr.Zero, IntPtr.Zero)) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_button_mismatch");
     Stopwatch closeWatch = Stopwatch.StartNew();
     while (IsWindow(dialog)) {
-      if (closeWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw CloseDialog(dialog, "uia_file_dialog_stuck");
+      // 選檔視窗跳出訊息框（例如找不到檔案）：選檔視窗還開著，代表沒有送出。關閉兩者，回失敗。
+      if (OwnedPopups(line, dialog).Count != 0) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_open_failed");
+      if (closeWatch.ElapsedMilliseconds >= dialogTimeoutMs) throw ClosePopupsAndDialog(line, dialog, "uia_file_dialog_stuck");
       Thread.Sleep(pollMs);
     }
     Dictionary<string, object> r = Ok();
@@ -2027,12 +2080,16 @@ internal static class LineUia {
   /// <summary>
   /// 訊息清單是否剛好插入了一項（純函式，圖片、檔案用）：項目數剛好多一項，送出前的最後幾項（beforeTail）在送出後的最後幾項（afterTail，
   /// 要多一項）裡面，去掉某一個位置的一項後完全相同。新項目通常在最後；清單尾端有固定的送失敗項目時，新項目插在它們前面（T6.3 實測）。
-  /// 捲動或虛擬化換掉內容時尾端不會吻合，不算插入。
+  /// 捲動或虛擬化換掉內容時尾端不會吻合，不算插入。插在尾端最前面的位置不算（和載入一則舊訊息相同）；
+  /// 尾端有重複的 Name 時，載入舊訊息仍可能剛好吻合，F3 寫明。
   /// </summary>
   internal static bool InsertedOne(int beforeCount, List<string> beforeTail, int afterCount, List<string> afterTail) {
     if (beforeTail == null || afterTail == null || afterCount != beforeCount + 1 || afterTail.Count != beforeTail.Count + 1) return false;
-    if (beforeTail.Count > beforeCount) return false;
-    for (int skip = afterTail.Count - 1; skip >= 0; skip--) {
+    // 快照要完整：尾端長度必須是 min(項目數, MediaTailSize)（第 2 輪審查 P2）。
+    if (beforeTail.Count != Math.Min(beforeCount, MediaTailSize)) return false;
+    // 插在最前面（skip = 0）和「往上捲動載入一則舊訊息」無法區分，不算（第 2 輪審查 P1）；清單原本是空的才允許。
+    int lowest = beforeTail.Count == 0 ? 0 : 1;
+    for (int skip = afterTail.Count - 1; skip >= lowest; skip--) {
       bool same = true;
       for (int i = 0, j = 0; i < afterTail.Count; i++) {
         if (i == skip) continue;

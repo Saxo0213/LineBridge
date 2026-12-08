@@ -69,7 +69,7 @@ export function createFileDialogSender(client: UiaClient, config: FileDialogConf
       const last = response.beforeLast;
       const tail = response.beforeTail;
       if (!window || typeof count !== 'number' || !Number.isInteger(count) || count < 0 || (last !== null && typeof last !== 'string')
-        || !Array.isArray(tail) || tail.length > 8 || !tail.every((item) => typeof item === 'string')) {
+        || !Array.isArray(tail) || tail.length !== Math.min(count, 8) || !tail.every((item) => typeof item === 'string')) {
         // LineUia 回了成功：已經按了「開啟」，只是回應不完整。
         return { ok: false, code: 'file_dialog_bad_response', mayHaveSent: true, ...version };
       }

@@ -85,6 +85,8 @@ export const UIA_ERROR_CODES = [
   'uia_file_dialog_button_mismatch',
   'uia_file_dialog_edit_not_found',
   'uia_file_dialog_text_mismatch',
+  'uia_file_dialog_navigate_failed',
+  'uia_file_dialog_open_failed',
   'uia_file_dialog_stuck',
   'uia_element_unavailable',
   'uia_internal',

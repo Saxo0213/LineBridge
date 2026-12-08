@@ -105,9 +105,9 @@ describe('send action (Enter)', () => {
 
   it('returns the message list before the key, including an empty list', async () => {
     const tail = ['Fake Person A, 早, 上午 8:00', 'Fake Person B, 早安, 上午 9:00'];
-    expect(await action({ ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 12, beforeLast: 'Fake Person B, 早安, 上午 9:00', beforeTail: tail })
+    expect(await action({ ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 2, beforeLast: 'Fake Person B, 早安, 上午 9:00', beforeTail: tail })
       .pressEnter(NAME, TEXT, signal)).toEqual({
-      ok: true, window: 'main', before: { count: 12, last: 'Fake Person B, 早安, 上午 9:00', tail }, lineVersion: MEASURED_VERSION,
+      ok: true, window: 'main', before: { count: 2, last: 'Fake Person B, 早安, 上午 9:00', tail }, lineVersion: MEASURED_VERSION,
     });
     expect(await action({ ok: true, window: 'separate', beforeCount: 0, beforeLast: null, beforeTail: [] }).pressEnter(NAME, TEXT, signal)).toEqual({
       ok: true, window: 'separate', before: { count: 0, last: null, tail: [] }, lineVersion: null,
@@ -135,6 +135,10 @@ describe('send action (Enter)', () => {
       ok: false, code: 'send_action_bad_response', mayHaveSent: true,
     });
     expect(await action({ ok: true, window: 'main', beforeCount: 1, beforeLast: 'Fake', beforeTail: [1] }).pressEnter(NAME, TEXT, signal)).toEqual({
+      ok: false, code: 'send_action_bad_response', mayHaveSent: true,
+    });
+    // 尾端長度要是 min(項目數, 8)（T6.3 第 2 輪審查 P2）。
+    expect(await action({ ok: true, window: 'main', beforeCount: 3, beforeLast: 'Fake', beforeTail: [] }).pressEnter(NAME, TEXT, signal)).toEqual({
       ok: false, code: 'send_action_bad_response', mayHaveSent: true,
     });
     expect(enterMayHaveSent('uia_send_focus_failed')).toBe(false);
@@ -218,9 +222,9 @@ describe('image paste (T6.3)', () => {
 
   it('presses Enter on an image draft without a text', async () => {
     const entry: TableEntry = (p) => (p.title === NAME && p.media === 'image' && p.text === undefined
-      ? { ok: true, window: 'main', beforeCount: 4, beforeLast: 'Fake failed file', beforeTail: ['Fake a', 'Fake failed file'] } : fail('uia_argument_invalid'));
+      ? { ok: true, window: 'main', beforeCount: 2, beforeLast: 'Fake failed file', beforeTail: ['Fake a', 'Fake failed file'] } : fail('uia_argument_invalid'));
     expect(await createSendAction(tableClient({ send_enter: entry }), { fillTimeoutMs: 1500, fillPollMs: 100 }).pressImageEnter(NAME, signal))
-      .toEqual({ ok: true, window: 'main', before: { count: 4, last: 'Fake failed file', tail: ['Fake a', 'Fake failed file'] }, lineVersion: null });
+      .toEqual({ ok: true, window: 'main', before: { count: 2, last: 'Fake failed file', tail: ['Fake a', 'Fake failed file'] }, lineVersion: null });
   });
 });
 
@@ -229,10 +233,10 @@ describe('file dialog (T6.3)', () => {
 
   it('passes the path and limits, and returns the message list before Open', async () => {
     const entry: TableEntry = (p) => (p.title === NAME && p.path === FILE_PATH && p.dialogTimeoutMs === 5000 && p.pollMs === 50
-      ? { ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 7, beforeLast: 'Fake Person B, 早安, 上午 9:00',
+      ? { ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 1, beforeLast: 'Fake Person B, 早安, 上午 9:00',
         beforeTail: ['Fake Person B, 早安, 上午 9:00'] } : fail('uia_argument_invalid'));
     expect(await sender(entry).sendFile(NAME, FILE_PATH, signal)).toEqual({
-      ok: true, window: 'main', before: { count: 7, last: 'Fake Person B, 早安, 上午 9:00', tail: ['Fake Person B, 早安, 上午 9:00'] },
+      ok: true, window: 'main', before: { count: 1, last: 'Fake Person B, 早安, 上午 9:00', tail: ['Fake Person B, 早安, 上午 9:00'] },
       lineVersion: MEASURED_VERSION,
     });
   });
@@ -244,6 +248,8 @@ describe('file dialog (T6.3)', () => {
       [fail('uia_file_dialog_button_mismatch'), { code: 'file_dialog_not_verified', cause: 'uia_file_dialog_button_mismatch', mayHaveSent: false }],
       [fail('uia_file_dialog_preexisting'), { code: 'file_dialog_not_verified', cause: 'uia_file_dialog_preexisting', mayHaveSent: false }],
       [fail('uia_file_unreadable'), { code: 'file_dialog_failed', cause: 'uia_file_unreadable', mayHaveSent: false }],
+      [fail('uia_file_dialog_open_failed'), { code: 'file_dialog_not_verified', cause: 'uia_file_dialog_open_failed', mayHaveSent: false }],
+      [fail('uia_file_dialog_navigate_failed'), { code: 'file_dialog_not_verified', cause: 'uia_file_dialog_navigate_failed', mayHaveSent: false }],
       [fail('uia_file_dialog_stuck'), { code: 'file_dialog_stuck', cause: 'uia_file_dialog_stuck', mayHaveSent: true }],
       [{ ok: false, code: 'uia_client_timeout' }, { code: 'file_dialog_failed', cause: 'uia_client_timeout', mayHaveSent: true }],
     ];

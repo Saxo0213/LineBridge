@@ -331,10 +331,12 @@ describe('image and file result decision for one poll (T6.3)', () => {
   const older = 'Fake Person A, 早安, 上午 9:00';
   const failedFile = 'Fake Person B, 檔案, 上午 8:00';
   const mine = 'Fake Person B, 圖片, 上午 9:01';
-  const base = { command: 'decide_media_result', version: MEASURED_VERSION, beforeCount: 3, beforeTail: [older] };
-  const appended = { afterCount: 4, afterTail: [older, mine] };
+  // 尾端長度一律是 min(項目數, 8)（第 2 輪審查 P2）。
+  const base = { command: 'decide_media_result', version: MEASURED_VERSION, beforeCount: 1, beforeTail: [older] };
+  const appended = { afterCount: 2, afterTail: [older, mine] };
   const poll = (fields: object) => ({ ...base, alertSeen: false, watchDone: false, timedOut: false, ...fields });
   const imageDraft = '￼\n';
+  const eight = Array.from({ length: 8 }, (_, i) => `Fake Person A, 訊息 ${i}, 上午 8:0${i}`);
 
   it('reports sent only after the alert watch time, when the input is empty and one item was appended', () => {
     const responses = pure([
@@ -342,28 +344,43 @@ describe('image and file result decision for one poll (T6.3)', () => {
       poll({ media: 'file', value: '', ...appended, watchDone: true }),
       poll({ media: 'image', value: '', ...appended, watchDone: true }),
       poll({ media: 'image', value: '', beforeCount: 0, beforeTail: [], afterCount: 1, afterTail: [mine], watchDone: true }),
+      poll({ media: 'image', value: '', beforeCount: 30, beforeTail: eight, afterCount: 31, afterTail: [...eight, mine], watchDone: true }),
     ]);
-    expect(responses).toEqual([{ ok: true, result: null }, { ok: true, result: 'sent' }, { ok: true, result: 'sent' }, { ok: true, result: 'sent' }]);
+    expect(responses).toEqual([{ ok: true, result: null }, ...Array.from({ length: 4 }, () => ({ ok: true, result: 'sent' }))]);
   });
 
   it('takes an item inserted before failed items that stay at the end of the list as sent (T6.3 real test)', () => {
     const responses = pure([
-      poll({ media: 'image', value: '', beforeTail: [older, failedFile], afterCount: 4, afterTail: [older, mine, failedFile], watchDone: true }),
-      poll({ media: 'file', value: '', beforeTail: [older, failedFile, failedFile], afterCount: 4,
+      poll({ media: 'image', value: '', beforeCount: 2, beforeTail: [older, failedFile], afterCount: 3, afterTail: [older, mine, failedFile],
+        watchDone: true }),
+      poll({ media: 'file', value: '', beforeCount: 3, beforeTail: [older, failedFile, failedFile], afterCount: 4,
         afterTail: [older, mine, failedFile, failedFile], watchDone: true }),
+      poll({ media: 'file', value: '', beforeCount: 30, beforeTail: [...eight.slice(1), failedFile], afterCount: 31,
+        afterTail: [...eight.slice(1), mine, failedFile], watchDone: true }),
     ]);
-    expect(responses).toEqual([{ ok: true, result: 'sent' }, { ok: true, result: 'sent' }]);
+    expect(responses).toEqual(Array.from({ length: 3 }, () => ({ ok: true, result: 'sent' })));
   });
 
-  it('does not take a scrolled, replaced or two-item change as one inserted item', () => {
+  it('does not take a scrolled, replaced, older-loaded or two-item change as one inserted item', () => {
+    const two = { beforeCount: 2, beforeTail: [older, failedFile], timedOut: true, watchDone: true, media: 'file', value: '' };
     const responses = pure([
-      poll({ media: 'file', value: '', beforeTail: [older, failedFile], afterCount: 4, afterTail: [failedFile, mine, older], timedOut: true, watchDone: true }),
-      poll({ media: 'file', value: '', beforeTail: [older, failedFile], afterCount: 3, afterTail: [failedFile, mine], timedOut: true, watchDone: true }),
-      poll({ media: 'file', value: '', beforeTail: [older, failedFile], afterCount: 5, afterTail: [older, mine, failedFile], timedOut: true, watchDone: true }),
-      poll({ media: 'file', value: '', beforeTail: [older, failedFile], afterCount: 4, afterTail: [mine, 'Fake other', failedFile], timedOut: true,
-        watchDone: true }),
+      poll({ ...two, afterCount: 3, afterTail: [failedFile, mine, older] }),
+      poll({ ...two, afterCount: 2, afterTail: [failedFile, mine] }),
+      poll({ ...two, afterCount: 4, afterTail: [older, mine, failedFile] }),
+      poll({ ...two, afterCount: 3, afterTail: [mine, 'Fake other', failedFile] }),
+      // 往上捲動載入一則舊訊息：新的一項在最前面，和插入無法區分，不算（第 2 輪審查 P1）。
+      poll({ ...two, afterCount: 3, afterTail: ['Fake older loaded', older, failedFile] }),
+      poll({ ...two, beforeCount: 30, beforeTail: eight, afterCount: 31, afterTail: ['Fake older loaded', ...eight] }),
     ]);
-    expect(responses).toEqual(Array.from({ length: 4 }, () => ({ ok: true, result: 'unknown' })));
+    expect(responses).toEqual(Array.from({ length: 6 }, () => ({ ok: true, result: 'unknown' })));
+  });
+
+  it('does not take an incomplete snapshot (tail shorter than the list) as a match', () => {
+    const responses = pure([
+      poll({ media: 'file', value: '', beforeCount: 3, beforeTail: [], afterCount: 4, afterTail: ['Fake replaced'], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: '', beforeCount: 3, beforeTail: [older], afterCount: 4, afterTail: [older, mine], timedOut: true, watchDone: true }),
+    ]);
+    expect(responses).toEqual([{ ok: true, result: 'unknown' }, { ok: true, result: 'unknown' }]);
   });
 
   it('reports failed as soon as a LINE alert was seen, even when an item was appended (oversize leaves a failed item)', () => {
@@ -372,9 +389,9 @@ describe('image and file result decision for one poll (T6.3)', () => {
 
   it('reports failed at the time limit only for an image draft still in the input, and unknown otherwise', () => {
     const responses = pure([
-      poll({ media: 'image', value: imageDraft, afterCount: 3, afterTail: [older], timedOut: true, watchDone: true }),
-      poll({ media: 'file', value: imageDraft, afterCount: 3, afterTail: [older], timedOut: true, watchDone: true }),
-      poll({ media: 'file', value: '', afterCount: 3, afterTail: [older], timedOut: true, watchDone: true }),
+      poll({ media: 'image', value: imageDraft, afterCount: 1, afterTail: [older], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: imageDraft, afterCount: 1, afterTail: [older], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: '', afterCount: 1, afterTail: [older], timedOut: true, watchDone: true }),
       poll({ media: 'image', value: null, afterCount: null, timedOut: true, watchDone: true }),
     ]);
     expect(responses).toEqual([
