@@ -1,11 +1,18 @@
-import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_CHANNELS, type LineBridgeApi } from '../shared/ipc-contract.js';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { IPC_CHANNELS, type DashboardEvent, type LineBridgeApi } from '../shared/ipc-contract.js';
 
-// renderer 只能用這裡列出的白名單 API（T4.1、F8〈安全〉）；不暴露 ipcRenderer 本身。
+// renderer 只能用這裡列出的白名單 API（T4.1、F8〈安全〉）；不暴露 ipcRenderer 本身，也不把 IpcRendererEvent 傳給 renderer。
 const api: LineBridgeApi = {
   viewer: {
     listConversations: () => ipcRenderer.invoke(IPC_CHANNELS.viewerListConversations),
     listMessages: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerListMessages, input),
+  },
+  dashboard: {
+    onEvent: (listener) => {
+      const handler = (_event: IpcRendererEvent, payload: DashboardEvent): void => listener(payload);
+      ipcRenderer.on(IPC_CHANNELS.dashboardEvent, handler);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.dashboardEvent, handler); };
+    },
   },
 };
 

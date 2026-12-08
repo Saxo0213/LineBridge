@@ -7,7 +7,8 @@ import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type Ap
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { AttachmentRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
   PermissionRepository, SendLogRepository, SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
-import { createViewerIpcHandlers, registerViewerIpc } from './ipc/index.js';
+import { createViewerIpcHandlers, forwardDashboardEvents, registerViewerIpc } from './ipc/index.js';
+import { createEventBus, type EventBus } from './events/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
@@ -163,6 +164,12 @@ export const mcpLocalClients = new McpLocalClients({
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+
+/**
+ * T4.1：main 的單一 event bus（ARCHITECTURE〈模組依賴方向〉）。同步狀態、每輪監控、待核准送出、send_log 都從這裡發出，
+ * ipc 的 forwardDashboardEvents 轉給儀表板視窗。訂閱者例外只記事件類型。
+ */
+const eventBus: EventBus = createEventBus({ onListenerError: (type) => logger.warn('events', 'listener failed', { type }) });
 
 /** 打包後圖示在 resources\icons（electron-builder extraResources）；開發時在專案的 resources/icons。 */
 const iconsDir = app.isPackaged ? join(process.resourcesPath, 'icons') : join(app.getAppPath(), 'resources', 'icons');
@@ -338,9 +345,11 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
       identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs, signal }),
     resume: () => runtime().resumeExternalMonitor(meta.getSelectedExternalSource(), 'auto_retry'),
     busy: () => runtime().state.closing || runtime().state.externalImportOwner !== null,
-    // syncStatus：T4.1 的 event bus 完成前先寫 log（只記狀態與代碼）。
-    onStatus: (status) => logger.info('sync', 'status', { state: status.state, code: syncLogCode(status.code, null),
-      retryInMs: status.retryInMs }),
+    // syncStatus：寫 log（只記狀態與代碼），並發到 event bus（T4.1）。
+    onStatus: (status) => {
+      logger.info('sync', 'status', { state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });
+      eventBus.emit({ type: 'syncStatus', state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });
+    },
   });
   syncSupervisor = supervisor;
   const runtime = (): ExternalMonitorRuntime => {
@@ -356,6 +365,8 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     ...(importerFailure ? { officialSnapshotImporterFailure: importerFailure } : {}),
     createOfficialSnapshotImporter: createImporter,
     externalMonitorDiagnosticPath: join(paths.logsDir, SYNC_CONFIG.diagnosticFile),
+    // T4.1：一輪監控結束而且有資料變動（LINEJS externalMonitorRoundComplete）。
+    onRoundComplete: () => eventBus.emit({ type: 'syncRoundComplete', at: new Date().toISOString() }),
     onProgress: (progress) => {
       supervisor.observeProgress(progress);
       if (progress.stage === lastStage) return;
@@ -469,9 +480,13 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     if (entry.state !== 'queued' && entry.state !== 'sent') logger.warn('send', 'item', { state: entry.state, code: entry.error ?? null });
     const written = logger_.record(entry);
     if (!written.ok) logger.warn('send', 'failed', { code: written.code, ...(written.cause ? { cause: written.cause } : {}) });
+    else eventBus.emit({ type: 'sendLogAppended', id: written.id, state: entry.state });
     return written;
   };
   const broker = createApprovalBroker({ store: new PendingSendRepository(db), config: { timeoutMs: SEND_CONFIG.approvalTimeoutMs } });
+  // T4.1：待核准送出的建立與結束發到 event bus（T4.5 的卡片）。
+  broker.onPendingSendCreated((pending) => eventBus.emit({ type: 'pendingSendCreated', ...pending }));
+  broker.onPendingSendDecided((decided) => eventBus.emit({ type: 'pendingSendResolved', id: decided.id, state: decided.state }));
   const orphans = broker.expireOrphans();
   if (orphans.length > 0) logger.info('send', 'pending_expired', { count: orphans.length });
   approvalBroker = broker;
@@ -648,6 +663,10 @@ if (!app.requestSingleInstanceLock()) {
     });
     const locale = resolveLocale();
     mainWindow = createWindow(locale);
+    // T4.1：儀表板事件轉給視窗；視窗已關閉（destroyed）時略過。
+    forwardDashboardEvents((listener) => eventBus.subscribe(listener), (channel, event) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, event);
+    });
     tray = createTray(locale);
     if (database) {
       syncStarting = startOfficialSync(database).catch((err: unknown) => {

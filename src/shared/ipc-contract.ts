@@ -1,4 +1,4 @@
-// main ↔ renderer 的 IPC 契約（T4.1、F8〈IPC〉）。renderer 只能透過 preload 暴露的 window.lineBridge 呼叫這裡列出的 channel。
+// main ↔ renderer 的 IPC 契約（T4.1、F6、F8〈IPC〉）。renderer 只能透過 preload 暴露的 window.lineBridge 呼叫這裡列出的 channel。
 // 檢視器的資料形狀取自 D:\LINEJS\apps\desktop\src\main\service-facade.ts 的 TimelineMessage 與 ConversationSummary，
 // 刪除 LineBridge 沒有的欄位：accountId（一台機器一個帳號）、agentJob*（沒有 Agent）、readCount（F2 沒有 message_read_positions）、senderAvatarAvailable／avatarAvailable
 // （頭像要等 T7.2 的 lb-attachment protocol）、sticonRanges（表情貼圖圖片同上）、canRetryManually／blockReason／previewKind
@@ -9,7 +9,40 @@ import type { MessageContent, MessageKind } from './contracts/line.js';
 export const IPC_CHANNELS = {
   viewerListConversations: 'viewer:listConversations',
   viewerListMessages: 'viewer:listMessages',
+  /** main → renderer：儀表板事件（DashboardEvent），只有 main 送、renderer 收。 */
+  dashboardEvent: 'dashboard:event',
 } as const;
+
+/**
+ * 儀表板事件（T4.1；ARCHITECTURE〈模組依賴方向〉「main 裡的單一 event bus」）。
+ * - syncStatus：同步狀態（bridge supervisor 的 SyncStatus；code 是下層代碼，沒有時為 null）。
+ * - syncRoundComplete：一輪監控結束而且有資料變動（F6「最後一次 poll 的時間」）。
+ * - pendingSendCreated：建立待核准送出（F5、T4.5 的卡片）。items 是要送出的項目，只給本機的儀表板顯示，不寫 log。
+ * - pendingSendResolved：待核准送出結束等待（核准、拒絕、逾時，或寫入失敗）。
+ * - sendLogAppended：send_log 新增一列（id 與狀態；儀表板收到後重新讀取送出紀錄）。
+ */
+export const DASHBOARD_EVENT_TYPES = ['syncStatus', 'syncRoundComplete', 'pendingSendCreated', 'pendingSendResolved', 'sendLogAppended'] as const;
+export type DashboardEventType = (typeof DASHBOARD_EVENT_TYPES)[number];
+
+/** 和 src/main/bridge/supervisor.ts 的 SyncState 相同（shared 不能 import main）。 */
+export type DashboardSyncState = 'starting' | 'importing' | 'monitoring' | 'waiting_for_line' | 'retrying' | 'schema_changed' | 'stopped';
+
+export interface DashboardPendingSend {
+  id: string;
+  chatType: string;
+  chatId: string;
+  items: unknown;
+  /** 毫秒（epoch）。 */
+  requestedAt: number;
+  expiresAt: number;
+}
+
+export type DashboardEvent =
+  | { type: 'syncStatus'; state: DashboardSyncState; code: string | null; retryInMs: number | null }
+  | { type: 'syncRoundComplete'; at: string }
+  | ({ type: 'pendingSendCreated' } & DashboardPendingSend)
+  | { type: 'pendingSendResolved'; id: string; state: 'approved' | 'rejected' | 'expired' | 'failed' }
+  | { type: 'sendLogAppended'; id: number; state: string };
 
 /** 檢視器左欄的一列（LINEJS ConversationSummary 的子集）。 */
 export interface ViewerConversation {
@@ -96,5 +129,9 @@ export interface LineBridgeApi {
   viewer: {
     listConversations(): Promise<ViewerIpcResult<ViewerConversation[]>>;
     listMessages(input: ViewerListMessagesInput): Promise<ViewerIpcResult<ViewerMessagePage>>;
+  };
+  dashboard: {
+    /** 訂閱 main 推送的儀表板事件；回傳取消訂閱的函式。 */
+    onEvent(listener: (event: DashboardEvent) => void): () => void;
   };
 }
