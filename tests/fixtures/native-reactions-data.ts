@@ -56,6 +56,8 @@ export const EXPECTED_MANY_REACTORS = [{ kind: 'NICE', count: 60, reactorIds: Ar
 export const FAKE_MANY_GROUPS = statusOf(...Array.from({ length: 25 }, (_, i) =>
   entry('ua', { type: 2, PaidType: { productId: FAKE_PAID_PRODUCT, emojiId: String(i + 1) } })));
 export const EXPECTED_MANY_GROUPS_COUNT = 20;
+/** 全部被略過、或 cell 無法解析時沒有任何 reaction。 */
+export const EXPECTED_NO_REACTIONS: readonly unknown[] = [];
 
 /** 各組的最早 createdAt 不同，預期依此排序。 */
 export const FAKE_SORT_BY_CREATED = statusOf(

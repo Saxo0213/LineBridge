@@ -6,7 +6,7 @@ import { openDatabase, openDatabaseReadOnly, transaction } from '../../src/main/
 import { migrate, readSchemaVersion } from '../../src/main/db/migrate.ts';
 import type { DatabaseSync } from '../../src/main/db/sqlite.ts';
 import {
-  BROKEN_MIGRATION_EXPECTED, BROKEN_MIGRATIONS, COMMIT_CASE, DEFER_COMMIT_VIOLATION_CASE, DEFER_FOREIGN_KEYS_CASE, EXPECTED_DB_ERRORS,
+  BROKEN_MIGRATION_EXPECTED, BROKEN_MIGRATIONS, COMMIT_CASE, DEFER_FOREIGN_KEYS_OPTIONS, DEFER_COMMIT_VIOLATION_CASE, DEFER_FOREIGN_KEYS_CASE, EXPECTED_DB_ERRORS,
   LB_LOWER_CASE, MIGRATE_RERUN_CASE, NESTED_TRANSACTION_CASE, OPEN_DATABASE_CASE, PARENT_CHILD_TABLES_SQL, SQL_ERROR_ROLLBACK_CASE,
   THROW_ROLLBACK_CASE, TOO_NEW_SCHEMA_VERSION, fakeTransactionError, type FakeChildRow,
 } from '../fixtures/db-connection-data.ts';
@@ -84,7 +84,7 @@ describe('transaction', () => {
     transaction(db, () => {
       insertChild(db, deferred.child);
       insertParent(db, deferred.parentId);
-    }, { deferForeignKeys: true });
+    }, DEFER_FOREIGN_KEYS_OPTIONS);
     expect(db.prepare('SELECT parent_id FROM child').all()).toEqual(DEFER_FOREIGN_KEYS_CASE.expectedParentIds);
 
     expect(() => transaction(db, () => {
@@ -99,7 +99,7 @@ describe('transaction', () => {
     expect(() => transaction(db, () => {
       insertParent(db, DEFER_COMMIT_VIOLATION_CASE.parentId);
       insertChild(db, DEFER_COMMIT_VIOLATION_CASE.childWithMissingParent);
-    }, { deferForeignKeys: true })).toThrow(EXPECTED_DB_ERRORS.foreignKey);
+    }, DEFER_FOREIGN_KEYS_OPTIONS)).toThrow(EXPECTED_DB_ERRORS.foreignKey);
     expect(db.prepare('SELECT count(*) AS n FROM parent').get()).toEqual(DEFER_COMMIT_VIOLATION_CASE.expectedParentCount);
     expect(db.isTransaction).toBe(false);
   });

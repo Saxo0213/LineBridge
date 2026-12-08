@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DatabaseSync } from '../../src/main/db/sqlite.ts';
 import {
   EXPECTED_MIGRATION_ERRORS, EXPECTED_TABLES, FAKE_MIGRATION_ATTACHMENT, FAKE_MIGRATION_CHAT, FAKE_MIGRATION_MESSAGE, FAKE_MIGRATION_REVISION,
-  NULL_KEY_META_VALUE, RECALLED_AT_CASE, SEND_LOG_APPEND_ONLY_CASE, SEND_LOG_ID_CASE, SEND_LOG_OVERWRITE_CASE, type FakeSendLogRow,
+  EXPECTED_NO_ROWS, EXPECTED_RECALLED_AT_TYPE, FAKE_NO_CONTENT, NULL_KEY_META_VALUE, RECALLED_AT_CASE, SEND_LOG_APPEND_ONLY_CASE, SEND_LOG_ID_CASE, SEND_LOG_OVERWRITE_CASE, type FakeSendLogRow,
 } from '../fixtures/migration-001-data.ts';
 
 const SQL = readFileSync(new URL('../../src/main/db/migrations/001_init.sql', import.meta.url), 'utf8');
@@ -49,14 +49,14 @@ describe('001_init.sql', () => {
     const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
       .all().map((row) => row.name);
     expect(tables).toEqual(EXPECTED_TABLES);
-    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual(EXPECTED_NO_ROWS);
   });
 
   it('沒有任何 account_id 欄位', () => {
     const db = migrated();
     const columns = db.prepare(`SELECT m.name AS tbl, p.name AS col FROM sqlite_master m, pragma_table_info(m.name) p
       WHERE m.type = 'table' AND p.name = 'account_id'`).all();
-    expect(columns).toEqual([]);
+    expect(columns).toEqual(EXPECTED_NO_ROWS);
   });
 
   it('send_log 可以新增，UPDATE 與 DELETE 被擋下，資料不變', () => {
@@ -98,7 +98,7 @@ describe('001_init.sql', () => {
 
   it('〔補強〕S4：訊息有附件時不能刪除', () => {
     const db = migrated();
-    seedMessage(db, null);
+    seedMessage(db, FAKE_NO_CONTENT);
     const attachment = FAKE_MIGRATION_ATTACHMENT;
     db.prepare(`INSERT INTO attachments (attachment_id, external_attachment_id, chat_type, chat_id, message_id, kind)
       VALUES (?, ?, ?, ?, ?, ?)`).run(attachment.attachmentId, attachment.externalAttachmentId, FAKE_MIGRATION_CHAT.chatType,
@@ -109,7 +109,7 @@ describe('001_init.sql', () => {
 
   it('〔補強〕S1：(message_id, digest) 唯一', () => {
     const db = migrated();
-    seedMessage(db, null);
+    seedMessage(db, FAKE_NO_CONTENT);
     const [firstRevision, secondRevision] = FAKE_MIGRATION_REVISION.revisionIds;
     const insert = db.prepare('INSERT INTO message_revisions (revision_id, message_id, reason, digest) VALUES (?, ?, ?, ?)');
     const write = (revisionId: string) =>
@@ -130,7 +130,7 @@ describe('001_init.sql', () => {
 
     setContent(RECALLED_AT_CASE.unsent);
     const first = read();
-    expect(typeof first).toBe('number');
+    expect(typeof first).toBe(EXPECTED_RECALLED_AT_TYPE);
 
     db.prepare('UPDATE messages SET content = ?, recalled_at = ? WHERE message_id = ?')
       .run(RECALLED_AT_CASE.stillUnsent, RECALLED_AT_CASE.attemptedRecalledAt, messageId);

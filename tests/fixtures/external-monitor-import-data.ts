@@ -15,6 +15,11 @@ export const IMPORT_CURSOR_3 = fakeCursor(3);
 export const IMPORT_START_CHECKPOINT = {};
 export const IMPORT_HIGH_WATER = IMPORT_CURSOR_2;
 export const IMPORT_ELIGIBLE_COUNT = '2';
+/** catalog 案例：開始匯入時還不知道 high water 與列數。 */
+export const IMPORT_NO_HIGH_WATER = null;
+export const IMPORT_NO_ELIGIBLE_COUNT = null;
+/** 匯入頁的批次標記為初次匯入。 */
+export const IMPORT_INITIAL_IMPORT_FLAG = true;
 
 export const IMPORT_ERRORS = {
   rowCountMismatch: 'External initial import row count mismatch',

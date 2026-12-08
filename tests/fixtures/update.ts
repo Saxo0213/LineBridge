@@ -105,3 +105,5 @@ export const EXPECTED_IPC_OPEN_FAILED_ERRNO = { ok: false, code: 'dashboard_open
 export const FAKE_OTHER_FOLDER_CONFIG: UpdateCheckConfig = { ...FAKE_UPDATE_CONFIG, folder: 'C:\\FakeRelease\\Other' };
 /** shell.openPath 失敗時回的自由文字（不外傳）。 */
 export const FAKE_OPEN_FAILURE_MESSAGE = 'Fake free text error';
+/** shell.openPath 成功時回空字串。 */
+export const FAKE_OPEN_SUCCESS = '';

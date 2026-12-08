@@ -65,6 +65,13 @@ export const RECALLED_AT_CASE = {
   backToText: '{"type":"text"}',
 } as const;
 
+/** recalled_at 填入的值是 ms 整數。 */
+export const EXPECTED_RECALLED_AT_TYPE = 'number';
+/** 附件與 revision 的案例：訊息沒有 content。 */
+export const FAKE_NO_CONTENT = null;
+/** foreign_key_check 與 account_id 欄位查詢沒有任何列。 */
+export const EXPECTED_NO_ROWS: readonly unknown[] = [];
+
 /** 預期的錯誤訊息。 */
 export const EXPECTED_MIGRATION_ERRORS = {
   appendOnly: /append-only/,

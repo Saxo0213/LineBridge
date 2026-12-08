@@ -9,7 +9,7 @@ import { dashboardDeps, FAKE_CHAT_REFRESH_INITIAL_KEY, FAKE_CHAT_REFRESH_STEPS, 
   FAKE_INVALID_SEND_STOPPED_INPUTS, FAKE_NON_SYNC_EVENT, FAKE_PROGRESS_PERCENT_CASES, FAKE_SEND_LOG_EMPTY_RESULT, FAKE_SEND_LOG_LIMIT_CASE,
   FAKE_SEND_LOG_RESULT, FAKE_SEND_RECHECK_CONFIG, FAKE_SEND_STOP_INITIAL, FAKE_SEND_STOP_LEVELS, FAKE_SEND_STOP_ON_INPUT, FAKE_SEND_STOP_STEPS,
   FAKE_SEND_STOPPED_AFTER_INVALID, FAKE_STORE_WRITE_ERROR, FAKE_STORE_WRITE_FAILED, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS, FAKE_SYNC_SNAPSHOT_RESULT,
-  FAKE_UNAVAILABLE_RESULT, openDashboardFixture, type FakeRecheckCase } from '../fixtures/dashboard.ts';
+  FAKE_UNAVAILABLE_RESULT, openDashboardFixture, type FakeRecheckCase, FAKE_NO_DASHBOARD_STORE, FAKE_NO_PENDING_SENDS } from '../fixtures/dashboard.ts';
 
 let db: DatabaseSync | null = null;
 afterEach(() => {
@@ -30,7 +30,7 @@ describe('sync snapshot', () => {
   });
 
   it('returns the snapshot kept by main', () => {
-    expect(createDashboardIpcHandlers(dashboardDeps(null, [], FAKE_SYNC_SNAPSHOT_AFTER_EVENTS)).getSyncSnapshot())
+    expect(createDashboardIpcHandlers(dashboardDeps(FAKE_NO_DASHBOARD_STORE, FAKE_NO_PENDING_SENDS, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS)).getSyncSnapshot())
       .toEqual(FAKE_SYNC_SNAPSHOT_RESULT);
   });
 
@@ -61,7 +61,7 @@ describe('send log', () => {
   });
 
   it('returns an empty list without a DB', () => {
-    expect(createDashboardIpcHandlers(dashboardDeps(null)).listSendLog()).toEqual(FAKE_SEND_LOG_EMPTY_RESULT);
+    expect(createDashboardIpcHandlers(dashboardDeps(FAKE_NO_DASHBOARD_STORE)).listSendLog()).toEqual(FAKE_SEND_LOG_EMPTY_RESULT);
   });
 });
 
@@ -96,7 +96,7 @@ describe('global send stop', () => {
 
   it('reports a missing DB and a failed write by code', () => {
     const { store } = setup();
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null));
+    const handlers = createDashboardIpcHandlers(dashboardDeps(FAKE_NO_DASHBOARD_STORE));
     expect(handlers.getSendStopped()).toEqual(FAKE_UNAVAILABLE_RESULT);
     expect(handlers.setSendStopped(FAKE_SEND_STOP_ON_INPUT)).toEqual(FAKE_UNAVAILABLE_RESULT);
     const failing: DashboardStore = { ...store, setSendStopped: () => { throw FAKE_STORE_WRITE_ERROR; } };

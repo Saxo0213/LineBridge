@@ -4,7 +4,7 @@ import { nativeReactions } from '../../src/main/db/repositories/native-reactions
 import { FAKE_REACTION_FUN, FAKE_REACTION_NICE, FAKE_REACTION_PAID } from '../fixtures/external-monitor.ts';
 import {
   EXPECTED_CANCELLED, EXPECTED_DUPLICATE_REACTOR, EXPECTED_FUN_SAMPLE, EXPECTED_MANY_GROUPS_COUNT, EXPECTED_MANY_REACTORS, EXPECTED_NICE_SAMPLE,
-  EXPECTED_PAID_SAMPLE, EXPECTED_SORTED_KINDS, EXPECTED_THREE_REACTORS, FAKE_BAD_PAID, FAKE_CANCELLED, FAKE_DUPLICATE_REACTOR, FAKE_MALFORMED_RAWS,
+  EXPECTED_NO_REACTIONS, EXPECTED_PAID_SAMPLE, EXPECTED_SORTED_KINDS, EXPECTED_THREE_REACTORS, FAKE_BAD_PAID, FAKE_CANCELLED, FAKE_DUPLICATE_REACTOR, FAKE_MALFORMED_RAWS,
   FAKE_MANY_GROUPS, FAKE_MANY_REACTORS, FAKE_SORT_BY_CREATED, FAKE_THREE_REACTORS, FAKE_UNKNOWN_TYPES, FAKE_WRAPPED_CELL, rawWith,
 } from '../fixtures/native-reactions-data.ts';
 
@@ -32,16 +32,16 @@ describe('nativeReactions', () => {
   });
 
   it('略過未知的 PredefinedType 與 type', () => {
-    expect(nativeReactions(rawWith(FAKE_UNKNOWN_TYPES))).toEqual([]);
+    expect(nativeReactions(rawWith(FAKE_UNKNOWN_TYPES))).toEqual(EXPECTED_NO_REACTIONS);
   });
 
   it('略過 id 格式不對的付費 reaction', () => {
-    expect(nativeReactions(rawWith(FAKE_BAD_PAID))).toEqual([]);
+    expect(nativeReactions(rawWith(FAKE_BAD_PAID))).toEqual(EXPECTED_NO_REACTIONS);
   });
 
   it('缺少、空白、格式錯誤的 cell 回傳 []', () => {
     for (const raw of FAKE_MALFORMED_RAWS) {
-      expect(nativeReactions(raw)).toEqual([]);
+      expect(nativeReactions(raw)).toEqual(EXPECTED_NO_REACTIONS);
     }
   });
 

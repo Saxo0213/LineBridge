@@ -8,7 +8,8 @@ import {
   EXPECTED_BAD_HOST_REPLY, EXPECTED_CROSS_ORIGIN_REPLY, EXPECTED_INITIALIZE_REPLY, EXPECTED_INITIALIZED_REPLY, EXPECTED_NOT_FOUND_REPLY,
   EXPECTED_OK_STATUS, EXPECTED_PARSE_ERROR_REPLY, EXPECTED_PING_REPLY, EXPECTED_TOO_LARGE_REPLY, EXPECTED_TOOLS_LIST_REPLY,
   FAKE_BODY_LIMIT_BYTES, FAKE_CHUNKED_HEADERS, FAKE_ENDPOINT_PATTERN, FAKE_INVALID_JSON, FAKE_LISTEN_HOST, FAKE_ORIGINS, FAKE_OTHER_PATH,
-  FAKE_RATE_LIMIT, FAKE_SERVER_STATUS, fakeAcceptedHosts, fakeRejectedHosts,
+  FAKE_RATE_LIMIT, FAKE_SERVER_STATUS, fakeAcceptedHosts, fakeRejectedHosts, FAKE_JSON_HEADERS, FAKE_MCP_PATH, FAKE_NO_EXTRA_HEADERS, FAKE_POST_METHOD,
+  FAKE_RANDOM_PORT_OPTIONS, fakeContentLengthHeaders,
 } from '../fixtures/mcp-http-server-data.ts';
 
 interface HttpReply { status: number; body: unknown }
@@ -23,7 +24,7 @@ afterEach(async () => {
 async function startServer(): Promise<number> {
   const dispatcher = new McpDispatcher({ config: FAKE_MCP_CONFIG, tools: createToolRegistry([FAKE_ECHO_TOOL]),
     rateLimiter: new SlidingWindowRateLimiter(FAKE_RATE_LIMIT) });
-  server = new McpHttpServer(dispatcher, { port: 0 });
+  server = new McpHttpServer(dispatcher, FAKE_RANDOM_PORT_OPTIONS);
   await server.start();
   const port = server.status().port;
   if (port === null) throw new Error('server not running');
@@ -31,10 +32,10 @@ async function startServer(): Promise<number> {
 }
 
 /** 送出一個 POST /mcp；headers 可覆寫 Host、加上 Origin。 */
-function post(port: number, body: string, headers: Record<string, string> = {}, path = '/mcp'): Promise<HttpReply> {
+function post(port: number, body: string, headers: Record<string, string> = FAKE_NO_EXTRA_HEADERS, path = FAKE_MCP_PATH): Promise<HttpReply> {
   return new Promise((resolve, reject) => {
-    const req = request({ host: FAKE_LISTEN_HOST, port, path, method: 'POST',
-      headers: { 'content-type': 'application/json', host: `${FAKE_LISTEN_HOST}:${port}`, ...headers } }, (res) => {
+    const req = request({ host: FAKE_LISTEN_HOST, port, path, method: FAKE_POST_METHOD,
+      headers: { ...FAKE_JSON_HEADERS, host: `${FAKE_LISTEN_HOST}:${port}`, ...headers } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
       res.on('end', () => {
@@ -80,13 +81,13 @@ describe('McpHttpServer guards', () => {
     const port = await startServer();
     const body = oversizedBody();
     expect(Buffer.byteLength(body)).toBeGreaterThan(FAKE_BODY_LIMIT_BYTES);
-    expect(await post(port, body, { 'content-length': String(Buffer.byteLength(body)) })).toEqual(EXPECTED_TOO_LARGE_REPLY);
+    expect(await post(port, body, fakeContentLengthHeaders(body))).toEqual(EXPECTED_TOO_LARGE_REPLY);
     expect(await post(port, body, FAKE_CHUNKED_HEADERS)).toEqual(EXPECTED_TOO_LARGE_REPLY);
   });
 
   it('answers 404 for another path and 400 for invalid JSON', async () => {
     const port = await startServer();
-    expect(await post(port, JSON.stringify(RPC_PING), {}, FAKE_OTHER_PATH)).toEqual(EXPECTED_NOT_FOUND_REPLY);
+    expect(await post(port, JSON.stringify(RPC_PING), FAKE_NO_EXTRA_HEADERS, FAKE_OTHER_PATH)).toEqual(EXPECTED_NOT_FOUND_REPLY);
     expect(await post(port, FAKE_INVALID_JSON)).toEqual(EXPECTED_PARSE_ERROR_REPLY);
   });
 });

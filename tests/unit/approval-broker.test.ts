@@ -14,12 +14,13 @@ import {
   FAKE_ORPHAN_IDS, FAKE_OUTCOME_APPROVED, FAKE_OUTCOME_CANCELLED, FAKE_OUTCOME_EXPIRED, FAKE_OUTCOME_REJECTED, FAKE_OUTCOME_STORE_FAILED,
   FAKE_PENDING_ID, FAKE_PENDING_ID_PREFIX, FAKE_PENDING_ROW, FAKE_REJECTED_ROW, FAKE_REPO_APPROVED_AT, FAKE_REPO_APPROVED_ROW,
   FAKE_REPO_APPROVED_STATE, FAKE_REPO_BAD_JSON_ENTRY, FAKE_REPO_ENTRY, FAKE_REPO_INVALID_AT, FAKE_REPO_INVALID_STATE, FAKE_REPO_INVALID_STATE_ERROR,
-  FAKE_REPO_REJECTED_AT, FAKE_REPO_REJECTED_STATE, FAKE_STORE_ERROR_CODE, FAKE_UNKNOWN_PENDING_ID,
+  FAKE_REPO_REJECTED_AT, FAKE_REPO_REJECTED_STATE, FAKE_STORE_ERROR_CODE, FAKE_UNKNOWN_PENDING_ID, EXPECTED_NO_CREATED_EVENTS,
+  EXPECTED_NO_PENDING, FAKE_DECIDE_NOT_CHANGED, FAKE_NEVER_TIMER_ID, FAKE_NO_PENDING_ENTRIES,
 } from '../fixtures/approval-broker-data.ts';
 import { fakeCodedError } from '../fixtures/errors.ts';
 
 /** 時限永遠不到的計時器。 */
-const never = { setTimer: () => 0, clearTimer: () => undefined };
+const never = { setTimer: () => FAKE_NEVER_TIMER_ID, clearTimer: () => undefined };
 
 function setup(clock: { now: number } = { now: FAKE_APPROVAL_NOW }, wrap: (store: PendingSendRepository) => ApprovalStore = (store) => store) {
   const db = openDatabase(':memory:');
@@ -52,7 +53,7 @@ describe('approval broker', () => {
     expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_OK);
     expect(await waiting).toEqual(FAKE_OUTCOME_APPROVED);
     expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_APPROVED_ROW);
-    expect(broker.listPending()).toEqual([]);
+    expect(broker.listPending()).toEqual(EXPECTED_NO_PENDING);
   });
 
   it('resolves rejected when rejected, and a second decision is refused', async () => {
@@ -91,7 +92,7 @@ describe('approval broker', () => {
     controller.abort();
     expect(await broker.request(FAKE_APPROVAL_REQUEST, controller.signal)).toEqual(FAKE_OUTCOME_CANCELLED);
     expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_CANCELLED_ROW);
-    expect(created).toEqual([]);
+    expect(created).toEqual(EXPECTED_NO_CREATED_EVENTS);
     expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_NOT_PENDING);
   });
 
@@ -114,7 +115,7 @@ describe('approval broker', () => {
     expect(await waiting).toEqual(FAKE_OUTCOME_STORE_FAILED);
     expect(decided).toEqual(FAKE_FAILED_DECIDED_EVENTS);
     expect(broker.approve(FAKE_PENDING_ID)).toEqual(FAKE_DECISION_NOT_PENDING);
-    expect(broker.listPending()).toEqual([]);
+    expect(broker.listPending()).toEqual(EXPECTED_NO_PENDING);
     expect(store.get(FAKE_PENDING_ID)).toEqual(FAKE_PENDING_ROW);
   });
 
@@ -140,7 +141,8 @@ describe('approval broker', () => {
 
   it('reports a failed write without waiting', async () => {
     const broker = createApprovalBroker({
-      store: { create: () => { throw fakeCodedError(FAKE_STORE_ERROR_CODE); }, decide: () => false, listPending: () => [] },
+      store: { create: () => { throw fakeCodedError(FAKE_STORE_ERROR_CODE); }, decide: () => FAKE_DECIDE_NOT_CHANGED,
+        listPending: () => FAKE_NO_PENDING_ENTRIES },
       config: { timeoutMs: FAKE_APPROVAL_TIMEOUT_MS },
       ...never,
     });
@@ -157,7 +159,7 @@ describe('PendingSendRepository', () => {
     expect(store.decide(FAKE_REPO_ENTRY.id, FAKE_REPO_APPROVED_STATE, FAKE_REPO_APPROVED_AT)).toBe(true);
     expect(store.decide(FAKE_REPO_ENTRY.id, FAKE_REPO_REJECTED_STATE, FAKE_REPO_REJECTED_AT)).toBe(false);
     expect(store.get(FAKE_REPO_ENTRY.id)).toEqual(FAKE_REPO_APPROVED_ROW);
-    expect(store.listPending()).toEqual([]);
+    expect(store.listPending()).toEqual(EXPECTED_NO_PENDING);
     expect(() => store.decide(FAKE_REPO_ENTRY.id, FAKE_REPO_INVALID_STATE as never, FAKE_REPO_INVALID_AT)).toThrow(FAKE_REPO_INVALID_STATE_ERROR);
     expect(() => store.create(FAKE_REPO_BAD_JSON_ENTRY)).toThrow();
   });

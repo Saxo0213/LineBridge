@@ -15,7 +15,7 @@ import {
   EXPECTED_FAKE_READ_RESULT, FAKE_SEND_NOT_STOPPED, FAKE_SEND_STOPPED_ON, FILTER_VISIBLE_CASE, FIND_WINDOW_CALL, GUARD_ALLOWED, LEVEL_TABLE,
   LEVELS, LOOSE_RATE_LIMIT, OK_HTTP_STATUS, PERMISSION_CHANGE_CASES, PERMISSION_CODES, READ_ARGS_WITHOUT_CHAT, SEND_ARGS_WITHOUT_CHAT,
   SEND_CALL_WITHOUT_ARGS, SEND_STOPPED_CASE, TARGET_FROM_ARGUMENTS_CASES, TOOL_NAMES, UNSENDABLE_CHAT_TYPE_CASE, UNSET_EQUALS_READ_CASE,
-  UNSET_LEVEL_CASES, VISIBILITY_CASE, deniedResponse, guardDenied,
+  UNSET_LEVEL_CASES, VISIBILITY_CASE, deniedResponse, guardDenied, FAKE_NO_RESOLVED_TARGETS, FAKE_UNRESOLVABLE_TARGETS, FAKE_UNSET_LEVEL,
 } from '../fixtures/permissions-policy-data.ts';
 
 const POLICY = { unsendableChatTypes: FAKE_GUARD_CONFIG.unsendableChatTypes };
@@ -38,7 +38,7 @@ function setupStore() {
 
 describe('decidePermission (F5 權限等級)', () => {
   it('treats a chat that was never set as read', () => {
-    for (const [action, expected] of UNSET_LEVEL_CASES) expect(decide(null, action)).toEqual(expected);
+    for (const [action, expected] of UNSET_LEVEL_CASES) expect(decide(FAKE_UNSET_LEVEL, action)).toEqual(expected);
     const { unsetLevel, readLevel, action } = UNSET_EQUALS_READ_CASE;
     expect(decide(unsetLevel, action)).toEqual(decide(readLevel, action));
   });
@@ -153,8 +153,8 @@ describe('createPermissionGuard with several resolved chats (T5.2 find_chat_wind
   });
 
   it('denies find_window when no chat is resolved (empty list or null)', async () => {
-    expect(await guardFor([]).guard.check(FIND_WINDOW_CALL, signal)).toEqual(guardDenied(PERMISSION_CODES.targetRequired));
-    expect(await guardFor(null).guard.check(FIND_WINDOW_CALL, signal)).toEqual(guardDenied(PERMISSION_CODES.targetRequired));
+    expect(await guardFor(FAKE_NO_RESOLVED_TARGETS).guard.check(FIND_WINDOW_CALL, signal)).toEqual(guardDenied(PERMISSION_CODES.targetRequired));
+    expect(await guardFor(FAKE_UNRESOLVABLE_TARGETS).guard.check(FIND_WINDOW_CALL, signal)).toEqual(guardDenied(PERMISSION_CODES.targetRequired));
   });
 
   it('returns the first deny before any approval, and approval when one chat is confirm', async () => {

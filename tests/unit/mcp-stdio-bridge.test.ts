@@ -10,7 +10,8 @@ import {
   EXPECTED_DEFAULT_TIMEOUT_MS, EXPECTED_ERROR_LINE, EXPECTED_FORWARD_OUTPUT, EXPECTED_HTTP_ERROR_OUTPUT, EXPECTED_OVERSIZE_OUTPUT,
   EXPECTED_SEND_TIMEOUT_MS, EXPECTED_URL_REJECTED_ERROR, EXPECTED_URL_REQUIRED_ERROR, FAKE_BRIDGE_RATE_LIMIT, FAKE_DEFAULT_TIMEOUT_TOOLS,
   FAKE_ENV_WITH_OLD_NAME, FAKE_ERROR_LINE_ID, FAKE_ERROR_LINE_MESSAGE, FAKE_FORWARD_LINES, FAKE_ID_PREFIX_CASES, FAKE_MCP_PATH,
-  FAKE_OVERSIZE_LINE, FAKE_PING_NAMED_SEND, FAKE_REJECTED_URLS, FAKE_SEND_TOOL_CALL, FAKE_WRONG_PATH,
+  FAKE_OVERSIZE_LINE, FAKE_PING_NAMED_SEND, FAKE_REJECTED_URLS, FAKE_SEND_TOOL_CALL, FAKE_WRONG_PATH, FAKE_EMPTY_ENV, FAKE_EMPTY_TOOL_ARGS,
+  FAKE_RANDOM_PORT_OPTIONS,
 } from '../fixtures/mcp-stdio-bridge-data.ts';
 
 let server: McpHttpServer | null = null;
@@ -22,7 +23,7 @@ afterEach(async () => {
 async function startServer(): Promise<string> {
   const dispatcher = new McpDispatcher({ config: FAKE_MCP_CONFIG, tools: createToolRegistry([FAKE_ECHO_TOOL]),
     rateLimiter: new SlidingWindowRateLimiter(FAKE_BRIDGE_RATE_LIMIT) });
-  server = new McpHttpServer(dispatcher, { port: 0 });
+  server = new McpHttpServer(dispatcher, FAKE_RANDOM_PORT_OPTIONS);
   await server.start();
   return `http://127.0.0.1:${String(server.status().port)}${FAKE_MCP_PATH}`;
 }
@@ -43,7 +44,7 @@ describe('pure functions', () => {
   it('gives send_to_target the long timeout and everything else 10 s', () => {
     expect(requestTimeoutMs(FAKE_SEND_TOOL_CALL)).toBe(SEND_REQUEST_TIMEOUT_MS);
     expect(SEND_REQUEST_TIMEOUT_MS).toBe(EXPECTED_SEND_TIMEOUT_MS);
-    for (const name of FAKE_DEFAULT_TIMEOUT_TOOLS) expect(requestTimeoutMs(rpcToolsCall(name, {}))).toBe(EXPECTED_DEFAULT_TIMEOUT_MS);
+    for (const name of FAKE_DEFAULT_TIMEOUT_TOOLS) expect(requestTimeoutMs(rpcToolsCall(name, FAKE_EMPTY_TOOL_ARGS))).toBe(EXPECTED_DEFAULT_TIMEOUT_MS);
     expect(requestTimeoutMs(FAKE_PING_NAMED_SEND)).toBe(EXPECTED_DEFAULT_TIMEOUT_MS);
   });
 
@@ -58,7 +59,7 @@ describe('pure functions', () => {
 
 describe('endpoint check', () => {
   it('needs LINEBRIDGE_MCP_URL and accepts only http on 127.0.0.1', async () => {
-    await expect(runBridge({}, new PassThrough(), new PassThrough())).rejects.toThrow(EXPECTED_URL_REQUIRED_ERROR);
+    await expect(runBridge(FAKE_EMPTY_ENV, new PassThrough(), new PassThrough())).rejects.toThrow(EXPECTED_URL_REQUIRED_ERROR);
     await expect(runBridge(FAKE_ENV_WITH_OLD_NAME, new PassThrough(), new PassThrough())).rejects.toThrow(EXPECTED_URL_REQUIRED_ERROR);
     for (const url of FAKE_REJECTED_URLS) {
       await expect(runBridge({ LINEBRIDGE_MCP_URL: url }, new PassThrough(), new PassThrough())).rejects.toThrow(EXPECTED_URL_REJECTED_ERROR);

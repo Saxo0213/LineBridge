@@ -72,6 +72,10 @@ import {
   WHITELIST_INVALID_EXPECTED,
   WHITELIST_UNREADABLE_EXPECTED,
   type ContractCase,
+  EXPECTED_EXIT_OK,
+  NO_REQUEST_LINES,
+  pureArgs,
+  whitelistArgs,
 } from '../fixtures/uia-line-uia-data.ts';
 
 type Response = Record<string, unknown>;
@@ -87,8 +91,8 @@ function run(lines: string[], args: string[]): { status: number | null; response
 
 function pure(requests: (object | string)[], whitelist = REAL_WHITELIST): Response[] {
   const lines = requests.map((r) => (typeof r === 'string' ? r : JSON.stringify(r)));
-  const { status, responses } = run(lines, ['--pure', '--whitelist', whitelist]);
-  expect(status).toBe(0);
+  const { status, responses } = run(lines, pureArgs(whitelist));
+  expect(status).toBe(EXPECTED_EXIT_OK);
   return responses;
 }
 
@@ -319,7 +323,7 @@ describe('request and response contract', () => {
   });
 
   it('rejects an unknown startup argument with one JSON line and exit code 2', () => {
-    const { status, responses } = run([], UNKNOWN_STARTUP_ARGS);
+    const { status, responses } = run(NO_REQUEST_LINES, UNKNOWN_STARTUP_ARGS);
     expect(status).toBe(UNKNOWN_STARTUP_STATUS);
     expect(responses).toEqual(UNKNOWN_STARTUP_EXPECTED);
   });
@@ -327,13 +331,13 @@ describe('request and response contract', () => {
 
 describe('UIA commands: checks that answer before LINE is looked up', () => {
   it('validates arguments before touching LINE', () => {
-    const { status, responses } = run(ARGUMENT_CHECK_CASE.requests.map((r) => JSON.stringify(r)), ['--whitelist', REAL_WHITELIST]);
-    expect(status).toBe(0);
+    const { status, responses } = run(ARGUMENT_CHECK_CASE.requests.map((r) => JSON.stringify(r)), whitelistArgs(REAL_WHITELIST));
+    expect(status).toBe(EXPECTED_EXIT_OK);
     expect(responses).toEqual(ARGUMENT_CHECK_CASE.expected);
   });
 
   it('reports an unreadable whitelist before touching LINE', () => {
-    const { responses } = run([JSON.stringify(VERSION_REQUEST)], ['--whitelist', join(scratch, MISSING_WHITELIST_FILE)]);
+    const { responses } = run([JSON.stringify(VERSION_REQUEST)], whitelistArgs(join(scratch, MISSING_WHITELIST_FILE)));
     expect(responses).toEqual(WHITELIST_UNREADABLE_EXPECTED);
   });
 });

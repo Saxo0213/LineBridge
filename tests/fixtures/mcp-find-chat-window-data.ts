@@ -41,6 +41,7 @@ export const EXACT_NAME_CASES: { name: string; expected: { chatType: string; cha
 ];
 /** 不是部分比對、不分大小寫以外的寫法都不算；沒有 1:1 聊天室的聯絡人不算。 */
 export const NON_MATCHING_NAMES = ['fake group', 'Fake', 'Fake Group ', 'Fake Sender'];
+export const EXPECTED_NO_TARGETS: readonly unknown[] = [];
 
 /** 把隱藏的群組改名成同名，再加一個同名 1:1 聊天室。 */
 export const SAME_NAME_HIDDEN_CHAT = FAKE_HIDDEN_CHAT;

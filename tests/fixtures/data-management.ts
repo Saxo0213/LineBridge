@@ -1,5 +1,5 @@
 // T4.4 資料管理與 MCP client 設定的假資料：假的資料目錄內容、假的設定計畫。不含任何真實使用者資料或設定。
-import { CLEAR_DATA_ARG_PREFIX } from '../../src/main/data-reset.ts';
+import { CLEAR_DATA_ARG_PREFIX, ELECTRON_LOCK_FILE } from '../../src/main/data-reset.ts';
 import type { DataIpcMcpClients } from '../../src/main/ipc/index.ts';
 import type { McpClientConfigPlan, McpClientKind, SettingsLocaleInput } from '../../src/shared/ipc-contract.ts';
 import type { Locale } from '../../src/shared/i18n/index.ts';
@@ -104,6 +104,8 @@ export function fakeInitialDisk(): FakeDataDisk {
   return { clearRequested: false, mcpConfigFiles: {} };
 }
 export const EXPECTED_DISK_UNCHANGED: FakeDataDisk = fakeInitialDisk();
+/** requestClear 替身寫入假磁碟的值。 */
+export const FAKE_CLEAR_REQUESTED = true;
 export const EXPECTED_DISK_CLEAR_REQUESTED: FakeDataDisk = { clearRequested: true, mcpConfigFiles: {} };
 export const EXPECTED_DISK_CLAUDE_WRITTEN: FakeDataDisk = {
   clearRequested: false, mcpConfigFiles: { [FAKE_CLAUDE_PLAN.filePath]: FAKE_CLAUDE_PLAN.contentSha256 } };
@@ -152,6 +154,16 @@ export const FAKE_INVALID_MCP_INPUTS = [
   ['a bad port', 'apply', { ...FAKE_CODEX_PLAN, port: 0 }],
   ['a bad hash', 'apply', { ...FAKE_CODEX_PLAN, contentSha256: 'not-a-hash' }],
 ] as const;
+/** FAKE_INVALID_MCP_INPUTS 中走 mcpPreview 的種類。 */
+export const MCP_PREVIEW_KIND = 'preview';
+
+/** fakeDeps 不覆寫任何 IPC 依賴；沒有 MCP client 設定。 */
+export const FAKE_NO_DEP_OVERRIDES = {};
+export const FAKE_NO_MCP_CLIENTS_OVERRIDES = { mcpClients: null };
+/** 清除後 Electron 資料夾只剩 lock 檔。 */
+export const EXPECTED_ELECTRON_DIR_AFTER_CLEAR = [ELECTRON_LOCK_FILE];
+/** 暫存資料目錄的前綴。 */
+export const FAKE_TEMP_DIR_PREFIX = 'linebridge-t44-';
 
 /** MCP client 設定回傳失敗：預覽沒安裝、寫入失敗（帶下層代碼），以及 IPC 的預期結果與 onError 紀錄。 */
 export const FAKE_MCP_PREVIEW_NOT_INSTALLED = { ok: false, code: 'client_config_not_installed' } as const;

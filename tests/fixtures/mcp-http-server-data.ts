@@ -5,6 +5,14 @@ export const FAKE_LISTEN_HOST = '127.0.0.1';
 export const FAKE_SERVER_STATUS = { running: true, host: FAKE_LISTEN_HOST };
 export const FAKE_ENDPOINT_PATTERN = /^http:\/\/127\.0\.0\.1:\d+\/mcp$/;
 export const FAKE_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
+/** 測試用 server 綁定隨機 port。 */
+export const FAKE_RANDOM_PORT_OPTIONS = { port: 0 };
+/** POST 的預設路徑與標頭；不加任何標頭的請求；帶 Content-Length 的標頭。 */
+export const FAKE_MCP_PATH = '/mcp';
+export const FAKE_POST_METHOD = 'POST';
+export const FAKE_JSON_HEADERS = { 'content-type': 'application/json' };
+export const FAKE_NO_EXTRA_HEADERS = {};
+export const fakeContentLengthHeaders = (body: string) => ({ 'content-length': String(Buffer.byteLength(body)) });
 export const FAKE_BODY_LIMIT_BYTES = 64 * 1024;
 
 const rpcError = (status: number, code: number, message: string) =>

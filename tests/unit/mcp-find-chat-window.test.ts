@@ -10,6 +10,7 @@ import {
   AMBIGUOUS_TOOL_EXPECTED,
   ANY_FINDER_RESULT,
   EXACT_NAME_CASES,
+  EXPECTED_NO_TARGETS,
   FAKE_EXPECTATION,
   fakeExpectations,
   FIND_TITLE,
@@ -92,7 +93,7 @@ describe('MessageQueryRepository.listTargetsByExactName', () => {
   it('matches a chat title, or a 1:1 friend nickname or display name, exactly', () => {
     const { queries } = setup();
     for (const { name, expected } of EXACT_NAME_CASES) expect(queries.listTargetsByExactName(name)).toEqual(expected);
-    for (const name of NON_MATCHING_NAMES) expect(queries.listTargetsByExactName(name)).toEqual([]);
+    for (const name of NON_MATCHING_NAMES) expect(queries.listTargetsByExactName(name)).toEqual(EXPECTED_NO_TARGETS);
   });
 
   it('returns every same-name chat', () => {

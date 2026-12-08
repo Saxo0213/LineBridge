@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { importCursor, mentions, sameJsonValue, toExternalObservation } from '../../src/main/bridge/normalize.ts';
 import { fakeImportRow } from '../fixtures/external-monitor.ts';
 import {
-  CURSOR_WITH_EXTRA, DROPPED_SENDER_NAMES, EMPTY_MENTION_METADATA, EMPTY_MENTION_RANGES, EMPTY_MENTIONS,
+  CURSOR_WITH_EXTRA, DROPPED_SENDER_NAMES, EMPTY_CURSOR, EMPTY_MENTION_METADATA, FAKE_NULL_TEXT, EMPTY_MENTION_RANGES, EMPTY_MENTIONS,
   EXPECTED_BASIC_OBSERVATION, EXPECTED_KEPT_ATTACHMENTS, FAKE_MENTION_RANGES, FAKE_ROW_INDEX, FAKE_ROW_TEXT, FAKE_SENDER_NAME, FAKE_SHORT_TEXT,
   GOOD_ATTACHMENT_ROW_OVERRIDES, INVALID_CURSOR, INVALID_CURSOR_ERROR, MENTION_DEDUP_CASE, MENTION_FULL_TEXT, MENTION_SHORT_TEXT,
   MENTION_SKIP_CASE, MIXED_ATTACHMENT_ROW_OVERRIDES, NUL_TEXT,
@@ -29,14 +29,14 @@ describe('toExternalObservation：ImportRow → observation', () => {
     const ranges = FAKE_MENTION_RANGES;
     expect(toExternalObservation(fakeImportRow(n, MENTION_FULL_TEXT, { mentionRanges: ranges })).mentionRanges).toEqual(ranges);
     expect(toExternalObservation(fakeImportRow(n, MENTION_SHORT_TEXT, { mentionRanges: ranges }))).not.toHaveProperty('mentionRanges');
-    expect(toExternalObservation(fakeImportRow(n, null, { mentionRanges: ranges }))).not.toHaveProperty('mentionRanges');
+    expect(toExternalObservation(fakeImportRow(n, FAKE_NULL_TEXT, { mentionRanges: ranges }))).not.toHaveProperty('mentionRanges');
     expect(toExternalObservation(fakeImportRow(n, MENTION_FULL_TEXT, { mentionRanges: EMPTY_MENTION_RANGES })))
       .not.toHaveProperty('mentionRanges');
   });
 
   it('nativeAttachments：全部通過 schema 才保留，否則省略', () => {
-    expect(toExternalObservation(fakeImportRow(n, null, GOOD_ATTACHMENT_ROW_OVERRIDES)).attachments).toEqual(EXPECTED_KEPT_ATTACHMENTS);
-    expect(toExternalObservation(fakeImportRow(n, null, MIXED_ATTACHMENT_ROW_OVERRIDES)))
+    expect(toExternalObservation(fakeImportRow(n, FAKE_NULL_TEXT, GOOD_ATTACHMENT_ROW_OVERRIDES)).attachments).toEqual(EXPECTED_KEPT_ATTACHMENTS);
+    expect(toExternalObservation(fakeImportRow(n, FAKE_NULL_TEXT, MIXED_ATTACHMENT_ROW_OVERRIDES)))
       .not.toHaveProperty('attachments');
   });
 
@@ -59,14 +59,14 @@ describe('mentions：_contentMetadata.MENTION 的 MENTIONEES', () => {
   });
 
   it('text 為 null、沒有 MENTION、JSON 不合法、MENTIONEES 不是陣列時回傳空結果', () => {
-    expect(mentions(null, metadata(NULL_TEXT_MENTIONEES))).toEqual(EMPTY_MENTIONS);
+    expect(mentions(FAKE_NULL_TEXT, metadata(NULL_TEXT_MENTIONEES))).toEqual(EMPTY_MENTIONS);
     for (const value of EMPTY_MENTION_METADATA) expect(mentions(FAKE_SHORT_TEXT, value)).toEqual(EMPTY_MENTIONS);
   });
 });
 
 describe('importCursor／sameJsonValue', () => {
   it('importCursor：空物件為 null；欄位型別不對時拒絕', () => {
-    expect(importCursor({})).toBeNull();
+    expect(importCursor(EMPTY_CURSOR)).toBeNull();
     expect(importCursor(CURSOR_WITH_EXTRA.input)).toEqual(CURSOR_WITH_EXTRA.expected);
     expect(() => importCursor(INVALID_CURSOR)).toThrow(INVALID_CURSOR_ERROR);
   });

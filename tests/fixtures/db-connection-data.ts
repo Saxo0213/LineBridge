@@ -43,6 +43,9 @@ export const SQL_ERROR_ROLLBACK_CASE = {
   expectedParentCount: { n: 0n },
 } as const;
 
+/** transaction 的選項：COMMIT 時才檢查 foreign key。 */
+export const DEFER_FOREIGN_KEYS_OPTIONS = { deferForeignKeys: true } as const;
+
 /** deferForeignKeys：先寫子表再寫父表。 */
 export const DEFER_FOREIGN_KEYS_CASE = {
   deferred: { child: { id: 1, parentId: 7 } satisfies FakeChildRow, parentId: 7 },

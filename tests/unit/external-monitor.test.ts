@@ -5,7 +5,7 @@ import type { DatabaseSync } from '../../src/main/db/sqlite.ts';
 import { ExternalMonitorRepository, type ExternalObservation } from '../../src/main/db/repositories/external-monitor.ts';
 import { FAKE_SOURCE_ID } from '../fixtures/external-monitor.ts';
 import {
-  EM_CURSOR_1, EM_CURSOR_2, EM_ERRORS, EM_GENERATION, EM_MESSAGE_1, EM_MESSAGE_2, EM_TAIL,
+  EM_CURSOR_1, EM_CURSOR_2, EM_ERRORS, EM_GENERATION, EM_MESSAGE_1, EM_MESSAGE_2, EM_NO_CHECKPOINT, EM_NO_OBSERVATIONS, EM_TAIL,
   attachmentCase, checkpointMismatchCase, communityMemberCase, conflictCase, contentChangeCase, conversationMetadataCase,
   directPollTailCase, dpapiReplaceCase, editCase, editSeed, insertCase, localRowCase, mentionCase, nullTextEditCase,
   pollEditCase, pollForwardCase, recallCase, replayCase, reprojectCase, revisionDedupCase, sourceDeleteCase,
@@ -36,7 +36,7 @@ describe('stageAndProjectBatch：新增與 replay', () => {
   it('新增：寫入 messages、observation、provenance、conversation 與 checkpoint', () => {
     const { db, repo } = setup();
     const c = insertCase;
-    const result = stage(repo, c.batchId, [c.observation], null, c.cursor);
+    const result = stage(repo, c.batchId, [c.observation], EM_NO_CHECKPOINT,c.cursor);
     expect(result).toEqual(c.result);
 
     const row = message(db, c.messageId);
@@ -54,18 +54,18 @@ describe('stageAndProjectBatch：新增與 replay', () => {
   it('replay：同一批再送一次回傳 replayed，不重複寫入；同 batch id 不同內容會被拒絕', () => {
     const { db, repo } = setup();
     const c = replayCase;
-    const first = stage(repo, c.batchId, c.observations, null, c.cursor);
-    const second = stage(repo, c.batchId, c.observations, null, c.cursor);
+    const first = stage(repo, c.batchId, c.observations, EM_NO_CHECKPOINT,c.cursor);
+    const second = stage(repo, c.batchId, c.observations, EM_NO_CHECKPOINT,c.cursor);
     expect(second).toEqual({ ...first, ...c.replayedOverride });
     expect([count(db, 'messages'), count(db, 'external_source_observations'), count(db, 'external_source_batches'),
       count(db, 'message_source_provenance')]).toEqual(c.counts);
-    expect(() => stage(repo, c.batchId, c.mismatchedObservations, null, c.cursor)).toThrow(EM_ERRORS.replayDigest);
+    expect(() => stage(repo, c.batchId, c.mismatchedObservations, EM_NO_CHECKPOINT,c.cursor)).toThrow(EM_ERRORS.replayDigest);
   });
 
   it('同一則訊息以新 batch 重送且內容不變：不產生變更', () => {
     const { db, repo } = setup();
     const c = unchangedResendCase;
-    stage(repo, c.batchIds[0], [c.observation], null, c.cursor);
+    stage(repo, c.batchIds[0], [c.observation], EM_NO_CHECKPOINT,c.cursor);
     const result = stage(repo, c.batchIds[1], [c.observation], c.cursor, c.cursor);
     expect(result).toMatchObject(c.result);
     expect(count(db, 'messages')).toBe(c.messageCount);
@@ -74,7 +74,7 @@ describe('stageAndProjectBatch：新增與 replay', () => {
   it('checkpoint 不符時拒絕，整批 rollback', () => {
     const { db, repo } = setup();
     const { seed, wrongExpected, otherGeneration } = checkpointMismatchCase;
-    stage(repo, seed.batchId, [seed.observation], null, seed.cursor);
+    stage(repo, seed.batchId, [seed.observation], EM_NO_CHECKPOINT,seed.cursor);
     expect(() => stage(repo, wrongExpected.batchId, [wrongExpected.observation], wrongExpected.expected, wrongExpected.cursor))
       .toThrow(EM_ERRORS.checkpointMismatch);
     expect(() => repo.stageAndProjectBatch({ sourceId: FAKE_SOURCE_ID, generation: otherGeneration.generation,
@@ -89,8 +89,8 @@ describe('stageAndProjectBatch：新增與 replay', () => {
   it('PC LINE 傳送中的本機列（native id 不是 LINE int64）在 direct poll 被略過', () => {
     const { db, repo } = setup();
     const c = localRowCase;
-    const result = repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION, expectedCheckpoint: null, batchId: c.batchId,
-      cursor: c.cursor, forwardObservations: [c.observation], tailObservations: [] });
+    const result = repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION, expectedCheckpoint: EM_NO_CHECKPOINT, batchId: c.batchId,
+      cursor: c.cursor, forwardObservations: [c.observation], tailObservations: EM_NO_OBSERVATIONS});
     expect(result).toMatchObject(c.result);
     expect(count(db, 'messages')).toBe(c.messageCount);
   });
@@ -99,7 +99,7 @@ describe('stageAndProjectBatch：新增與 replay', () => {
 describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
   function seed() {
     const ctx = setup();
-    stage(ctx.repo, editSeed.batchId, [editSeed.observation], null, editSeed.cursor);
+    stage(ctx.repo, editSeed.batchId, [editSeed.observation], EM_NO_CHECKPOINT,editSeed.cursor);
     return { ...ctx, original: editSeed.observation };
   }
 
@@ -139,7 +139,7 @@ describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
     const c = revisionDedupCase;
     for (const batchId of c.batchIds) stage(repo, batchId, [c.observation], EM_CURSOR_1, EM_CURSOR_1);
     repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION, expectedCheckpoint: EM_CURSOR_1, batchId: c.pollBatchId,
-      cursor: EM_CURSOR_1, forwardObservations: [c.observation], tailObservations: [] });
+      cursor: EM_CURSOR_1, forwardObservations: [c.observation], tailObservations: EM_NO_OBSERVATIONS});
     expect(db.prepare('SELECT text_content, reason FROM message_revisions').all()).toEqual(c.revisions);
   });
 
@@ -152,7 +152,7 @@ describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
 
     // 原本是 null → 編輯後有文字
     const other = setup();
-    stage(other.repo, fromNull.seed.batchId, [fromNull.seed.observation], null, EM_CURSOR_1);
+    stage(other.repo, fromNull.seed.batchId, [fromNull.seed.observation], EM_NO_CHECKPOINT,EM_CURSOR_1);
     stage(other.repo, fromNull.edited.batchId, [fromNull.edited.observation], EM_CURSOR_1, EM_CURSOR_1);
     expect(other.db.prepare('SELECT text_content, reason FROM message_revisions').all()).toEqual(fromNull.revisions);
   });
@@ -207,7 +207,7 @@ describe('stageAndProjectBatch：conflict', () => {
   it('同一個 observation id、digest 改變且沒有 native identity：寫入 conflict，訊息不變', () => {
     const { db, repo } = setup();
     const c = conflictCase;
-    stage(repo, c.seed.batchId, [c.seed.observation], null, c.seed.cursor);
+    stage(repo, c.seed.batchId, [c.seed.observation], EM_NO_CHECKPOINT,c.seed.cursor);
     const before = db.prepare('SELECT message_id, text_content FROM messages').all() as Row[];
     expect(before).toHaveLength(c.messageCount);
     expect(String(before[0]?.message_id)).toMatch(c.messageIdPattern);
@@ -226,7 +226,7 @@ describe('stageAndProjectBatch：conflict', () => {
 describe('tail repair', () => {
   function seedTwo() {
     const ctx = setup();
-    stage(ctx.repo, tailSeed.batchId, [tailSeed.a, tailSeed.b], null, tailSeed.cursor);
+    stage(ctx.repo, tailSeed.batchId, [tailSeed.a, tailSeed.b], EM_NO_CHECKPOINT,tailSeed.cursor);
     return { ...ctx, a: tailSeed.a };
   }
 
@@ -251,7 +251,7 @@ describe('tail repair', () => {
 
   it('tail repair 需要既有 checkpoint', () => {
     const { repo } = setup();
-    expect(() => stage(repo, tailNoCheckpointCase.batchId, [], null, tailNoCheckpointCase.cursor, EM_TAIL))
+    expect(() => stage(repo, tailNoCheckpointCase.batchId, EM_NO_OBSERVATIONS,EM_NO_CHECKPOINT,tailNoCheckpointCase.cursor, EM_TAIL))
       .toThrow(EM_ERRORS.tailNeedsCheckpoint);
   });
 
@@ -259,17 +259,17 @@ describe('tail repair', () => {
     const { db, repo } = setup();
     const c = directPollTailCase;
     const a = c.observation;
-    repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION, expectedCheckpoint: null, batchId: c.batchIds[0],
-      cursor: c.cursor, forwardObservations: [a], tailObservations: [] });
+    repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION, expectedCheckpoint: EM_NO_CHECKPOINT, batchId: c.batchIds[0],
+      cursor: c.cursor, forwardObservations: [a], tailObservations: EM_NO_OBSERVATIONS});
     const clean = repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION, expectedCheckpoint: c.cursor,
-      batchId: c.batchIds[1], cursor: c.cursor, forwardObservations: [], tailObservations: [a] });
+      batchId: c.batchIds[1], cursor: c.cursor, forwardObservations: EM_NO_OBSERVATIONS, tailObservations: [a] });
     expect(clean).toMatchObject(c.clean);
     expect(count(db, 'external_source_batches')).toBe(c.batchCountAfterClean);
 
     db.prepare('UPDATE messages SET text_content = ? WHERE message_id = ?').run(c.tamperedText, EM_MESSAGE_1);
     db.prepare('DELETE FROM message_source_provenance').run();
     const repaired = repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION, expectedCheckpoint: c.cursor,
-      batchId: c.batchIds[2], cursor: c.cursor, forwardObservations: [], tailObservations: [a] });
+      batchId: c.batchIds[2], cursor: c.cursor, forwardObservations: EM_NO_OBSERVATIONS, tailObservations: [a] });
     expect(repaired).toMatchObject(c.repaired);
     expect(message(db, EM_MESSAGE_1)?.text_content).toBe(c.restoredText);
     expect(count(db, 'message_source_provenance')).toBe(c.provenanceCount);
@@ -280,14 +280,14 @@ describe('commitDirectPoll', () => {
   const poll = (repo: ExternalMonitorRepository, batchId: string, expected: Record<string, unknown> | null, next: Record<string, unknown>,
     forward: ExternalObservation[], extra: Partial<Parameters<ExternalMonitorRepository['commitDirectPoll']>[0]> = {}) =>
     repo.commitDirectPoll({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION, expectedCheckpoint: expected, batchId, cursor: next,
-      forwardObservations: forward, tailObservations: [], ...extra });
+      forwardObservations: forward, tailObservations: EM_NO_OBSERVATIONS, ...extra });
 
   it('forward：新增訊息、推進 cursor；replay 回傳 replayed 且不帶 changedMessages', () => {
     const { db, repo } = setup();
     const c = pollForwardCase;
-    const first = poll(repo, c.batchId, null, c.cursor, [c.observation]);
+    const first = poll(repo, c.batchId, EM_NO_CHECKPOINT,c.cursor, [c.observation]);
     expect(first).toMatchObject(c.first);
-    expect(poll(repo, c.batchId, null, c.cursor, [c.observation])).toMatchObject(c.replay);
+    expect(poll(repo, c.batchId, EM_NO_CHECKPOINT,c.cursor, [c.observation])).toMatchObject(c.replay);
     expect([count(db, 'messages'), count(db, 'external_source_batches')]).toEqual(c.counts);
     expect(repo.readBatchFence({ sourceId: FAKE_SOURCE_ID, generation: EM_GENERATION })).toEqual(c.fence);
   });
@@ -295,7 +295,7 @@ describe('commitDirectPoll', () => {
   it('forward 編輯（有 marker）寫 revision；同一份舊版本不會重複', () => {
     const { db, repo } = setup();
     const c = pollEditCase;
-    poll(repo, c.original.batchId, null, c.cursor, [c.original.observation]);
+    poll(repo, c.original.batchId, EM_NO_CHECKPOINT,c.cursor, [c.original.observation]);
     poll(repo, c.edited.batchId, c.cursor, c.cursor, [c.edited.observation]);
     expect(db.prepare('SELECT text_content, reason FROM message_revisions').all()).toEqual(c.revisions);
     expect(message(db, EM_MESSAGE_1)?.text_content).toBe(c.text);
@@ -305,9 +305,9 @@ describe('commitDirectPoll', () => {
     const { db, repo } = setup();
     const c = sourceDeleteCase;
     const { a, b } = c;
-    poll(repo, c.batchIds[0], null, c.cursor, [a, b]);
+    poll(repo, c.batchIds[0], EM_NO_CHECKPOINT,c.cursor, [a, b]);
 
-    const deleted = poll(repo, c.batchIds[1], c.cursor, c.cursor, [], { tailObservations: [b], tailWindow: c.deleteWindow });
+    const deleted = poll(repo, c.batchIds[1], c.cursor, c.cursor, EM_NO_OBSERVATIONS,{ tailObservations: [b], tailWindow: c.deleteWindow });
     expect(deleted.changedMessages).toEqual(c.changedMessages);
     const marked = rawOf(message(db, EM_MESSAGE_1));
     expect(Number.isFinite(Date.parse((marked.sourceDeleted as { detectedAt: string }).detectedAt))).toBe(true);
@@ -317,7 +317,7 @@ describe('commitDirectPoll', () => {
     expect(rawOf(message(db, EM_MESSAGE_2)).sourceDeleted).toBeUndefined();
     expect(count(db, 'messages')).toBe(c.messageCount);
 
-    const restored = poll(repo, c.batchIds[2], c.cursor, c.cursor, [], { tailObservations: [a, b], tailWindow: c.restoreWindow });
+    const restored = poll(repo, c.batchIds[2], c.cursor, c.cursor, EM_NO_OBSERVATIONS,{ tailObservations: [a, b], tailWindow: c.restoreWindow });
     expect(restored.changedMessages).toEqual(c.changedMessages);
     expect(rawOf(message(db, EM_MESSAGE_1)).sourceDeleted).toBeUndefined();
     expect(rawOf(message(db, EM_MESSAGE_1)).native).toEqual(a.nativePayload);
@@ -326,8 +326,8 @@ describe('commitDirectPoll', () => {
   it('來源刪除每輪最多標 50 則，從最新的開始；window 下界之前的訊息不判定', () => {
     const { db, repo } = setup();
     const c = sourceDeleteLimitCase;
-    poll(repo, c.batchIds[0], null, c.cursor, c.observations);
-    const result = poll(repo, c.batchIds[1], c.cursor, c.cursor, [], { tailWindow: c.window });
+    poll(repo, c.batchIds[0], EM_NO_CHECKPOINT,c.cursor, c.observations);
+    const result = poll(repo, c.batchIds[1], c.cursor, c.cursor, EM_NO_OBSERVATIONS,{ tailWindow: c.window });
     expect(result.changedMessages).toHaveLength(c.changedCount);
     const marked = (db.prepare(`SELECT message_id FROM messages WHERE json_type(raw, '$.sourceDeleted') IS NOT NULL ORDER BY occurred_at`)
       .all() as Row[]).map((row) => row.message_id);
@@ -337,13 +337,13 @@ describe('commitDirectPoll', () => {
   it('unreadCounts：列出的聊天室覆蓋未讀數，其他聊天室設為 0', () => {
     const { db, repo } = setup();
     const c = unreadCase;
-    poll(repo, c.batchIds[0], null, c.cursor, c.observations);
-    const first = poll(repo, c.batchIds[1], c.cursor, c.cursor, [], { unreadCounts: c.first });
+    poll(repo, c.batchIds[0], EM_NO_CHECKPOINT,c.cursor, c.observations);
+    const first = poll(repo, c.batchIds[1], c.cursor, c.cursor, EM_NO_OBSERVATIONS,{ unreadCounts: c.first });
     expect(first.unreadChanged).toBe(c.firstChanged);
-    const second = poll(repo, c.batchIds[2], c.cursor, c.cursor, [], { unreadCounts: c.second });
+    const second = poll(repo, c.batchIds[2], c.cursor, c.cursor, EM_NO_OBSERVATIONS,{ unreadCounts: c.second });
     expect(second.unreadChanged).toBe(c.secondChanged);
     expect(db.prepare('SELECT chat_id, unread_count FROM conversations ORDER BY chat_id').all()).toEqual(c.rows);
-    expect(() => poll(repo, c.batchIds[3], c.cursor, c.cursor, [], { unreadCounts: c.invalid })).toThrow(EM_ERRORS.invalidUnread);
+    expect(() => poll(repo, c.batchIds[3], c.cursor, c.cursor, EM_NO_OBSERVATIONS,{ unreadCounts: c.invalid })).toThrow(EM_ERRORS.invalidUnread);
   });
 });
 
@@ -351,7 +351,7 @@ describe('附件、提及、社群成員名稱', () => {
   it('附件 metadata 寫入 attachments（queued），重送時補上缺的欄位', () => {
     const { db, repo } = setup();
     const c = attachmentCase;
-    stage(repo, c.first.batchId, [c.first.observation], null, EM_CURSOR_1);
+    stage(repo, c.first.batchId, [c.first.observation], EM_NO_CHECKPOINT,EM_CURSOR_1);
     expect(db.prepare('SELECT external_attachment_id, chat_type, chat_id, message_id, kind, name, mime_type, size_bytes, status, error FROM attachments').all())
       .toEqual(c.rows);
     expect(message(db, EM_MESSAGE_1)).toMatchObject(c.row);
@@ -363,7 +363,7 @@ describe('附件、提及、社群成員名稱', () => {
   it('提及範圍寫入 mention_ranges／mention_ids', () => {
     const { db, repo } = setup();
     const c = mentionCase;
-    stage(repo, c.batchId, [c.observation], null, EM_CURSOR_1);
+    stage(repo, c.batchId, [c.observation], EM_NO_CHECKPOINT,EM_CURSOR_1);
     const row = message(db, EM_MESSAGE_1);
     expect(JSON.parse(String(row?.mention_ranges))).toEqual(c.ranges);
     expect(JSON.parse(String(row?.mention_ids))).toEqual(c.ids);
@@ -372,7 +372,7 @@ describe('附件、提及、社群成員名稱', () => {
   it('社群訊息的寄件者名稱寫入 conversation_members，已知名稱不被空值蓋掉', () => {
     const { db, repo } = setup();
     const c = communityMemberCase;
-    stage(repo, c.named.batchId, [c.named.observation], null, EM_CURSOR_1);
+    stage(repo, c.named.batchId, [c.named.observation], EM_NO_CHECKPOINT,EM_CURSOR_1);
     stage(repo, c.unnamed.batchId, [c.unnamed.observation], EM_CURSOR_1, EM_CURSOR_2);
     expect(db.prepare('SELECT chat_type, chat_id, member_id, display_name FROM conversation_members').all()).toEqual(c.members);
   });
@@ -380,7 +380,7 @@ describe('附件、提及、社群成員名稱', () => {
   it('聊天室標題與 native metadata 只在提供且不同時更新', () => {
     const { db, repo } = setup();
     const c = conversationMetadataCase;
-    stage(repo, c.first.batchId, [c.first.observation], null, EM_CURSOR_1);
+    stage(repo, c.first.batchId, [c.first.observation], EM_NO_CHECKPOINT,EM_CURSOR_1);
     stage(repo, c.second.batchId, [c.second.observation], EM_CURSOR_1, EM_CURSOR_2);
     const row = db.prepare('SELECT title, native_metadata FROM conversations').get() as Row;
     expect(row.title).toBe(c.title);
@@ -390,7 +390,7 @@ describe('附件、提及、社群成員名稱', () => {
   it('plain 信封取代同一列的 dpapi 信封', () => {
     const { db, repo } = setup();
     const c = dpapiReplaceCase;
-    stage(repo, c.protectedRow.batchId, [c.protectedRow.observation], null, EM_CURSOR_1);
+    stage(repo, c.protectedRow.batchId, [c.protectedRow.observation], EM_NO_CHECKPOINT,EM_CURSOR_1);
     expect((rawOf(message(db, EM_MESSAGE_1)).native as { encoding: string }).encoding).toBe(c.protectedEncoding);
     stage(repo, c.plain.batchId, [c.plain.observation], EM_CURSOR_1, EM_CURSOR_1);
     expect(rawOf(message(db, EM_MESSAGE_1)).native).toEqual(c.plain.observation.nativePayload);

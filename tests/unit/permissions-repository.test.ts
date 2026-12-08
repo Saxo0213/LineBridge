@@ -7,7 +7,7 @@ import { SettingsRepository } from '../../src/main/db/repositories/settings.ts';
 import { effectiveLevel } from '../../src/main/permissions/index.ts';
 import { FAKE_DIRECT, FAKE_GROUP } from '../fixtures/permissions.ts';
 import {
-  EXPECTED_DEFAULT_LEVEL, EXPECTED_DIRECT_LEVEL, EXPECTED_GROUP_LEVEL, EXPECTED_INVALID_LEVEL_ERROR, EXPECTED_PERMISSION_ROWS,
+  EXPECTED_DEFAULT_LEVEL, EXPECTED_DIRECT_LEVEL, EXPECTED_NO_PERMISSION_ROWS, EXPECTED_GROUP_LEVEL, EXPECTED_INVALID_LEVEL_ERROR, EXPECTED_PERMISSION_ROWS,
   EXPECTED_SEND_STOPPED_OFF, EXPECTED_SEND_STOPPED_ON, FAKE_GARBAGE_SEND_STOPPED_INSERT, FAKE_INVALID_LEVEL, FAKE_INVALID_LEVEL_INSERT,
   FAKE_LEVEL_WRITES, FAKE_OTHER_TYPE_SAME_ID, FAKE_SEND_STOPPED_OFF, FAKE_SEND_STOPPED_ON, SELECT_SEND_STOPPED,
 } from '../fixtures/permissions-repository-data.ts';
@@ -23,7 +23,7 @@ describe('PermissionRepository', () => {
     const { permissions } = setup();
     expect(permissions.getLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId)).toBeNull();
     expect(effectiveLevel(permissions.getLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId))).toBe(EXPECTED_DEFAULT_LEVEL);
-    expect(permissions.listPermissions()).toEqual([]);
+    expect(permissions.listPermissions()).toEqual(EXPECTED_NO_PERMISSION_ROWS);
   });
 
   it('stores and overwrites the level per chat', () => {
@@ -42,7 +42,7 @@ describe('PermissionRepository', () => {
     const { db, permissions } = setup();
     expect(() => permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, FAKE_INVALID_LEVEL as never)).toThrow(EXPECTED_INVALID_LEVEL_ERROR);
     expect(() => db.prepare(FAKE_INVALID_LEVEL_INSERT).run()).toThrow();
-    expect(permissions.listPermissions()).toEqual([]);
+    expect(permissions.listPermissions()).toEqual(EXPECTED_NO_PERMISSION_ROWS);
   });
 });
 

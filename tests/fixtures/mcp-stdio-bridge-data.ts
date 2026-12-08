@@ -3,6 +3,12 @@ import { RPC_INITIALIZED, RPC_PING, rpcToolsCall } from './mcp.ts';
 
 /** 測試用 server 的假速率限制。 */
 export const FAKE_BRIDGE_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
+/** 測試用 server 綁定隨機 port。 */
+export const FAKE_RANDOM_PORT_OPTIONS = { port: 0 };
+/** 不帶參數的工具呼叫。 */
+export const FAKE_EMPTY_TOOL_ARGS = {};
+/** 沒有 LINEBRIDGE_MCP_URL 的環境變數。 */
+export const FAKE_EMPTY_ENV = {};
 
 /** send_to_target 的長 timeout，與其他請求的預設 timeout。 */
 export const EXPECTED_SEND_TIMEOUT_MS = 610_000;

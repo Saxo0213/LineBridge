@@ -14,6 +14,14 @@ export const FAKE_HELLO_FRAME = { version: 1, requestId: 'a'.repeat(32), sequenc
 export const FAKE_HELLO_SPLITS = [2, 7] as const;
 export const FAKE_HELLO_ENVELOPE_OPTIONS = { requestId: FAKE_HELLO_FRAME.requestId, expectedSequence: 1, allowedKeys: ['bridgeVersion'] };
 export const FAKE_HELLO_WITH_EXTRA = { ...FAKE_HELLO_FRAME, unexpected: true };
+/** 前兩段還不構成完整 frame：decoder 回空清單。 */
+export const EXPECTED_NO_FRAMES: readonly unknown[] = [];
+
+/** 長度前綴：4 bytes big-endian，從第 0 byte 開始。 */
+export const FRAME_LENGTH_OFFSET = 0;
+export const FRAME_HEADER_BYTES = 4;
+/** sequence 案例：除了 envelope 欄位，不允許其他欄位。 */
+export const FAKE_NO_ALLOWED_KEYS: string[] = [];
 
 /** 含中文的 frame（UTF-8 編碼）。 */
 export const FAKE_UTF8_FRAME = { version: 1, requestId: 'a'.repeat(32), sequence: 1, type: 'hello', text: '測試' };
@@ -60,7 +68,9 @@ export const FAKE_INVENTORY_RESPONSE = [
 ];
 export const FAKE_INVENTORY_QUEUE_FRAMES = 3;
 export const FAKE_FRAGMENT_BYTES = 3;
-export const FAKE_INVENTORY_MODES = ['coalesced', 'fragmented'] as const;
+export const COALESCED_MODE = 'coalesced';
+export const FRAGMENTED_MODE = 'fragmented';
+export const FAKE_INVENTORY_MODES = [COALESCED_MODE, FRAGMENTED_MODE] as const;
 
 /** closed 之後還有 frame。 */
 export const FAKE_CLOSED_WITH_TRAILING = [

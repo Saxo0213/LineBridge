@@ -228,6 +228,12 @@ export const FAKE_SEND_RATE_LIMIT = { limit: 1000, windowMs: 60_000 };
 export const APPROVAL_REQUIRED_CODE = 'permission_approval_required';
 /** 讀回 send_log 的筆數上限。 */
 export const SEND_LOG_QUERY_LIMIT = 100;
+/** 沒有 send_log 列、沒有等待中的送出。 */
+export const EXPECTED_NO_ROWS: readonly unknown[] = [];
+/** 名稱不是該聊天室時，expectations 替身回 null。 */
+export const FAKE_NO_EXPECTATION = null;
+/** 假的圖片、檔案元件：還沒有貼上或選檔時的路徑。 */
+export const FAKE_NO_CURRENT_PATH = '';
 
 // ── 假的 UIA 元件回應 ──
 

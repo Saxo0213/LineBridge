@@ -101,3 +101,5 @@ export const FAKE_ON_ERROR_EXPECTED: Array<[string, string | null]> = [
 export const FAKE_EMPTY_CONVERSATIONS = { ok: true, value: [] } as const;
 export const FAKE_EMPTY_PAGE = { ok: true, value: { messages: [], olderCursor: null } } as const;
 export const FAKE_EMPTY_SEARCH = { ok: true, value: [] } as const;
+/** 沒有資料庫時傳給 createViewerIpcHandlers 的 store。 */
+export const FAKE_NO_STORE = null;

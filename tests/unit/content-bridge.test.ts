@@ -27,7 +27,8 @@ import {
   PARTIAL_CHAT_EVENT_NAMES, PLAIN_CHAT_EVENT_CONTENT, PLAIN_EVENT_INFOS, POST_NOTIFICATION_CASES, RAW_EDIT_MARKER_CASE,
   REDACTED_CALL, REPLY_RELATION_TYPE, STICON_RANGES, STICON_RAW_TEXT, TRIMMED_TEXT_CASE, UNCONVERTIBLE_LIVE_RAWS, UNKNOWN_CONTENT_TYPE_NAME,
   UNKNOWN_EVENT_LOC_KEY, UNKNOWN_LOC_KEY, UNKNOWN_NATIVE_CONTENT_TYPE, UNSENT_CONTENT, UNSENT_CONTENT_TYPES, UNSENT_FALSE_METADATA,
-  UNSENT_STRING_METADATA, UNSENT_TRUE_METADATA,
+  UNSENT_STRING_METADATA, UNSENT_TRUE_METADATA, EMPTY_NAME_LOOKUP_MIDS, EXPECTED_EMPTY_NAME_COUNT, EXPECTED_NO_EVENT_MIDS,
+  EXPECTED_NO_STICON_RANGES, FAKE_ABSENT_FIELD, FAKE_NULL_CONTENT_TYPE, FAKE_NULL_ENVELOPE, NATIVE_BRIDGE_SOURCE,
 } from '../fixtures/content-bridge-data.ts';
 
 const metadata = (value: Record<string, unknown>) => JSON.stringify(value);
@@ -56,14 +57,14 @@ describe('content bridge rules', () => {
       expect(rules.filter((rule) => rule.contentType === FALLBACK_RULE_CONTENT_TYPE)).toHaveLength(EXPECTED_FALLBACK_RULE_COUNT);
       expect(rules.find((rule) => rule.contentType === CONTENT_TYPE.text)?.version).toBe(EXPECTED_TEXT_RULE_VERSION[source]);
     }
-    expect(bridgeRuleFor('native', UNKNOWN_NATIVE_CONTENT_TYPE).contentType).toBe(FALLBACK_RULE_CONTENT_TYPE);
+    expect(bridgeRuleFor(NATIVE_BRIDGE_SOURCE, UNKNOWN_NATIVE_CONTENT_TYPE).contentType).toBe(FALLBACK_RULE_CONTENT_TYPE);
     expect(contentTypeAliases(LOCATION_ALIAS_CASE.contentType)).toEqual(LOCATION_ALIAS_CASE.expected);
   });
 
   it.each(LIVE_NATIVE_PARITY_CASES)('live 與 native 的 %s 列投影出相同的 content', (_name, input, expected) => {
     const meta = 'metadata' in input ? input.metadata : undefined;
-    const text = 'text' in input ? input.text : null;
-    const nativeResult = native({ _contentType: input.contentType, _text: text, _contentMetadata: meta ? metadata(meta) : null });
+    const text = 'text' in input ? input.text : FAKE_ABSENT_FIELD;
+    const nativeResult = native({ _contentType: input.contentType, _text: text, _contentMetadata: meta ? metadata(meta) : FAKE_ABSENT_FIELD });
     const contact = input.contentType === CONTENT_TYPE.contact && meta && 'mid' in meta ? { mid: meta.mid, displayName: meta.displayName } : undefined;
     const liveResult = live({ contentType: input.contentType, text, ...(meta ? { contentMetadata: meta } : {}) }, contact);
     expect(nativeResult?.content).toEqual(expected);
@@ -100,7 +101,7 @@ describe('content bridge rules', () => {
       expect(live({ contentType: name })?.kind).toBe(bridgeKindFor(number));
     }
     expect(lineContentKind(UNKNOWN_CONTENT_TYPE_NAME)).toBe(FALLBACK_KIND);
-    expect(bridgeKindFor(null)).toBe(FALLBACK_KIND);
+    expect(bridgeKindFor(FAKE_NULL_CONTENT_TYPE)).toBe(FALLBACK_KIND);
   });
 
   it('kind 對照；文字類型不投影 content', () => {
@@ -137,7 +138,7 @@ describe('content bridge rules', () => {
       const envelope = (key: string, args: string) =>
         plainEnvelope({ _id: FAKE_CHAT_EVENT_ID, _contentType: CONTENT_TYPE.chatEvent, _contentMetadata: JSON.stringify({ LOC_KEY: key, LOC_ARGS: args }) });
       expect(nativeChatEventMids(envelope(LOC_KEY.membersAdded,CHAT_EVENT_ARGS.actorAndTwo))).toEqual(EXPECTED_A_MC_MIDS);
-      expect(nativeChatEventMids(envelope(UNKNOWN_EVENT_LOC_KEY, FAKE_MID_A))).toEqual([]);
+      expect(nativeChatEventMids(envelope(UNKNOWN_EVENT_LOC_KEY, FAKE_MID_A))).toEqual(EXPECTED_NO_EVENT_MIDS);
       expect(liveChatEventMids(LIVE_C_MI_RAW)).toEqual(EXPECTED_LIVE_C_MI_MIDS);
     });
     it('loadChatEventNames：社群只用成員名稱，其他依 nickname → display name → 成員名稱', () => {
@@ -153,7 +154,7 @@ describe('content bridge rules', () => {
         .toEqual(EXPECTED_GROUP_NAMES);
       expect(Object.fromEntries(loadChatEventNames(db, CHAT_EVENT_COMMUNITY.chatType, CHAT_EVENT_COMMUNITY.chatId, COMMUNITY_NAME_LOOKUP_MIDS)))
         .toEqual(EXPECTED_COMMUNITY_NAMES);
-      expect(loadChatEventNames(db, CHAT_EVENT_GROUP.chatType, CHAT_EVENT_GROUP.chatId, []).size).toBe(0);
+      expect(loadChatEventNames(db, CHAT_EVENT_GROUP.chatType, CHAT_EVENT_GROUP.chatId, EMPTY_NAME_LOOKUP_MIDS).size).toBe(EXPECTED_EMPTY_NAME_COUNT);
     });
   });
 
@@ -206,13 +207,13 @@ describe('content bridge rules', () => {
 
   it('sticon：剛好 16 KiB 的 metadata 可解析，超過則回傳 []', () => {
     expect(sticonRangesFromNativeEnvelope(EXACT_STICON_ENVELOPE)).toEqual(EXPECTED_EXACT_STICON_RANGES);
-    expect(sticonRangesFromNativeEnvelope(OVERSIZED_STICON_ENVELOPE)).toEqual([]);
+    expect(sticonRangesFromNativeEnvelope(OVERSIZED_STICON_ENVELOPE)).toEqual(EXPECTED_NO_STICON_RANGES);
   });
 
   it('跳過 dpapi 信封、其他表，以及無法轉換的 live 列', () => {
     expect(bridgeNativeEnvelope(FAKE_DPAPI_ENVELOPE)).toBeNull();
     expect(bridgeNativeEnvelope(CHAT_TABLE_ENVELOPE)).toBeNull();
-    expect(bridgeNativeEnvelope(null)).toBeNull();
+    expect(bridgeNativeEnvelope(FAKE_NULL_ENVELOPE)).toBeNull();
     for (const raw of UNCONVERTIBLE_LIVE_RAWS) expect(bridgeLiveMessage({ raw })).toBeNull();
   });
 

@@ -26,7 +26,8 @@ import {
   FAKE_SOURCE_AFTER_CLEAR, FAKE_SOURCE_AFTER_PREVIEW, FAKE_SOURCE_NOT_CACHED, FAKE_SOURCE_ORIGINAL, FAKE_STORE_TIMEOUT_MS,
   FAKE_SWEEP_CANDIDATE_NUMBERS, FAKE_SWEEP_CURSOR_INDEX, FAKE_SWEEP_MESSAGE_NUMBERS, FAKE_SWEEP_PAGE_SIZE, FAKE_SWEEP_PAGE_SIZE_ALL,
   FAKE_TEMP_DIR_PREFIX, FAKE_UNKNOWN_SENDER, FAKE_UNSAFE_FILE_NAME, HOUR_MS, SQL_MARK_EXPIRED, SQL_MARK_FAILED, SQL_MARK_READY,
-  fakeQueuedImage, fakeSavedImage,
+  fakeQueuedImage, fakeSavedImage, EXPECTED_NO_ATTACHMENT_IDS, FAKE_FIRST_PAGE_CURSOR, FAKE_NO_CHANGED_MESSAGES, FAKE_NO_CHECKPOINT,
+  FAKE_NO_CONTENT_INFO, FAKE_PORTABLE_STORE_OPTIONS,
 } from '../fixtures/attachments-data.ts';
 import { FAKE_SOURCE_ID, fakeMessageId } from '../fixtures/external-monitor.ts';
 
@@ -47,7 +48,7 @@ afterEach(() => {
 function setup(observations: ExternalObservation[]) {
   const db = openDatabase(':memory:');
   migrate(db);
-  new ExternalMonitorRepository(db).stageAndProjectBatch({ sourceId: FAKE_SOURCE_ID, generation: FAKE_GENERATION, expectedCheckpoint: null,
+  new ExternalMonitorRepository(db).stageAndProjectBatch({ sourceId: FAKE_SOURCE_ID, generation: FAKE_GENERATION, expectedCheckpoint: FAKE_NO_CHECKPOINT,
     batchId: FAKE_BATCH_ID, cursor: FAKE_BATCH_CURSOR, observations });
   return { db, repo: new AttachmentRepository(db) };
 }
@@ -66,7 +67,7 @@ function testStore(root: string): BridgeAttachmentStore {
     ...(attachment.chatType !== DIRECT_CHAT_TYPE ? { sender: { id: attachment.senderId ?? FAKE_UNKNOWN_SENDER.id,
       displayName: attachment.senderDisplayName ?? FAKE_UNKNOWN_SENDER.displayName } } : {}),
     source: input.source, maxBytes: input.maxBytes, timeoutMs: FAKE_STORE_TIMEOUT_MS, signal: input.signal },
-    { unsafeAllowPortableFilesystemOnWindowsForTests: true });
+    FAKE_PORTABLE_STORE_OPTIONS);
     return { relativePath: stored.managedRelativePath.replaceAll('\\', '/'), sha256: stored.sha256, sizeBytes: stored.size, name: stored.sanitizedDisplayFileName };
   };
 }
@@ -99,7 +100,7 @@ describe('attachment-store 路徑規則（照搬 LINEJS）', () => {
     const root = tempDir();
     const stored = await storeAttachment({ root, identity: FAKE_DIRECT_IDENTITY, occurredAt: FAKE_OCCURRED_AT,
       originalFileName: FAKE_PHOTO_NAME, source: (async function* () { yield FAKE_PNG_BYTES; })(), maxBytes: FAKE_PNG_BYTES.length,
-      timeoutMs: FAKE_STORE_TIMEOUT_MS }, { unsafeAllowPortableFilesystemOnWindowsForTests: true });
+      timeoutMs: FAKE_STORE_TIMEOUT_MS }, FAKE_PORTABLE_STORE_OPTIONS);
     expect({ sha256: stored.sha256, size: stored.size }).toEqual(EXPECTED_STORED_PNG);
     expect(sha256(readFileSync(join(root, ...stored.managedRelativePath.split('/'))))).toBe(FAKE_PNG_SHA256);
   });
@@ -108,23 +109,23 @@ describe('attachment-store 路徑規則（照搬 LINEJS）', () => {
 describe('AttachmentRepository：選取查詢', () => {
   it('listNewExternalAttachments：只回傳這次改變、queued、不早於期限的外部附件', () => {
     const now = Date.now();
-    const { db, repo } = setup(FAKE_NEW_ATTACHMENT_CASES.map(({ n, ageMs }) => fakeImageObservation({ n, contentInfo: null, occurredAt: now - ageMs })));
+    const { db, repo } = setup(FAKE_NEW_ATTACHMENT_CASES.map(({ n, ageMs }) => fakeImageObservation({ n, contentInfo: FAKE_NO_CONTENT_INFO, occurredAt: now - ageMs })));
     const changed = FAKE_CHANGED_MESSAGE_NUMBERS.map((n) => ({ ...FAKE_CHANGED_CHAT, messageId: fakeMessageId(n) }));
     expect(repo.listNewExternalAttachments(changed, HOUR_MS)).toEqual(EXPECTED_NEW_ATTACHMENT_NUMBERS.map((n) => attachmentId(db, n)));
-    expect(repo.listNewExternalAttachments([], HOUR_MS)).toEqual([]);
+    expect(repo.listNewExternalAttachments(FAKE_NO_CHANGED_MESSAGES, HOUR_MS)).toEqual(EXPECTED_NO_ATTACHMENT_IDS);
   });
 
   it('listExternalCacheSweepCandidates：queued、failed、expired 依 id 分頁，ready 不列入', () => {
     const now = Date.now();
-    const { db, repo } = setup(FAKE_SWEEP_MESSAGE_NUMBERS.map((n) => fakeImageObservation({ n, contentInfo: null, occurredAt: now })));
+    const { db, repo } = setup(FAKE_SWEEP_MESSAGE_NUMBERS.map((n) => fakeImageObservation({ n, contentInfo: FAKE_NO_CONTENT_INFO, occurredAt: now })));
     const [, failed, expired, ready] = FAKE_SWEEP_MESSAGE_NUMBERS.map((n) => attachmentId(db, n)) as [string, string, string, string];
     db.prepare(SQL_MARK_FAILED).run(failed);
     db.prepare(SQL_MARK_EXPIRED).run(expired);
     db.prepare(SQL_MARK_READY).run(ready);
     const expected = FAKE_SWEEP_CANDIDATE_NUMBERS.map((n) => attachmentId(db, n)).sort();
-    expect(repo.listExternalCacheSweepCandidates(null, FAKE_SWEEP_PAGE_SIZE_ALL)).toEqual(expected);
-    expect(repo.listExternalCacheSweepCandidates(null, FAKE_SWEEP_PAGE_SIZE)).toEqual(expected.slice(0, FAKE_SWEEP_PAGE_SIZE));
-    expect(repo.listExternalCacheSweepCandidates(expected[FAKE_SWEEP_CURSOR_INDEX] ?? null, FAKE_SWEEP_PAGE_SIZE))
+    expect(repo.listExternalCacheSweepCandidates(FAKE_FIRST_PAGE_CURSOR, FAKE_SWEEP_PAGE_SIZE_ALL)).toEqual(expected);
+    expect(repo.listExternalCacheSweepCandidates(FAKE_FIRST_PAGE_CURSOR, FAKE_SWEEP_PAGE_SIZE)).toEqual(expected.slice(0, FAKE_SWEEP_PAGE_SIZE));
+    expect(repo.listExternalCacheSweepCandidates(expected[FAKE_SWEEP_CURSOR_INDEX] ?? FAKE_FIRST_PAGE_CURSOR, FAKE_SWEEP_PAGE_SIZE))
       .toEqual(expected.slice(FAKE_SWEEP_PAGE_SIZE));
   });
 

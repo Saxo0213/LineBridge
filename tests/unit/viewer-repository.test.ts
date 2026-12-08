@@ -9,7 +9,7 @@ import { FAKE_CONVERSATIONS_EXPECTED, FAKE_DIRECT_LIST_INPUT, FAKE_DIRECT_MESSAG
   FAKE_EMPTY_CONVERSATIONS, FAKE_EMPTY_PAGE, FAKE_EMPTY_SEARCH, FAKE_GROUP_ATTACHMENTS_EXPECTED, FAKE_GROUP_ATTACHMENTS_MESSAGE_ID,
   FAKE_GROUP_LIST_INPUT, FAKE_GROUP_MESSAGES_EXPECTED, FAKE_GROUP_PAGES, FAKE_INVALID_LIST_INPUTS, FAKE_ON_ERROR_EXPECTED,
   FAKE_ONE_MESSAGE_IDS, FAKE_ONE_MESSAGE_INPUT, FAKE_PREVIEW_CASES, FAKE_READ_FAILED_NO_CAUSE, FAKE_READ_FAILED_WITH_CAUSE,
-  FAKE_VIEWER_INVALID_INPUT, fakeReadErrors, seedEditAndReply } from '../fixtures/viewer-repository.ts';
+  FAKE_VIEWER_INVALID_INPUT, fakeReadErrors, seedEditAndReply, FAKE_NO_STORE } from '../fixtures/viewer-repository.ts';
 import { FAKE_INVALID_SEARCH_INPUTS, FAKE_SEARCH_CASES, FAKE_SEARCH_IPC_CASE, FAKE_SEARCH_IPC_RESULT } from '../fixtures/viewer-search.ts';
 
 let db: DatabaseSync | null = null;
@@ -81,7 +81,7 @@ describe('viewer search IPC handler', () => {
       expect(handlers.search(input)).toEqual(FAKE_VIEWER_INVALID_INPUT);
     }
     expect(handlers.search(FAKE_SEARCH_IPC_CASE.input)).toEqual(FAKE_SEARCH_IPC_RESULT);
-    expect(createViewerIpcHandlers(null).search(FAKE_SEARCH_IPC_CASE.input)).toEqual(FAKE_EMPTY_SEARCH);
+    expect(createViewerIpcHandlers(FAKE_NO_STORE).search(FAKE_SEARCH_IPC_CASE.input)).toEqual(FAKE_EMPTY_SEARCH);
   });
 });
 
@@ -105,7 +105,7 @@ describe('viewer IPC handlers', () => {
     expect(failing.listMessages(FAKE_ONE_MESSAGE_INPUT)).toEqual(FAKE_READ_FAILED_NO_CAUSE);
     expect(errors).toEqual(FAKE_ON_ERROR_EXPECTED);
 
-    const empty = createViewerIpcHandlers(null);
+    const empty = createViewerIpcHandlers(FAKE_NO_STORE);
     expect(empty.listConversations()).toEqual(FAKE_EMPTY_CONVERSATIONS);
     expect(empty.listMessages(FAKE_ONE_MESSAGE_INPUT)).toEqual(FAKE_EMPTY_PAGE);
   });

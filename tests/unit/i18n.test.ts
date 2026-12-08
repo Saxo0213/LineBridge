@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CATALOGS, LOCALES, LOCALE_NAMES, detectLocale, formatText, resolveText, type TextKey } from '../../src/shared/i18n/index.js';
 import { EXPECTED_LOCALE_NAMES, EXPECTED_MCP_ERROR_KEYS } from '../fixtures/i18n.ts';
 import { FAKE_DETECT_LOCALE_CASES, FAKE_EN_FALLBACK_CASES, FAKE_FALLBACK_CATALOGS as catalogs, FAKE_FORMAT_CASE, FAKE_OWN_LOCALE_CASES,
-  FAKE_ZH_FALLBACK_CASES } from '../fixtures/i18n-data.ts';
+  FAKE_ZH_FALLBACK_CASES, BASE_LOCALE, EXPECTED_NO_MISMATCHED_KEYS, MCP_ERROR_KEY_PREFIX } from '../fixtures/i18n-data.ts';
 
 // F7〈語言〉：找不到文字時，依序改用 en、再改用 zh-TW。
 describe('resolveText fallback', () => {
@@ -28,7 +28,7 @@ describe('formatText', () => {
 // T8.1：四個語言的文字表 key 相同，每個文字的 {參數} 也相同；MCP 錯誤代碼都有說明文字。
 describe('catalogs', () => {
   const slots = (template: string | undefined): string[] => [...(template ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1] ?? '').sort();
-  const baseKeys = Object.keys(CATALOGS['zh-TW']).sort();
+  const baseKeys = Object.keys(CATALOGS[BASE_LOCALE]).sort();
 
   it.each(LOCALES)('%s has the same keys as zh-TW', (locale) => {
     expect(Object.keys(CATALOGS[locale]).sort()).toEqual(baseKeys);
@@ -36,16 +36,16 @@ describe('catalogs', () => {
 
   it.each(LOCALES)('%s uses the same {slots} as zh-TW in every text', (locale) => {
     const mismatched = baseKeys.filter((key) =>
-      slots(CATALOGS[locale][key as TextKey]).join(',') !== slots(CATALOGS['zh-TW'][key as TextKey]).join(','));
-    expect(mismatched).toEqual([]);
+      slots(CATALOGS[locale][key as TextKey]).join(',') !== slots(CATALOGS[BASE_LOCALE][key as TextKey]).join(','));
+    expect(mismatched).toEqual(EXPECTED_NO_MISMATCHED_KEYS);
   });
 
   it.each(LOCALES)('%s has no empty text', (locale) => {
-    expect(baseKeys.filter((key) => !CATALOGS[locale][key as TextKey])).toEqual([]);
+    expect(baseKeys.filter((key) => !CATALOGS[locale][key as TextKey])).toEqual(EXPECTED_NO_MISMATCHED_KEYS);
   });
 
   it('has a description for every MCP error code', () => {
-    expect(baseKeys.filter((key) => key.startsWith('mcpError.'))).toEqual([...EXPECTED_MCP_ERROR_KEYS].sort());
+    expect(baseKeys.filter((key) => key.startsWith(MCP_ERROR_KEY_PREFIX))).toEqual([...EXPECTED_MCP_ERROR_KEYS].sort());
   });
 
   it('names each locale in its own language', () => {

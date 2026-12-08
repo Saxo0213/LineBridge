@@ -10,7 +10,8 @@ import {
   FAKE_HELLO_SPLITS, FAKE_HELLO_WITH_EXTRA, FAKE_INVENTORY_MODES, FAKE_INVENTORY_QUEUE_FRAMES, FAKE_INVENTORY_RESPONSE,
   FAKE_LARGE_IMPORT_PAGE, FAKE_OVERSIZED_HEADER_BYTES, FAKE_QUEUED_FIRST, FAKE_QUEUED_SECOND, FAKE_SEQUENCE_CASES, FAKE_SEQUENCE_REQUEST_ID,
   FAKE_STREAM_ENCODE_LIMIT, FAKE_STREAM_WAIT_MS, FAKE_TRAILING_PARTIAL_BYTES, FAKE_UTF8_FRAME, FRAME_TOO_LARGE, READER_FRAME_QUEUE_FULL,
-  READER_TRAILING_BYTES, READER_TRAILING_FRAME, fakeOverLimitHeader, fakeOversizedInitFrame,
+  READER_TRAILING_BYTES, READER_TRAILING_FRAME, fakeOverLimitHeader, fakeOversizedInitFrame, COALESCED_MODE, EXPECTED_NO_FRAMES,
+  FAKE_NO_ALLOWED_KEYS, FRAGMENTED_MODE, FRAME_HEADER_BYTES, FRAME_LENGTH_OFFSET,
 } from '../fixtures/bridge-protocol-data.ts';
 
 const deadline = () => Date.now() + FAKE_STREAM_WAIT_MS;
@@ -20,8 +21,8 @@ describe('JS external reader private protocol', () => {
     const bytes = encodeFrame(FAKE_HELLO_FRAME, FRAME_LIMITS.controlBytes);
     const decoder = new FrameDecoder(FRAME_LIMITS.controlBytes);
     const [first, second] = FAKE_HELLO_SPLITS;
-    expect(decoder.push(bytes.subarray(0, first))).toEqual([]);
-    expect(decoder.push(bytes.subarray(first, second))).toEqual([]);
+    expect(decoder.push(bytes.subarray(0, first))).toEqual(EXPECTED_NO_FRAMES);
+    expect(decoder.push(bytes.subarray(first, second))).toEqual(EXPECTED_NO_FRAMES);
     const decoded = decoder.push(bytes.subarray(second));
     expect(decoded).toEqual([FAKE_HELLO_FRAME]);
     expect(validateFrameEnvelope(decoded[0], FAKE_HELLO_ENVELOPE_OPTIONS)).toBe(true);
@@ -31,8 +32,8 @@ describe('JS external reader private protocol', () => {
   it('encodes a 4-byte big-endian length prefix followed by UTF-8 JSON', () => {
     const bytes = encodeFrame(FAKE_UTF8_FRAME, FRAME_LIMITS.controlBytes);
     const body = Buffer.from(JSON.stringify(FAKE_UTF8_FRAME), 'utf8');
-    expect(bytes.readUInt32BE(0)).toBe(body.byteLength);
-    expect(bytes.subarray(4).equals(body)).toBe(true);
+    expect(bytes.readUInt32BE(FRAME_LENGTH_OFFSET)).toBe(body.byteLength);
+    expect(bytes.subarray(FRAME_HEADER_BYTES).equals(body)).toBe(true);
   });
 
   it('refuses to encode a frame over its size limit', () => {
@@ -49,14 +50,14 @@ describe('JS external reader private protocol', () => {
   it('accepts an initial-import page above 1 MiB but rejects it on the ordinary page decoder', () => {
     const oversized = encodeFrame(FAKE_LARGE_IMPORT_PAGE, FRAME_LIMITS.initialImportPageBytes);
     expect(new FrameDecoder(FRAME_LIMITS.initialImportPageBytes).push(oversized)).toEqual([FAKE_LARGE_IMPORT_PAGE]);
-    expect(() => new FrameDecoder(FRAME_LIMITS.pageBytes).push(oversized.subarray(0, 4))).toThrow(FRAME_TOO_LARGE);
+    expect(() => new FrameDecoder(FRAME_LIMITS.pageBytes).push(oversized.subarray(0, FRAME_HEADER_BYTES))).toThrow(FRAME_TOO_LARGE);
     const excessiveHeader = fakeOverLimitHeader(FRAME_LIMITS.initialImportPageBytes);
     expect(() => new FrameDecoder(FRAME_LIMITS.initialImportPageBytes).push(excessiveHeader)).toThrow(FRAME_TOO_LARGE);
   });
 
   it('rejects a frame whose sequence is not the next expected one', () => {
     for (const [frame, expectedSequence, valid] of FAKE_SEQUENCE_CASES) {
-      expect(validateFrameEnvelope(frame, { requestId: FAKE_SEQUENCE_REQUEST_ID, expectedSequence, allowedKeys: [] })).toBe(valid);
+      expect(validateFrameEnvelope(frame, { requestId: FAKE_SEQUENCE_REQUEST_ID, expectedSequence, allowedKeys: FAKE_NO_ALLOWED_KEYS })).toBe(valid);
     }
   });
 
@@ -83,8 +84,8 @@ describe('JS external reader private protocol', () => {
     const frames = new FrameStream(stream, FRAME_LIMITS.controlBytes,
       { maxQueuedFrames: FAKE_INVENTORY_QUEUE_FRAMES, maxQueuedBytes: FRAME_LIMITS.controlBytes * FAKE_INVENTORY_QUEUE_FRAMES });
     const all = Buffer.concat(FAKE_INVENTORY_RESPONSE.map((frame) => encodeFrame(frame, FRAME_LIMITS.controlBytes)));
-    if (mode === 'coalesced') stream.write(all);
-    if (mode === 'fragmented') {
+    if (mode === COALESCED_MODE) stream.write(all);
+    if (mode === FRAGMENTED_MODE) {
       for (let offset = 0; offset < all.length; offset += FAKE_FRAGMENT_BYTES) stream.write(all.subarray(offset, offset + FAKE_FRAGMENT_BYTES));
     }
     for (const expected of FAKE_INVENTORY_RESPONSE) expect(await frames.next(deadline())).toEqual(expected);

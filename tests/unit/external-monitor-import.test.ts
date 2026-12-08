@@ -7,7 +7,7 @@ import { ExternalMonitorRepository } from '../../src/main/db/repositories/extern
 import { FAKE_SOURCE_ID } from '../fixtures/external-monitor.ts';
 import {
   IMPORT_CURSOR_1, IMPORT_CURSOR_2, IMPORT_CURSOR_3, IMPORT_ELIGIBLE_COUNT, IMPORT_ERRORS, IMPORT_GENERATION, IMPORT_HIGH_WATER,
-  IMPORT_SCHEMA_VERSION, IMPORT_SNAPSHOT, IMPORT_START_CHECKPOINT,
+  IMPORT_SCHEMA_VERSION, IMPORT_SNAPSHOT, IMPORT_START_CHECKPOINT, IMPORT_INITIAL_IMPORT_FLAG, IMPORT_NO_ELIGIBLE_COUNT, IMPORT_NO_HIGH_WATER,
   catalogCase, directoryCase, directoryStaleGenerationCase, importBadPageCase, importNoCheckpointCase, importPageObservation,
   importPagesCase, importResetCase, upsertContactsCase,
 } from '../fixtures/external-monitor-import-data.ts';
@@ -28,7 +28,7 @@ describe('初次匯入', () => {
       highWater: IMPORT_HIGH_WATER, eligibleCount });
   }
   const page = (repo: ExternalMonitorRepository, batchId: string, expected: Record<string, unknown>, next: Record<string, unknown>, ns: number[]) =>
-    repo.stageAndProjectBatch({ ...source, expectedCheckpoint: expected, batchId, cursor: next, initialImport: true,
+    repo.stageAndProjectBatch({ ...source, expectedCheckpoint: expected, batchId, cursor: next, initialImport: IMPORT_INITIAL_IMPORT_FLAG,
       observations: ns.map(importPageObservation) });
 
   it('逐頁匯入、replay 不重複計數，列數吻合才可完成', () => {
@@ -68,9 +68,9 @@ describe('初次匯入', () => {
     const c = importBadPageCase;
     begin(repo);
     expect(() => repo.stageAndProjectBatch({ ...source, expectedCheckpoint: IMPORT_START_CHECKPOINT, batchId: c.duplicate.batchId,
-      cursor: IMPORT_CURSOR_1, initialImport: true, observations: c.duplicate.observations })).toThrow(IMPORT_ERRORS.duplicateObservation);
+      cursor: IMPORT_CURSOR_1, initialImport: IMPORT_INITIAL_IMPORT_FLAG, observations: c.duplicate.observations })).toThrow(IMPORT_ERRORS.duplicateObservation);
     expect(() => repo.stageAndProjectBatch({ ...source, expectedCheckpoint: IMPORT_START_CHECKPOINT, batchId: c.missingId.batchId,
-      cursor: IMPORT_CURSOR_1, initialImport: true, observations: c.missingId.observations }))
+      cursor: IMPORT_CURSOR_1, initialImport: IMPORT_INITIAL_IMPORT_FLAG, observations: c.missingId.observations }))
       .toThrow(IMPORT_ERRORS.missingCanonicalId);
   });
 
@@ -94,7 +94,7 @@ describe('storeNativeCatalogPage', () => {
     const { db, repo } = setup();
     const c = catalogCase;
     repo.beginInitialImport({ ...source, snapshotDigest: IMPORT_SNAPSHOT, schemaVersion: IMPORT_SCHEMA_VERSION,
-      highWater: null, eligibleCount: null });
+      highWater: IMPORT_NO_HIGH_WATER, eligibleCount: IMPORT_NO_ELIGIBLE_COUNT });
     expect(repo.storeNativeCatalogPage({ ...c.input, ...c.first })).toEqual(c.firstResult);
     expect(repo.storeNativeCatalogPage({ ...c.input, ...c.first })).toEqual(c.replayResult);
     expect(repo.storeNativeCatalogPage({ ...c.input, ...c.renamed })).toEqual(c.renamedResult);

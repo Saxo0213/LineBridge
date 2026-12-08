@@ -11,7 +11,7 @@ import { dashboardDeps, FAKE_BROKER_OK, FAKE_COUNTDOWN_CASES, FAKE_DECIDE_NOT_FO
   FAKE_DECISION_INPUT_A, FAKE_DECISION_INPUT_B, FAKE_INVALID_DECISION_INPUTS, FAKE_INVALID_INPUT_RESULT,
   FAKE_PENDING_DECIDED, FAKE_PENDING_ID_FALLBACK, FAKE_PENDING_IDS, FAKE_UNAVAILABLE_RESULT,
   FAKE_PENDING_ITEMS_MIXED, FAKE_PENDING_ITEMS_MIXED_VIEW, FAKE_PENDING_ITEMS_NOT_A_LIST, FAKE_PENDING_ITEMS_NOT_A_LIST_VIEW, FAKE_PENDING_NOW, FAKE_PENDING_REQUEST_A, FAKE_PENDING_REQUEST_B,
-  FAKE_PENDING_TIMEOUT_MS } from '../fixtures/dashboard.ts';
+  FAKE_PENDING_TIMEOUT_MS, FAKE_APPROVE_DECISION, FAKE_NEVER_TIMER_ID, FAKE_NO_DASHBOARD_STORE, FAKE_NO_PENDING_SENDS } from '../fixtures/dashboard.ts';
 
 const NOW = FAKE_PENDING_NOW;
 const TIMEOUT = FAKE_PENDING_TIMEOUT_MS;
@@ -23,10 +23,10 @@ function setup() {
   const store = new PendingSendRepository(db);
   const ids = [...FAKE_PENDING_IDS];
   const broker = createApprovalBroker({ store, config: { timeoutMs: TIMEOUT }, now: () => NOW,
-    newId: () => ids.shift() ?? FAKE_PENDING_ID_FALLBACK, setTimer: () => 0, clearTimer: () => undefined });
+    newId: () => ids.shift() ?? FAKE_PENDING_ID_FALLBACK, setTimer: () => FAKE_NEVER_TIMER_ID, clearTimer: () => undefined });
   const decided: string[] = [];
-  const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined,
-    (id, decision) => (decision === 'approve' ? broker.approve(id) : broker.reject(id))), {
+  const handlers = createDashboardIpcHandlers(dashboardDeps(FAKE_NO_DASHBOARD_STORE, FAKE_NO_PENDING_SENDS, undefined,
+    (id, decision) => (decision === FAKE_APPROVE_DECISION ? broker.approve(id) : broker.reject(id))), {
     onPendingDecided: (decision) => decided.push(decision),
   });
   return { store, broker, handlers, decided };
@@ -54,20 +54,20 @@ describe('pending send IPC', () => {
 
   // 核准元件的回傳結果（資料）→ IPC 結果。逾時本身由核准元件決定（T5.4 已測），這裡只斷言對應（T4.5 審查第 1 輪 P2）。
   it.each(FAKE_DECIDE_RESULT_CASES)('maps the broker result %j to %j', (result, expected) => {
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, () => result));
+    const handlers = createDashboardIpcHandlers(dashboardDeps(FAKE_NO_DASHBOARD_STORE, FAKE_NO_PENDING_SENDS, undefined, () => result));
     expect(handlers.approvePending(FAKE_DECISION_INPUT_A)).toEqual(expected);
     expect(handlers.rejectPending(FAKE_DECISION_INPUT_A)).toEqual(expected);
   });
 
   // 核准元件一律回成功：結果仍是 invalid input，表示輸入檢查在決定之前就拒絕。
   it.each(FAKE_INVALID_DECISION_INPUTS)('rejects %s without deciding', (_name, input) => {
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, () => FAKE_BROKER_OK));
+    const handlers = createDashboardIpcHandlers(dashboardDeps(FAKE_NO_DASHBOARD_STORE, FAKE_NO_PENDING_SENDS, undefined, () => FAKE_BROKER_OK));
     expect(handlers.approvePending(input)).toEqual(FAKE_INVALID_INPUT_RESULT);
     expect(handlers.rejectPending(input)).toEqual(FAKE_INVALID_INPUT_RESULT);
   });
 
   it('reports unavailable before the approval broker exists', () => {
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null));
+    const handlers = createDashboardIpcHandlers(dashboardDeps(FAKE_NO_DASHBOARD_STORE));
     expect(handlers.approvePending(FAKE_DECISION_INPUT_A)).toEqual(FAKE_UNAVAILABLE_RESULT);
   });
 });

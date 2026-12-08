@@ -12,7 +12,7 @@ import {
   EXPECTED_THROWN_CODE_AND_CAUSE, EXPECTED_TOTAL_UNREAD, EXPECTED_UNAVAILABLE_RESULT, EXPECTED_WRITE_FAILED_RESULT, FAKE_APPLY_INPUT,
   FAKE_GROUP_TARGET, FAKE_HIDDEN_TARGET, FAKE_INVALID_PERMISSION_INPUTS, FAKE_KEY_DIRECT, FAKE_KEY_GROUP, FAKE_MISMATCHED_TARGET,
   FAKE_MISSING_APPLY_INPUT, FAKE_MISSING_PREVIEW_LEVEL, FAKE_OK_RESULT, FAKE_PREVIEW_INPUT, FAKE_REPLACED_LEVEL, FAKE_SET_LEVEL_ERROR,
-  FAKE_STALE_APPLY_INPUT,
+  FAKE_STALE_APPLY_INPUT, EXPECTED_EMPTY_TOTAL_UNREAD, FAKE_EMPTY_CHAT_LIST, FAKE_NO_STORE, PREVIEW_CASE_KIND,
 } from '../fixtures/dashboard-chats-data.ts';
 
 let db: DatabaseSync | null = null;
@@ -48,7 +48,7 @@ describe('createDashboardIpcHandlers', () => {
   });
 
   it('returns an empty list without a DB, and the broker pending list as given', () => {
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null, FAKE_BROKER_PENDING_LIST));
+    const handlers = createDashboardIpcHandlers(dashboardDeps(FAKE_NO_STORE, FAKE_BROKER_PENDING_LIST));
     expect(handlers.listChats()).toEqual(EXPECTED_EMPTY_LIST_RESULT);
     expect(handlers.listPending()).toEqual(EXPECTED_PENDING_LIST_RESULT);
   });
@@ -77,14 +77,14 @@ describe('createDashboardIpcHandlers', () => {
   it.each(FAKE_INVALID_PERMISSION_INPUTS)('rejects invalid %s input %j', (kind, input, cause) => {
     const { store } = setup();
     const handlers = createDashboardIpcHandlers(dashboardDeps(store));
-    const result = kind === 'preview' ? handlers.previewPermission(input) : handlers.applyPermission(input);
+    const result = kind === PREVIEW_CASE_KIND ? handlers.previewPermission(input) : handlers.applyPermission(input);
     expect(result).toEqual(expectedInvalidInputResult(cause));
   });
 
   it('reports a missing chat, a missing DB and a failed write by code', () => {
     const { store } = setup();
     expect(createDashboardIpcHandlers(dashboardDeps(store)).applyPermission(FAKE_MISSING_APPLY_INPUT)).toEqual(EXPECTED_CHAT_NOT_FOUND_RESULT);
-    expect(createDashboardIpcHandlers(dashboardDeps(null)).previewPermission({ ...FAKE_MISSING_APPLY_INPUT, level: FAKE_MISSING_PREVIEW_LEVEL }))
+    expect(createDashboardIpcHandlers(dashboardDeps(FAKE_NO_STORE)).previewPermission({ ...FAKE_MISSING_APPLY_INPUT, level: FAKE_MISSING_PREVIEW_LEVEL }))
       .toEqual(EXPECTED_UNAVAILABLE_RESULT);
     const failing: DashboardStore = { ...store, setLevel: () => { throw FAKE_SET_LEVEL_ERROR; } };
     expect(createDashboardIpcHandlers(dashboardDeps(failing)).applyPermission(FAKE_APPLY_INPUT)).toEqual(EXPECTED_WRITE_FAILED_RESULT);
@@ -108,7 +108,7 @@ describe('unwrapDashboardResult', () => {
 describe('dashboard-model', () => {
   it('sums unread counts', () => {
     expect(totalUnread(FAKE_DASHBOARD_CHATS)).toBe(EXPECTED_TOTAL_UNREAD);
-    expect(totalUnread([])).toBe(0);
+    expect(totalUnread(FAKE_EMPTY_CHAT_LIST)).toBe(EXPECTED_EMPTY_TOTAL_UNREAD);
   });
 
   it('replaces only the row with the same chat type and id', () => {

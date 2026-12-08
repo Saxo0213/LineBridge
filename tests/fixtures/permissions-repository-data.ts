@@ -19,6 +19,8 @@ export const EXPECTED_PERMISSION_ROWS = [
 ];
 /** 沒設定過時，政策採用的等級。 */
 export const EXPECTED_DEFAULT_LEVEL = 'read';
+/** 沒有任何權限設定列。 */
+export const EXPECTED_NO_PERMISSION_ROWS: readonly unknown[] = [];
 
 /** 無效的等級與預期錯誤。 */
 export const FAKE_INVALID_LEVEL = 'admin';

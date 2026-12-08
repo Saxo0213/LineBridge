@@ -18,6 +18,10 @@ export const FAKE_ALTERED_SERVER_NAME = 'other';
 /** 先前寫入時用的舊 port。 */
 export const FAKE_OLD_PORT = 40000;
 export const FAKE_CHANGED_PORT = FAKE_PORT + 1;
+/** MCP server 停止時 getPort 回 null。 */
+export const FAKE_STOPPED_PORT = null;
+/** 預覽之後資料夾裡沒有任何檔案。 */
+export const EXPECTED_EMPTY_DIR_SNAPSHOT = {};
 
 export const FAKE_MCP_URL = `http://127.0.0.1:${FAKE_PORT}/mcp`;
 export const EXPECTED_CODEX_BLOCK = ['# >>> LINEBRIDGE MCP (managed by LineBridge; do not edit)', '[mcp_servers.linebridge]', `url = "${FAKE_MCP_URL}"`,

@@ -17,6 +17,10 @@ export const EM_CURSOR_1 = fakeCursor(1);
 export const EM_CURSOR_2 = fakeCursor(2);
 export const EM_CURSOR_9 = fakeCursor(9);
 export const EM_TAIL = { marker: { round: 1 } };
+/** 第一個批次：沒有先前的 checkpoint。 */
+export const EM_NO_CHECKPOINT = null;
+/** 沒有 forward 或 tail observation 的批次。 */
+export const EM_NO_OBSERVATIONS: ExternalObservation[] = [];
 
 export const EM_ERRORS = {
   replayDigest: 'External batch replay digest mismatch',

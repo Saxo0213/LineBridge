@@ -316,6 +316,13 @@ export const MISSING_ARGUMENT_CASE: ContractCase = {
 export const ERROR_CODES_REQUEST = { command: 'error_codes' };
 export const ERROR_CODES_EXPECTED = [{ ok: true, codes: UIA_ERROR_CODES }];
 export const UNKNOWN_STARTUP_ARGS = ['--unknown'];
+/** 啟動參數錯誤的案例不送任何請求行。 */
+export const NO_REQUEST_LINES: string[] = [];
+/** LineUia.exe 正常結束的 exit code。 */
+export const EXPECTED_EXIT_OK = 0;
+/** 啟動參數：一般模式只指定白名單；--pure 只跑純函式。 */
+export const whitelistArgs = (whitelist: string): string[] => ['--whitelist', whitelist];
+export const pureArgs = (whitelist: string): string[] => ['--pure', ...whitelistArgs(whitelist)];
 export const UNKNOWN_STARTUP_STATUS = 2;
 export const UNKNOWN_STARTUP_EXPECTED = [{ ok: false, code: 'uia_argument_invalid' }];
 

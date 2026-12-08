@@ -4,6 +4,8 @@ import { FAKE_BASE_TIME, FAKE_GROUP_CHAT, FAKE_SENDER, fakeMessageId } from './e
 export const FAKE_ROW_INDEX = 1;
 export const FAKE_ROW_TEXT = 'fake text one';
 export const FAKE_SHORT_TEXT = 'x';
+/** text 為 null 的列（圖片等沒有文字的訊息）。 */
+export const FAKE_NULL_TEXT = null;
 
 /** 基本列（不含 nativePayload，nativePayload 由測試取自同一列）的預期 observation。 */
 export const EXPECTED_BASIC_OBSERVATION = {
@@ -63,7 +65,9 @@ export const EMPTY_MENTION_METADATA: Record<string, string>[] = [
 ];
 
 export const CURSOR_WITH_EXTRA = { input: { createdTime: '1', id: '2', extra: true }, expected: { createdTime: '1', id: '2' } };
-export const INVALID_CURSOR = { createdTime: 1, id: '2' };
+/** 空物件 cursor：importCursor 回 null。 */
+export const EMPTY_CURSOR = {};
+export const INVALID_CURSOR ={ createdTime: 1, id: '2' };
 export const INVALID_CURSOR_ERROR = 'Persisted LINE import cursor is invalid';
 
 /** sameJsonValue 的 [a, b, 預期] 案例。 */

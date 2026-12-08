@@ -74,6 +74,13 @@ export const EXPECTED_THROWN_CODE_AND_CAUSE = ['dashboard_write_failed', 'ERR_SQ
 
 /** dashboard-model 純函式的預期。 */
 export const EXPECTED_TOTAL_UNREAD = 6;
+/** 空列表的未讀總數。 */
+export const FAKE_EMPTY_CHAT_LIST: readonly [] = [];
+export const EXPECTED_EMPTY_TOTAL_UNREAD = 0;
+/** 沒有 DB 時傳給 dashboardDeps 的 store。 */
+export const FAKE_NO_STORE = null;
+/** FAKE_INVALID_PERMISSION_INPUTS 中走 previewPermission 的案例種類。 */
+export const PREVIEW_CASE_KIND = 'preview';
 export const FAKE_REPLACED_LEVEL = 'auto' as const;
 export const FAKE_KEY_GROUP = { chatType: 'group', chatId: 'a' };
 export const FAKE_KEY_DIRECT = { chatType: 'direct', chatId: 'a' };

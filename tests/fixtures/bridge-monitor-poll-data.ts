@@ -17,6 +17,10 @@ export const FAKE_CURSOR_IDLE = fakePollCursor(3);
 export const FAKE_PAGE_HAS_MORE = true;
 /** 空的 checkpoint 與它換成的 cursor。 */
 export const FAKE_EMPTY_CHECKPOINT = {};
+/** 沒有任何覆寫值的頁面（沒有 forward rows）。 */
+export const FAKE_EMPTY_PAGE_EXTRA = {};
+/** 第一次 poll：沒有先前的 checkpoint。 */
+export const FAKE_NO_EXPECTED_CHECKPOINT = null;
 export const EXPECTED_EMPTY_CURSOR = {};
 
 /** 每次 poll 共用的來源欄位。 */

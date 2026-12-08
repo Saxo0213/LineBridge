@@ -107,6 +107,12 @@ export const FAKE_SHELL_CALLED_CODE = 'FAKE_SHELL_CALLED';
 export const FAKE_SHELL_CALLED_RESULT = { ok: false, code: 'viewer_open_failed', cause: FAKE_SHELL_CALLED_CODE } as const;
 /** shell.openPath 失敗時回傳的訊息（自由文字，不外傳）。 */
 export const FAKE_OPEN_ERROR_MESSAGE = 'fake: no application is associated';
+/** shell.openPath 成功時回傳空字串。 */
+export const FAKE_OPEN_SUCCESS = '';
+/** retry 不在 T7.2 的範圍：替身回 null。 */
+export const FAKE_RETRY_RESULT = null;
+/** 測試不需要 viewer store 時，傳給 createViewerIpcHandlers 的 store。 */
+export const FAKE_NO_STORE = null;
 
 export const FAKE_OK_NULL = { ok: true, value: null } as const;
 export const FAKE_INVALID_INPUT = { ok: false, code: 'viewer_invalid_input', cause: null } as const;

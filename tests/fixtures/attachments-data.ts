@@ -123,3 +123,15 @@ export const FAKE_ATTACHMENTS_DIR_NAME = 'attachments';
 export const FAKE_CACHE_DIR_NAME = 'cache';
 export const EXPECTED_COLLECT_READY = 'LOCAL_CACHE_READY';
 export const EXPECTED_COLLECT_NOT_CACHED = 'LOCAL_CACHE_NOT_CACHED';
+
+/** 選取查詢的圖片 observation 沒有 `_contentInfo`（null 表示沒有這一欄）。 */
+export const FAKE_NO_CONTENT_INFO = null;
+/** 第一次寫入批次：沒有先前的 checkpoint。 */
+export const FAKE_NO_CHECKPOINT = null;
+/** sweep 第一頁：沒有 cursor。 */
+export const FAKE_FIRST_PAGE_CURSOR = null;
+/** 沒有任何改變的訊息時，listNewExternalAttachments 回空清單。 */
+export const FAKE_NO_CHANGED_MESSAGES: readonly { chatType: string; chatId: string; messageId: string }[] = [];
+export const EXPECTED_NO_ATTACHMENT_IDS: readonly string[] = [];
+/** Vitest 在 Windows 上改用可攜路徑寫入（不經 native broker）。 */
+export const FAKE_PORTABLE_STORE_OPTIONS = { unsafeAllowPortableFilesystemOnWindowsForTests: true } as const;

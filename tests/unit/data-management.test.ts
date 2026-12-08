@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ELECTRON_LOCK_FILE, clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest,
+import { clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest,
   writeClearDataRequest } from '../../src/main/data-reset.ts';
 import { createDataIpcHandlers, type DataIpcDeps, type DataIpcMcpClients } from '../../src/main/ipc/index.ts';
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths.ts';
@@ -19,7 +19,8 @@ import { FAKE_INITIAL_SETTINGS, EXPECTED_LOCALE_INVALID, EXPECTED_LOCALE_OK, EXP
   FAKE_CODEX_CLIENT_INPUT, FAKE_DB_FILE_NAME, FAKE_EMPTY_RELAUNCH_ARGS, FAKE_EXE_PATH, FAKE_EXTRA_FIELD_CLEAR_INPUT, FAKE_INVALID_MCP_INPUTS,
   FAKE_IPC_CLEAR_ITEMS, FAKE_LOCAL_APP_DATA, FAKE_MCP_APPLY_WRITE_FAILED, FAKE_MCP_PREVIEW_NOT_INSTALLED, FAKE_NEW_TOKEN,
   FAKE_OLD_RELAUNCH_ARGS, FAKE_OPEN_FOLDER_ERROR, FAKE_OPEN_FOLDER_OK, FAKE_OTHER_DIR_CLEAR_INPUT, FAKE_OTHER_TOKEN_ARGV,
-  fakeInitialDisk, fakeMcpClients, type FakeDataDisk } from '../fixtures/data-management.ts';
+  fakeInitialDisk, fakeMcpClients, type FakeDataDisk, EXPECTED_ELECTRON_DIR_AFTER_CLEAR, FAKE_CLEAR_REQUESTED, FAKE_NO_DEP_OVERRIDES,
+  FAKE_NO_MCP_CLIENTS_OVERRIDES, FAKE_TEMP_DIR_PREFIX, MCP_PREVIEW_KIND } from '../fixtures/data-management.ts';
 import { fakeCodedError } from '../fixtures/errors.ts';
 
 let root: string | null = null;
@@ -29,7 +30,7 @@ afterEach(() => {
 });
 
 function setupDataDir(): AppPaths {
-  root = mkdtempSync(join(tmpdir(), 'linebridge-t44-'));
+  root = mkdtempSync(join(tmpdir(), FAKE_TEMP_DIR_PREFIX));
   const paths = resolveAppPaths(root);
   for (const [relative, contents] of Object.entries(FAKE_DATA_FILES)) {
     const file = join(paths.dataDir, ...relative.split('/'));
@@ -46,7 +47,7 @@ describe('clear data request', () => {
     const argv = [FAKE_EXE_PATH, ...clearDataRelaunchArgs(FAKE_EMPTY_RELAUNCH_ARGS, token)];
     expect(consumeClearDataRequest(paths, argv)).toEqual(EXPECTED_CLEAR_CLEARED);
     expect(readdirSync(paths.dataDir)).toEqual(EXPECTED_DATA_DIR_AFTER_CLEAR);
-    expect(readdirSync(paths.electronDir)).toEqual([ELECTRON_LOCK_FILE]);
+    expect(readdirSync(paths.electronDir)).toEqual(EXPECTED_ELECTRON_DIR_AFTER_CLEAR);
     expect(existsSync(paths.clearRequestFile)).toBe(false);
     expect(consumeClearDataRequest(paths, argv)).toEqual(EXPECTED_CLEAR_REQUEST_MISSING);
   });
@@ -92,7 +93,7 @@ function fakeDeps(overrides: Partial<DataIpcDeps> = {}, mcp: Partial<DataIpcMcpC
   const mcpClients: DataIpcMcpClients = { ...fakeMcpClients(disk), ...mcp };
   return {
     deps: { dataDir: FAKE_DATA_DIR, clearItems: FAKE_IPC_CLEAR_ITEMS, openFolder: () => Promise.resolve(FAKE_OPEN_FOLDER_OK),
-      requestClear: () => { disk.clearRequested = true; }, mcpClients, setLocale: (locale) => { settings.locale = locale; }, ...overrides },
+      requestClear: () => { disk.clearRequested = FAKE_CLEAR_REQUESTED; }, mcpClients, setLocale: (locale) => { settings.locale = locale; }, ...overrides },
     disk, settings,
   };
 }
@@ -135,13 +136,13 @@ describe('data IPC', () => {
   it.each(FAKE_INVALID_MCP_INPUTS)('rejects %s without writing', async (_name, kind, input) => {
     const fake = fakeDeps();
     const handlers = createDataIpcHandlers(fake.deps);
-    const result = kind === 'preview' ? await handlers.mcpPreview(input) : await handlers.mcpApply(input);
+    const result = kind === MCP_PREVIEW_KIND ? await handlers.mcpPreview(input) : await handlers.mcpApply(input);
     expect(result).toEqual(EXPECTED_INVALID_INPUT);
     expect(fake.disk).toEqual(EXPECTED_DISK_UNCHANGED);
   });
 
   it('keeps the client config code and its lower code as the cause', async () => {
-    const fake = fakeDeps({}, {
+    const fake = fakeDeps(FAKE_NO_DEP_OVERRIDES, {
       preview: () => Promise.resolve(FAKE_MCP_PREVIEW_NOT_INSTALLED),
       apply: () => Promise.resolve(FAKE_MCP_APPLY_WRITE_FAILED),
     });
@@ -153,7 +154,7 @@ describe('data IPC', () => {
   });
 
   it('reports unavailable without the MCP client config', async () => {
-    const handlers = createDataIpcHandlers(fakeDeps({ mcpClients: null }).deps);
+    const handlers = createDataIpcHandlers(fakeDeps(FAKE_NO_MCP_CLIENTS_OVERRIDES).deps);
     expect(await handlers.mcpPreview(FAKE_CLAUDE_CLIENT_INPUT)).toEqual(EXPECTED_UNAVAILABLE);
     expect(await handlers.mcpApply(FAKE_CLAUDE_PLAN)).toEqual(EXPECTED_UNAVAILABLE);
   });

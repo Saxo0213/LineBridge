@@ -4,6 +4,9 @@ import { McpDomainError, type McpToolCallGuard } from '../../src/main/mcp/index.
 import { FAKE_DOMAIN_ERROR_TOOL, FAKE_ECHO_TOOL, FAKE_REFUSING_TOOL, FAKE_THROWING_TOOL, RPC_INITIALIZE, RPC_INITIALIZED, RPC_PING,
   RPC_TOOLS_LIST, rpcToolsCall } from './mcp.ts';
 
+/** 沒有註冊任何工具的 registry。 */
+export const FAKE_NO_TOOLS: never[] = [];
+
 /** 限流設定：一般（測試不會碰到上限）、上限 3 次、上限 1 次。 */
 export const FAKE_DEFAULT_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
 export const FAKE_RATE_LIMIT_THREE = { limit: 3, windowMs: 60_000 };

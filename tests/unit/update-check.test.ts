@@ -8,7 +8,7 @@ import { EXPECTED_BAD_CURRENT_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_IPC_AVAI
   EXPECTED_IPC_OPEN_FAILED_ERRNO, EXPECTED_IPC_OPEN_OK, EXPECTED_IPC_OPEN_UNAVAILABLE, EXPECTED_NEWER_RESULT, EXPECTED_NONE_RESULT,
   EXPECTED_TOO_LARGE_RESULT, EXPECTED_UNREADABLE_NO_ERRNO_RESULT, EXPECTED_UNREADABLE_RESULT, FAKE_AVAILABLE_STATUS,
   FAKE_BAD_CURRENT_VERSION, FAKE_INVALID_MANIFESTS, FAKE_NEWER_MANIFEST, FAKE_NEWER_MANIFESTS, FAKE_NONE_STATUS, FAKE_NOT_NEWER_MANIFESTS,
-  FAKE_OPEN_ERRNO, FAKE_OPEN_FAILURE_MESSAGE, FAKE_OTHER_FOLDER_CONFIG, FAKE_TOO_LARGE_MANIFEST, FAKE_UNREADABLE_ERRNO, FAKE_UPDATE_CONFIG,
+  FAKE_OPEN_ERRNO, FAKE_OPEN_FAILURE_MESSAGE, FAKE_OPEN_SUCCESS, FAKE_OTHER_FOLDER_CONFIG, FAKE_TOO_LARGE_MANIFEST, FAKE_UNREADABLE_ERRNO, FAKE_UPDATE_CONFIG,
   FAKE_UPDATE_MANIFEST_PATH, FAKE_VERSION_COMPARISONS, FAKE_OTHER_VALID_FILES, expectedNewerWithFile,
   fakeManifestWithFile } from '../fixtures/update.ts';
 
@@ -70,13 +70,13 @@ describe('update IPC', () => {
     createUpdateIpcHandlers({ getStatus: () => Promise.resolve(status), openFolder });
 
   it('returns the check result', async () => {
-    expect(await handlers(FAKE_AVAILABLE_STATUS, () => Promise.resolve('')).getStatus()).toEqual(EXPECTED_IPC_AVAILABLE);
-    expect(await handlers(FAKE_NONE_STATUS, () => Promise.resolve('')).getStatus()).toEqual(EXPECTED_IPC_NONE);
+    expect(await handlers(FAKE_AVAILABLE_STATUS, () => Promise.resolve(FAKE_OPEN_SUCCESS)).getStatus()).toEqual(EXPECTED_IPC_AVAILABLE);
+    expect(await handlers(FAKE_NONE_STATUS, () => Promise.resolve(FAKE_OPEN_SUCCESS)).getStatus()).toEqual(EXPECTED_IPC_NONE);
   });
 
   it('opens the release folder only when a newer version is available', async () => {
-    expect(await handlers(FAKE_AVAILABLE_STATUS, () => Promise.resolve('')).openDownload()).toEqual(EXPECTED_IPC_OPEN_OK);
-    expect(await handlers(FAKE_NONE_STATUS, () => Promise.resolve('')).openDownload()).toEqual(EXPECTED_IPC_OPEN_UNAVAILABLE);
+    expect(await handlers(FAKE_AVAILABLE_STATUS, () => Promise.resolve(FAKE_OPEN_SUCCESS)).openDownload()).toEqual(EXPECTED_IPC_OPEN_OK);
+    expect(await handlers(FAKE_NONE_STATUS, () => Promise.resolve(FAKE_OPEN_SUCCESS)).openDownload()).toEqual(EXPECTED_IPC_OPEN_UNAVAILABLE);
   });
 
   it('reports a code without free text, and keeps the errno code', async () => {

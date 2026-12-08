@@ -15,7 +15,7 @@ import {
   EXPECTED_PORT_CHANGED_RESULT, EXPECTED_READ_FAILED_RESULT, EXPECTED_REPLACE_ACTION, EXPECTED_SERVER_NOT_RUNNING_RESULT, FAKE_ABSENT_CLAUDE_FILE_NAME,
   FAKE_ABSENT_CODEX_FILE_NAME, FAKE_ABSENT_DIR_NAME, FAKE_ALTERED_SERVER_NAME, FAKE_BRIDGE_PATH_CASES, FAKE_CHANGED_PORT, FAKE_CLAUDE_ENTRY,
   FAKE_CLAUDE_FILE_NAME, FAKE_CLAUDE_THEME_AFTER, FAKE_CLAUDE_THEME_BEFORE, FAKE_CODEX_DIR_NAME, FAKE_CODEX_FILE_NAME, FAKE_ELSEWHERE_FILE_NAME,
-  FAKE_EMPTY_ENTRY, FAKE_OLD_PORT, FAKE_TEMP_DIR_PREFIX, INVALID_CODE,
+  FAKE_EMPTY_ENTRY, FAKE_OLD_PORT, FAKE_TEMP_DIR_PREFIX, INVALID_CODE, EXPECTED_EMPTY_DIR_SNAPSHOT, FAKE_STOPPED_PORT,
 } from '../fixtures/mcp-client-config-data.ts';
 
 const dirs: string[] = [];
@@ -93,14 +93,14 @@ describe('previewConnect', () => {
     const s = await setup();
     const plan = await preview(s.clients, CLAUDE_CLIENT);
     expect(plan).toMatchObject(EXPECTED_NEW_FILE_PLAN);
-    expect(await snapshot(s.root)).toEqual({});
+    expect(await snapshot(s.root)).toEqual(EXPECTED_EMPTY_DIR_SNAPSHOT);
   });
 
   it('returns codes for conflict, invalid JSON, a missing client folder and a stopped server', async () => {
     const s = await setup({ claude: FAKE_CLAUDE_INVALID, codex: FAKE_CODEX_CONFIG_UNMANAGED });
     expect(await s.clients.previewConnect(CODEX_CLIENT)).toEqual(EXPECTED_CONFLICT_RESULT);
     expect(await s.clients.previewConnect(CLAUDE_CLIENT)).toEqual(EXPECTED_INVALID_RESULT);
-    s.port.value = null;
+    s.port.value = FAKE_STOPPED_PORT;
     await writeFile(s.claudePath, FAKE_CLAUDE_CONFIG, 'utf8');
     expect(await s.clients.previewConnect(CLAUDE_CLIENT)).toEqual(EXPECTED_SERVER_NOT_RUNNING_RESULT);
     const missing = new McpLocalClients({ claudeConfigPath: join(s.root, FAKE_ABSENT_DIR_NAME, FAKE_ABSENT_CLAUDE_FILE_NAME),

@@ -17,7 +17,7 @@ import { FAKE_SEND_FILES } from '../fixtures/send-file.ts';
 import { APPROVAL_REQUIRED_CODE, FAKE_APPROVAL_CONFIG, FAKE_LOG_FAILURE, FAKE_SEND_QUEUE_CONFIG, FAKE_SEND_RATE_LIMIT, FAKE_UIA_FAILURES,
   FAKE_TIMER_ID, FAKE_UIA_OK, FAKE_WINDOW_FOUND, FILE_CHECK_FAILURE_CASES, INVALID_SEND_INPUTS, MAX_TEXTS, mediaPortResponses, SEND_CASES,
   SEND_GUARD_CONFIG, SEND_LOG_QUERY_LIMIT, SEND_MEDIA_CASES, SEND_PATH, SEND_TEXT, SEND_TEXT_CASES, SEND_TITLE, SEND_TOOL_NAME, sendItems,
-  textPortResponses, TOO_MANY_TEXTS, type SendSetupOptions } from '../fixtures/send-to-target-data.ts';
+  textPortResponses, TOO_MANY_TEXTS, type SendSetupOptions, EXPECTED_NO_ROWS, FAKE_NO_CURRENT_PATH, FAKE_NO_EXPECTATION } from '../fixtures/send-to-target-data.ts';
 
 const signal = new AbortController().signal;
 
@@ -32,7 +32,7 @@ const FAKE_FILES = FAKE_SEND_FILES;
 
 /** 假的圖片、檔案元件。pressImageEnter、checkMedia 不帶路徑：用這一項貼上或選檔時的路徑決定結果。 */
 function createFakeMediaPorts(): SendMediaPorts {
-  let current = '';
+  let current = FAKE_NO_CURRENT_PATH;
   return {
     inspectFile: (path) => {
       const check = FAKE_FILES[path]?.check ?? FAKE_UIA_FAILURES.fileInvalid;
@@ -79,7 +79,7 @@ function setup(options: SendSetupOptions) {
   const tool = createSendToTargetTool<FakeExpectation>({
     ...fakePorts,
     ...createFakeMediaPorts(),
-    expectations: (title) => (title === matchTitle ? { title } : null),
+    expectations: (title) => (title === matchTitle ? { title } : FAKE_NO_EXPECTATION),
     findWindow: () => Promise.resolve(options.window ?? FAKE_WINDOW_FOUND),
     checkState: () => Promise.resolve(FAKE_UIA_OK),
     recheck: createSendRecheck(store, SEND_GUARD_CONFIG),
@@ -132,7 +132,7 @@ describe('send_to_target permission checks (T5.5 驗收)', () => {
       ctx.setLevel(level);
       expect(await ctx.call(args([sent1]))).toEqual(c.expected);
     }
-    expect(ctx.broker.listPending()).toEqual([]);
+    expect(ctx.broker.listPending()).toEqual(EXPECTED_NO_ROWS);
     expect(ctx.logRows()).toEqual(c.logRows);
   });
 
@@ -152,8 +152,8 @@ describe('send_to_target permission checks (T5.5 驗收)', () => {
     expect(await ctx.call(args(TOO_MANY_TEXTS))).toEqual(c.expected);
     ctx.setLevel(c.confirmLevel);
     expect(await ctx.call(args(TOO_MANY_TEXTS))).toEqual(c.expected);
-    expect(ctx.broker.listPending()).toEqual([]);
-    expect(ctx.logRows()).toEqual([]);
+    expect(ctx.broker.listPending()).toEqual(EXPECTED_NO_ROWS);
+    expect(ctx.logRows()).toEqual(EXPECTED_NO_ROWS);
     ctx.setLevel(c.autoLevel);
     expect(output(await ctx.call(args(MAX_TEXTS))).isError).toBe(false);
   });
@@ -165,7 +165,7 @@ describe('send_to_target permission checks (T5.5 驗收)', () => {
     for (const { texts, override } of INVALID_SEND_INPUTS) {
       expect(await ctx.call({ ...args(texts), ...override })).toEqual(c.expected);
     }
-    expect(ctx.logRows()).toEqual([]);
+    expect(ctx.logRows()).toEqual(EXPECTED_NO_ROWS);
   });
 });
 
@@ -217,7 +217,7 @@ describe('send_to_target results and send_log', () => {
     const ctx = setup(c.options);
     ctx.setLevel(c.level);
     expect(output(await ctx.call(args([sent1, sent2]))).structuredContent).toEqual(c.expected);
-    expect(ctx.logRows()).toEqual([]);
+    expect(ctx.logRows()).toEqual(EXPECTED_NO_ROWS);
   });
 
   it('reports the real results with send_log_write_failed and the lower code when a result cannot be written', async () => {
@@ -268,8 +268,8 @@ describe('send_to_target results and send_log', () => {
     const ctx = setup(c.options);
     ctx.setLevel(c.level);
     expect(await ctx.call(args([sent1]))).toEqual(c.expected);
-    expect(ctx.broker.listPending()).toEqual([]);
-    expect(ctx.logRows()).toEqual([]);
+    expect(ctx.broker.listPending()).toEqual(EXPECTED_NO_ROWS);
+    expect(ctx.logRows()).toEqual(EXPECTED_NO_ROWS);
   });
 });
 
@@ -281,7 +281,7 @@ describe('send_to_target at confirm (approval)', () => {
     ctx.broker.onPendingSendCreated((view) => { ctx.broker.approve(view.id); });
     const result = output(await ctx.call(args([sent1])));
     expect(result.structuredContent).toEqual(c.expected);
-    expect(ctx.pending.listPending()).toEqual([]);
+    expect(ctx.pending.listPending()).toEqual(EXPECTED_NO_ROWS);
     expect(ctx.logRows()).toEqual(c.logRows);
   });
 
@@ -315,7 +315,7 @@ describe('send_to_target at confirm (approval)', () => {
     const ctx = setup(c.options);
     ctx.setLevel(c.level);
     expect(await ctx.call(args([sent1]))).toEqual(c.expected);
-    expect(ctx.logRows()).toEqual([]);
+    expect(ctx.logRows()).toEqual(EXPECTED_NO_ROWS);
   });
 });
 

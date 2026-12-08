@@ -103,4 +103,10 @@ export const FAKE_RETRY_INVALID_INPUTS: unknown[] = [null, {}, { attachmentId: '
 export const FAKE_RETRY_INVALID_RESULT = { ok: false, code: 'viewer_invalid_input', cause: null } as const;
 export const FAKE_RETRY_UNAVAILABLE_RESULT = { ok: false, code: 'viewer_attachment_unavailable', cause: null } as const;
 export const FAKE_RETRY_THROWN_CODE = 'ERR_FAKE_COLLECTOR';
+/** 其他動作的替身回傳：找不到路徑、開啟成功（空字串）；retry 沒有結果。 */
+export const FAKE_NO_RESOLVED_PATH = null;
+export const FAKE_OPEN_SUCCESS = '';
+export const FAKE_NO_RETRY_RESULT = null;
+/** 測試不需要 viewer store 時，傳給 createViewerIpcHandlers 的 store。 */
+export const FAKE_NO_STORE = null;
 export const FAKE_RETRY_FAILED_RESULT = { ok: false, code: 'viewer_retry_failed', cause: FAKE_RETRY_THROWN_CODE } as const;

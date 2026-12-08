@@ -254,3 +254,18 @@ export const RAW_EDIT_MARKER_CASE = {
 };
 export const NO_EDIT_MARKER = { edited: false, updatedTime: null };
 export const TRIMMED_TEXT_CASE = { id: 't', text: '  fake body  ', expected: 'fake body' };
+
+/** bridgeRuleFor 的 native 來源。 */
+export const NATIVE_BRIDGE_SOURCE = 'native' as const;
+/** 沒有內容類型（bridgeKindFor 的 null 輸入）。 */
+export const FAKE_NULL_CONTENT_TYPE = null;
+/** 沒有信封（bridgeNativeEnvelope 的 null 輸入）。 */
+export const FAKE_NULL_ENVELOPE = null;
+/** parity 案例沒有 text 或 metadata 時，native 欄位與 live text 填 null。 */
+export const FAKE_ABSENT_FIELD = null;
+/** loadChatEventNames：不查任何 MID 時回傳空的對照表。 */
+export const EMPTY_NAME_LOOKUP_MIDS: readonly string[] = [];
+export const EXPECTED_EMPTY_NAME_COUNT = 0;
+/** 未知 key 的事件沒有依賴的 MID；超過上限的 sticon metadata 沒有範圍。 */
+export const EXPECTED_NO_EVENT_MIDS: readonly string[] = [];
+export const EXPECTED_NO_STICON_RANGES: readonly unknown[] = [];

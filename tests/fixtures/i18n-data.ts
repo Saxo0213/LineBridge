@@ -1,6 +1,11 @@
 // i18n 測試的假資料：假的小型文字表、假的樣板與參數、Windows UI 語言與預期的語言。不含任何真實使用者資料。
 import type { Catalogs } from '../../src/shared/i18n/index.ts';
 
+/** 文字表比對的基準語言；MCP 錯誤說明的 key 前綴；沒有不一致的 key。 */
+export const BASE_LOCALE = 'zh-TW' as const;
+export const MCP_ERROR_KEY_PREFIX = 'mcpError.';
+export const EXPECTED_NO_MISMATCHED_KEYS: readonly string[] = [];
+
 /** fallback 測試用的假文字表：ja 缺 tray.*，en 缺 tray.quit，ko 全空。 */
 export const FAKE_FALLBACK_CATALOGS: Catalogs = {
   'zh-TW': { 'app.heading': '標題', 'tray.open': '開啟', 'tray.quit': '結束' },

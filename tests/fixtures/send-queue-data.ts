@@ -56,8 +56,10 @@ export const FAKE_LOGGER_NOW = 1_700_000_000_000;
 export const FAKE_LOG_TEXT = 'Fake text';
 export const FAKE_LOG_TARGET = { chatType: FAKE_DIRECT.chatType, chatId: FAKE_DIRECT.chatId };
 /** 一項先後記下 queued、sent 時，listRecent 的預期列（新到舊；id 由 DB 給，比對時歸零）。 */
+/** 比對 send_log 列時把自動編號的 id 換成這個值。 */
+export const NORMALIZED_LOG_ROW_ID = 0;
 export function expectedQueuedThenSentRows(requestedAt: number) {
-  const item = { ...FAKE_LOG_TARGET, text: FAKE_LOG_TEXT, requestedAt, id: 0, messageId: null, error: null };
+  const item = { ...FAKE_LOG_TARGET, text: FAKE_LOG_TEXT, requestedAt, id: NORMALIZED_LOG_ROW_ID, messageId: null, error: null };
   return [{ ...item, state: 'sent' }, { ...item, state: 'queued' }];
 }
 export const FAKE_LIST_LIMIT = 10;

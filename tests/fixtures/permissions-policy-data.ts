@@ -32,6 +32,9 @@ export const LEVEL_TABLE: Array<[PermissionLevel, PermissionAction, PermissionDe
 /** 停送開關沒打開（decide 的預設值）。 */
 export const FAKE_SEND_NOT_STOPPED = false;
 
+/** 沒設定過的聊天室：等級為 null。 */
+export const FAKE_UNSET_LEVEL = null;
+
 /** 沒設定過的聊天室（unsetLevel）和 read 等級對同一個動作的判斷相同。 */
 export const UNSET_EQUALS_READ_CASE = { unsetLevel: null, readLevel: 'read', action: 'send' } as const;
 
@@ -111,6 +114,10 @@ export const EXPECTED_FAKE_READ_RESULT = { called: 'fake_read', args: FAKE_DIREC
 /** 依名稱找聊天室視窗的假呼叫、無參數的假送出呼叫。 */
 export const FIND_WINDOW_CALL = { toolName: 'fake_find_window', arguments: { title: 'Fake Person A' } };
 export const SEND_CALL_WITHOUT_ARGS = { toolName: 'fake_send', arguments: {} };
+
+/** resolveTarget 找不到聊天室：空清單，或無法解析（null）。 */
+export const FAKE_NO_RESOLVED_TARGETS: readonly ChatTarget[] = [];
+export const FAKE_UNRESOLVABLE_TARGETS = null;
 
 /** guard.check 的預期結果。 */
 export const GUARD_ALLOWED = { allowed: true };

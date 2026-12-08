@@ -9,7 +9,7 @@ import {
   FAKE_FORWARD_ROWS, FAKE_MENTION_ROWS, FAKE_PAGE_HAS_MORE, FAKE_POLL_BASE, FAKE_POLL_TAIL_WINDOW, FAKE_POLL_TAIL_WINDOW_RESULT,
   FAKE_POLL_UNREAD_COUNTS, FAKE_POLL_UNREAD_COUNTS_RESULT, FAKE_ROUND_TRIP_CHAT_ID, FAKE_ROUND_TRIP_COMMIT_RESULT, FAKE_ROUND_TRIP_LAST_CURSOR,
   FAKE_ROUND_TRIP_MESSAGE_ID, FAKE_ROUND_TRIP_MESSAGE_ROW, FAKE_ROUND_TRIP_UNREAD, FAKE_ROUND_TRIP_UNREAD_ROW, FAKE_TAIL_ROWS,
-  fakeMonitorPage as page,
+  fakeMonitorPage as page, FAKE_EMPTY_PAGE_EXTRA, FAKE_NO_EXPECTED_CHECKPOINT,
 } from '../fixtures/bridge-monitor-poll-data.ts';
 
 const base = FAKE_POLL_BASE;
@@ -24,9 +24,9 @@ describe('directPollInput：DirectMonitorPage → commitDirectPoll 輸入', () =
   });
 
   it('沒有 forward rows：cursor 沿用目前 checkpoint；空 checkpoint 變成 {}', () => {
-    expect(directPollInput({ ...base, expectedCheckpoint: FAKE_CURSOR_IDLE, checkpoint: { ...FAKE_CURSOR_IDLE, ...FAKE_CHECKPOINT_EXTRA }, page: page({}) }).cursor)
+    expect(directPollInput({ ...base, expectedCheckpoint: FAKE_CURSOR_IDLE, checkpoint: { ...FAKE_CURSOR_IDLE, ...FAKE_CHECKPOINT_EXTRA }, page: page(FAKE_EMPTY_PAGE_EXTRA) }).cursor)
       .toEqual(FAKE_CURSOR_IDLE);
-    expect(directPollInput({ ...base, expectedCheckpoint: FAKE_EMPTY_CHECKPOINT, checkpoint: FAKE_EMPTY_CHECKPOINT, page: page({}) }).cursor)
+    expect(directPollInput({ ...base, expectedCheckpoint: FAKE_EMPTY_CHECKPOINT, checkpoint: FAKE_EMPTY_CHECKPOINT, page: page(FAKE_EMPTY_PAGE_EXTRA) }).cursor)
       .toEqual(EXPECTED_EMPTY_CURSOR);
   });
 
@@ -35,7 +35,7 @@ describe('directPollInput：DirectMonitorPage → commitDirectPoll 輸入', () =
       page: page({ tailWindow: FAKE_POLL_TAIL_WINDOW, unreadCounts: FAKE_POLL_UNREAD_COUNTS }) });
     expect(poll.tailWindow).toEqual(FAKE_POLL_TAIL_WINDOW_RESULT);
     expect(poll.unreadCounts).toEqual(FAKE_POLL_UNREAD_COUNTS_RESULT);
-    expect(directPollInput({ ...base, expectedCheckpoint: FAKE_CURSOR_FORWARD_LAST, checkpoint: FAKE_CURSOR_FORWARD_LAST, page: page({}) }))
+    expect(directPollInput({ ...base, expectedCheckpoint: FAKE_CURSOR_FORWARD_LAST, checkpoint: FAKE_CURSOR_FORWARD_LAST, page: page(FAKE_EMPTY_PAGE_EXTRA) }))
       .not.toHaveProperty('unreadCounts');
   });
 });
@@ -49,7 +49,7 @@ describe('ImportRow → SQLite（in-memory DB round trip）', () => {
 
   it('directPollInput 的結果交給 commitDirectPoll：訊息、mention、cursor、未讀數一起寫入', () => {
     const { db, repo } = setup();
-    const poll = directPollInput({ ...base, expectedCheckpoint: null, checkpoint: FAKE_EMPTY_CHECKPOINT,
+    const poll = directPollInput({ ...base, expectedCheckpoint: FAKE_NO_EXPECTED_CHECKPOINT, checkpoint: FAKE_EMPTY_CHECKPOINT,
       page: page({ rows: FAKE_MENTION_ROWS, lastCursor: FAKE_ROUND_TRIP_LAST_CURSOR, unreadCounts: FAKE_ROUND_TRIP_UNREAD }) });
     expect(repo.commitDirectPoll(poll)).toMatchObject(FAKE_ROUND_TRIP_COMMIT_RESULT);
 

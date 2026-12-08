@@ -50,6 +50,13 @@ export function dashboardDeps(store: DashboardStore | null, pending: DashboardPe
   decidePending: DashboardIpcDeps['decidePending'] = () => null): DashboardIpcDeps {
   return { store, listPending: () => pending, getSyncSnapshot: () => snapshot, decidePending };
 }
+/** 沒有 DB 時傳給 dashboardDeps 的 store；沒有等待中的送出。 */
+export const FAKE_NO_DASHBOARD_STORE = null;
+export const FAKE_NO_PENDING_SENDS: DashboardPendingSend[] = [];
+/** pending send 的決定：核准（其他為拒絕）。 */
+export const FAKE_APPROVE_DECISION = 'approve';
+/** 時限永遠不到的計時器替身回傳的 timer id。 */
+export const FAKE_NEVER_TIMER_ID = 0;
 
 /** T4.3：listSendLog 的結果（FAKE_SEND_LOG 新到舊，附 seedReadFixture 的聊天室名稱；DB 裡沒有的聊天室名稱是空字串）。 */
 export const FAKE_SEND_LOG_ENTRIES: DashboardSendLogEntry[] = [

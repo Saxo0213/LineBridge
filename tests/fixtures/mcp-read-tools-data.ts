@@ -4,9 +4,18 @@ import {
   FAKE_HIDDEN_CHAT, FAKE_OTHER_SENDER, FAKE_SENDER, FAKE_SOURCE_DELETED_AT, FAKE_UNICODE_CHAT, isoAt,
 } from './mcp-read.ts';
 
+/** 測試呼叫的工具名稱。 */
+export const TOOL_LIST_TARGETS = 'list_targets';
+export const TOOL_QUERY_MESSAGES = 'query_target_messages';
+export const TOOL_QUERY_BY_TIME = 'query_target_messages_by_time';
+export const TOOL_ACTIVE_CHATS = 'list_active_chats';
+export const TOOL_READ_ATTACHMENT = 'read_message_attachment';
 /** F4 的五個讀取工具（註冊順序）。 */
-export const EXPECTED_READ_TOOL_NAMES = ['list_targets', 'query_target_messages', 'query_target_messages_by_time', 'list_active_chats',
-  'read_message_attachment'];
+export const EXPECTED_READ_TOOL_NAMES = [TOOL_LIST_TARGETS, TOOL_QUERY_MESSAGES, TOOL_QUERY_BY_TIME, TOOL_ACTIVE_CHATS, TOOL_READ_ATTACHMENT];
+/** 不帶任何參數的工具呼叫。 */
+export const EMPTY_TOOL_ARGS = {};
+/** 有下一頁時 nextCursor 的型別。 */
+export const EXPECTED_CURSOR_TYPE = 'string';
 
 /** 不存在的附件 id。 */
 export const UNKNOWN_ATTACHMENT_ID = '00000000-0000-4000-8000-0000000000ff';

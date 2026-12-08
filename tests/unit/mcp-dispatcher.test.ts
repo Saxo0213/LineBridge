@@ -17,7 +17,7 @@ import {
   FAKE_EXACT_CALL_GUARD, FAKE_GUARDED_ARGS, FAKE_INTERNAL_REQUEST_ID, FAKE_LISTED_TOOLS, FAKE_MAPPED_REQUEST_ID, FAKE_NON_OBJECT_ARGS,
   FAKE_NON_OBJECT_BODIES, FAKE_NULL_REQUEST_ID, FAKE_RATE_LIMIT_ONE, FAKE_RATE_LIMIT_SEQUENCE, FAKE_RATE_LIMIT_THREE,
   FAKE_UNKNOWN_TOOL_NAMES, RPC_NO_METHOD, TOOL_NAMES, expectedDomainErrorResponse, fakeControlChangedError, fakeDomainError,
-  fakeSecretError,
+  fakeSecretError, FAKE_NO_TOOLS,
 } from '../fixtures/mcp-dispatcher-data.ts';
 import { fakeCodedError } from '../fixtures/errors.ts';
 
@@ -26,7 +26,7 @@ function dispatcher(options: { tools?: McpTool[]; rateLimit?: { limit: number; w
   const diagnostics = options.diagnostics;
   return new McpDispatcher({
     config: FAKE_MCP_CONFIG,
-    tools: createToolRegistry(options.tools ?? []),
+    tools: createToolRegistry(options.tools ?? FAKE_NO_TOOLS),
     rateLimiter: new SlidingWindowRateLimiter(options.rateLimit ?? FAKE_DEFAULT_RATE_LIMIT),
     ...(options.guard ? { guard: options.guard } : {}),
     ...(diagnostics ? { onDiagnostic: (code: McpDispatcherErrorCode) => { diagnostics.push(code); } } : {}),
