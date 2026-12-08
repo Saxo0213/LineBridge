@@ -48,7 +48,15 @@ export const CLIENT_CONFIG_ERROR_CODES = [
 export type ClientConfigErrorCode = typeof CLIENT_CONFIG_ERROR_CODES[number];
 
 export class LocalMcpConfigError extends Error {
-  constructor(public readonly code: ClientConfigErrorCode) { super(code); this.name = 'LocalMcpConfigError'; }
+  /** lowerCode：下層的代碼（例如 Node 的 `EISDIR`），ARCHITECTURE〈錯誤代碼〉要求保留；沒有時為 undefined。 */
+  constructor(public readonly code: ClientConfigErrorCode, public readonly lowerCode?: string) { super(code); this.name = 'LocalMcpConfigError'; }
+}
+
+/** 下層錯誤的代碼：只取 Node errno 形式（例如 `EACCES`），不取訊息文字或路徑。 */
+export function lowerErrorCode(error: unknown): string | undefined {
+  if (error instanceof LocalMcpConfigError) return error.lowerCode;
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && /^E[A-Z0-9_]{1,31}$/.test(code) ? code : undefined;
 }
 
 /** 設定項目的名稱（LINEJS 為 linejs）；與 MCP initialize 的 serverInfo.name 相同。 */
@@ -193,10 +201,12 @@ export interface ClientConfigPlan {
   contentSha256: string;
 }
 
-export type ClientConfigPreviewResult = { ok: true; plan: ClientConfigPlan } | { ok: false; code: ClientConfigErrorCode };
+/** 失敗結果：code 是本元件的代碼，cause 是下層代碼（有時才有）。 */
+export interface ClientConfigFailure { ok: false; code: ClientConfigErrorCode; cause?: string }
+export type ClientConfigPreviewResult = { ok: true; plan: ClientConfigPlan } | ClientConfigFailure;
 export type ClientConfigApplyResult =
   | { ok: true; client: LocalClientKind; filePath: string; backupPath: string | null }
-  | { ok: false; code: ClientConfigErrorCode };
+  | ClientConfigFailure;
 
 export interface McpLocalClientsOptions {
   claudeConfigPath: string;
@@ -212,8 +222,10 @@ function sha256(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
-function errorCode(error: unknown, fallback: ClientConfigErrorCode): ClientConfigErrorCode {
-  return error instanceof LocalMcpConfigError ? error.code : fallback;
+function failure(error: unknown, fallback: ClientConfigErrorCode): ClientConfigFailure {
+  const code = error instanceof LocalMcpConfigError ? error.code : fallback;
+  const cause = lowerErrorCode(error);
+  return cause ? { ok: false, code, cause } : { ok: false, code };
 }
 
 function hasManagedEntry(client: LocalClientKind, contents: string): boolean {
@@ -256,7 +268,10 @@ export class McpLocalClients {
     const port = this.options.getPort();
     if (!port || !Number.isInteger(port) || port < 1 || port > 65535) throw new LocalMcpConfigError('client_config_server_not_running');
     let current: { exists: boolean; contents: string };
-    try { current = await readClientConfigFile(filePath); } catch { throw new LocalMcpConfigError('client_config_read_failed'); }
+    try { current = await readClientConfigFile(filePath); } catch (error) {
+      if (error instanceof LocalMcpConfigError) throw error;
+      throw new LocalMcpConfigError('client_config_read_failed', lowerErrorCode(error));
+    }
     const entry = this.entry(client, port);
     const next = this.nextContents(entry, current.contents, port);
     return { next, plan: { client, filePath, fileExists: current.exists, action: hasManagedEntry(client, current.contents) ? 'replace' : 'add',
@@ -278,20 +293,23 @@ export class McpLocalClients {
   }
   /** 第 1 步（F6〈變更確認〉）：回傳要寫入什麼；不寫、不建立、不備份任何檔案。 */
   async previewConnect(client: LocalClientKind): Promise<ClientConfigPreviewResult> {
-    try { return { ok: true, plan: (await this.plan(client)).plan }; } catch (error) { return { ok: false, code: errorCode(error, 'client_config_read_failed') }; }
+    try { return { ok: true, plan: (await this.plan(client)).plan }; } catch (error) { return failure(error, 'client_config_read_failed'); }
   }
   /** 第 2 步：使用者確認後才呼叫。重新建立計畫，和預覽一致才備份並寫入；不一致時回代碼，不寫入。 */
   applyConnect(preview: ClientConfigPlan): Promise<ClientConfigApplyResult> {
     if (!LOCAL_CLIENT_KINDS.includes(preview.client)) return Promise.resolve({ ok: false, code: 'client_config_plan_mismatch' });
     return this.serialize(preview.client, async (): Promise<ClientConfigApplyResult> => {
       let rebuilt: { plan: ClientConfigPlan; next: string };
-      try { rebuilt = await this.plan(preview.client); } catch (error) { return { ok: false, code: errorCode(error, 'client_config_read_failed') }; }
+      try { rebuilt = await this.plan(preview.client); } catch (error) { return failure(error, 'client_config_read_failed'); }
       const { plan, next } = rebuilt;
       if (plan.port !== preview.port) return { ok: false, code: 'client_config_port_changed' };
       if (plan.fileExists !== preview.fileExists || plan.contentSha256 !== preview.contentSha256) return { ok: false, code: 'client_config_changed_since_preview' };
       if (plan.filePath !== preview.filePath || plan.backupPath !== preview.backupPath || plan.action !== preview.action
         || !sameEntry(plan.entry, preview.entry)) return { ok: false, code: 'client_config_plan_mismatch' };
-      try { await writeClientConfig(plan.client, plan.filePath, next); } catch { return { ok: false, code: 'client_config_write_failed' }; }
+      try { await writeClientConfig(plan.client, plan.filePath, next); } catch (error) {
+        // 照搬的 writeClientConfig 自己拋的 LocalMcpConfigError（例如 conflict）保留原代碼。
+        return failure(error, 'client_config_write_failed');
+      }
       return { ok: true, client: plan.client, filePath: plan.filePath, backupPath: plan.backupPath };
     });
   }

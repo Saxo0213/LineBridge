@@ -108,6 +108,13 @@ describe('previewConnect', () => {
       nodeCommand: 'node', bridgePath: FAKE_BRIDGE_PATH, getPort: () => FAKE_PORT });
     expect(await missing.previewConnect('codex')).toEqual({ ok: false, code: 'client_config_not_installed' });
   });
+
+  it('keeps the lower error code when the config path cannot be read', async () => {
+    const s = await setup({ codex: FAKE_CODEX_CONFIG });
+    // 設定檔路徑是資料夾：讀取失敗，下層代碼 EISDIR 要保留在 cause。
+    await mkdir(s.claudePath);
+    expect(await s.clients.previewConnect('claude')).toEqual({ ok: false, code: 'client_config_read_failed', cause: 'EISDIR' });
+  });
 });
 
 describe('applyConnect', () => {
