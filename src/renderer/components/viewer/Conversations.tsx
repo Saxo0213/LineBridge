@@ -5,7 +5,7 @@
 // - Agent、好友清單、排序選單、個人資料、記事本／相簿／儲存檔案、已讀名單（LineBridge 沒有這些功能或資料）。
 // - 頭像與 sticon、貼圖、圖片附件的圖片（要等 T7.2 的 lb-attachment protocol；先顯示預留框與文字）。
 // - 300 則的顯示視窗與附件狀態輪詢。LINEJS 由 main 推送 refreshRevision 觸發重讀；LineBridge 還沒有事件推送（T6），
-//   改成選中的聊天室定期重讀已載入的訊息（最多 VIEWER_PAGE_LIMIT_MAX 則），收回、編輯、reaction、附件狀態的變更都會反映。
+//   改成選中的聊天室定期分頁重讀全部已載入的訊息，收回、編輯、reaction、附件狀態的變更都會反映。
 // 版面、class 名稱、泡泡分組（run）、日期分隔、收回／刪除／編輯標示、系統事件與內容卡片的判斷照搬。
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { VIEWER_PAGE_LIMIT_MAX, type ViewerConversation, type ViewerMessage } from '../../../shared/ipc-contract.js';
@@ -92,8 +92,11 @@ export function Conversations() {
   const nearBottom = useRef(true);
   const pinTop = useRef<number | null>(null);
   const scrollFrame = useRef<number | null>(null);
-  const loadedCount = useRef(0);
-  loadedCount.current = messages.length;
+  const messagesRef = useRef<ViewerMessage[]>([]);
+  messagesRef.current = messages;
+  /** 這個聊天室的第一頁已讀成功；失敗時由定期重讀補讀。 */
+  const initialLoaded = useRef(false);
+  const initialPending = useRef(false);
   const conversationsRef = useRef<ViewerConversation[]>([]);
   conversationsRef.current = conversations;
 
@@ -118,41 +121,70 @@ export function Conversations() {
     olderRequest.current = null; setLoadingOlder(false); setLoadFailed(false);
     anchor.current = null; jumpToBottom.current = false; nearBottom.current = true; pinTop.current = null; setFarFromBottom(false);
     setMessages([]); setCursor(null); setVisibleMessageDate(null);
+    initialLoaded.current = false; initialPending.current = false;
     const target = conversations.find((item) => conversationKey(item) === selected);
     if (!target) return;
+    loadInitial(target, generation);
+    // conversations 只在選擇時讀一次；之後的更新由下一個 effect 處理。
+  }, [api, selected]);
+
+  // 選中的聊天室定期重讀：
+  // - 第一頁還沒讀成功（失敗）時，重讀第一頁。
+  // - 之後從最新往回分頁，重讀到已載入最舊的那一則為止：新訊息併入，既有訊息的收回、編輯、reaction、附件狀態改變時更新。
+  //   沒有訊息的聊天室也照樣讀，第一則訊息出現時會顯示。讀者在最下面且有新訊息時，跟著捲到最下面。
+  useEffect(() => {
+    if (!selected) return;
+    let alive = true;
+    let running = false;
+    const refresh = async (): Promise<void> => {
+      const target = conversationsRef.current.find((item) => conversationKey(item) === selected);
+      if (!target || running) return;
+      const generation = requestGeneration.current;
+      if (!initialLoaded.current) { if (!initialPending.current) loadInitial(target, generation); return; }
+      running = true;
+      try {
+        const loaded = messagesRef.current;
+        const oldestId = loaded[0]?.messageId ?? null;
+        const fresh: ViewerMessage[] = [];
+        let pageCursor: string | null = null;
+        let olderCursorWhenEmpty: string | null = null;
+        // 已載入的訊息最多分幾頁讀回（加 1 頁容納這段期間的新訊息）。
+        const maxPages = Math.ceil(Math.max(loaded.length, 1) / VIEWER_PAGE_LIMIT_MAX) + 1;
+        for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+          const limit = oldestId ? VIEWER_PAGE_LIMIT_MAX : PAGE_SIZE;
+          const page = await api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: pageCursor, limit });
+          if (!alive || generation !== requestGeneration.current) return;
+          fresh.push(...page.messages);
+          if (pageIndex === 0) olderCursorWhenEmpty = page.olderCursor;
+          if (!oldestId || !page.olderCursor || page.messages.some((item) => item.messageId === oldestId)) break;
+          pageCursor = page.olderCursor;
+        }
+        const node = timeline.current;
+        const atBottom = nearBottom.current || (node ? node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX : false);
+        // 原本沒有訊息：這次讀到的就是第一頁，cursor 從這一頁接下去。
+        if (!oldestId && fresh.length > 0) setCursor(olderCursorWhenEmpty);
+        setMessages((current) => {
+          const next = mergeRefreshed(current, fresh);
+          if (next.length > current.length && atBottom) { nearBottom.current = true; jumpToBottom.current = true; }
+          return next;
+        });
+      } catch { /* 下一次重讀再試；畫面保留目前內容。 */ } finally { running = false; }
+    };
+    const timer = setInterval(() => void refresh(), CONVERSATION_REFRESH_MS);
+    return () => { alive = false; clearInterval(timer); };
+  }, [api, selected]);
+
+  function loadInitial(target: ViewerConversation, generation: number): void {
+    initialPending.current = true;
     api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: null, limit: PAGE_SIZE }).then((page) => {
       if (generation !== requestGeneration.current) return;
       const initial = chronological(page.messages);
       jumpToBottom.current = initial.length > 0;
-      setMessages(initial); setCursor(page.olderCursor);
-    }).catch(() => { if (generation === requestGeneration.current) setLoadFailed(true); });
-    // conversations 只在選擇時讀一次；之後的更新由下一個 effect 處理。
-  }, [api, selected]);
-
-  // 選中的聊天室定期重讀已載入的範圍（最新的 VIEWER_PAGE_LIMIT_MAX 則以內）：新訊息併入，既有訊息的收回、編輯、reaction、
-  // 附件狀態改變時更新。讀者在最下面且有新訊息時，跟著捲到最下面。
-  useEffect(() => {
-    if (!selected) return;
-    let alive = true;
-    const refresh = (): void => {
-      const target = conversationsRef.current.find((item) => conversationKey(item) === selected);
-      if (!target || loadedCount.current === 0) return;
-      const generation = requestGeneration.current;
-      const limit = Math.min(VIEWER_PAGE_LIMIT_MAX, Math.max(PAGE_SIZE, loadedCount.current));
-      api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: null, limit }).then((page) => {
-        if (!alive || generation !== requestGeneration.current) return;
-        const node = timeline.current;
-        const atBottom = nearBottom.current || (node ? node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX : false);
-        setMessages((current) => {
-          const next = mergeRefreshed(current, page.messages);
-          if (next.length > current.length && atBottom) { nearBottom.current = true; jumpToBottom.current = true; }
-          return next;
-        });
-      }).catch(() => undefined);
-    };
-    const timer = setInterval(refresh, CONVERSATION_REFRESH_MS);
-    return () => { alive = false; clearInterval(timer); };
-  }, [api, selected]);
+      initialLoaded.current = true;
+      setLoadFailed(false); setMessages(initial); setCursor(page.olderCursor);
+    }).catch(() => { if (generation === requestGeneration.current) setLoadFailed(true); })
+      .finally(() => { if (generation === requestGeneration.current) initialPending.current = false; });
+  }
 
   useLayoutEffect(() => {
     const pane = timeline.current;
