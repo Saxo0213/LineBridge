@@ -2,7 +2,7 @@
 import type { DashboardApplyPermissionInput, DashboardChat, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
   DashboardPermissionChange, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
   LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
-  ViewerListMessagesInput, ViewerMessagePage, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
+  ViewerListMessagesInput, ViewerMessagePage, ViewerRetryResult, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
 
 declare global {
   interface Window {
@@ -31,6 +31,7 @@ export interface ViewerClient {
   search(input: ViewerSearchInput): Promise<ViewerSearchResult[]>;
   openAttachment(attachmentId: string): Promise<null>;
   revealAttachment(attachmentId: string): Promise<null>;
+  retryAttachment(attachmentId: string): Promise<ViewerRetryResult>;
 }
 
 /** dashboard IPC 回傳失敗代碼時丟出，畫面只依代碼顯示固定文字；下層代碼保留在 cause。 */
@@ -107,5 +108,6 @@ export function viewerClient(): ViewerClient {
     search: (input) => unwrap(viewer.search(input)),
     openAttachment: (attachmentId) => unwrap(viewer.openAttachment({ attachmentId })),
     revealAttachment: (attachmentId) => unwrap(viewer.revealAttachment({ attachmentId })),
+    retryAttachment: (attachmentId) => unwrap(viewer.retryAttachment({ attachmentId })),
   };
 }

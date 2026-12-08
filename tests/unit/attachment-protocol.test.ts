@@ -44,19 +44,20 @@ async function respond(deps: AttachmentFileDeps, request: FakeProtocolRequest): 
   return { status: response.status, headers: Object.fromEntries(response.headers.entries()), body: bytes };
 }
 
-/** shell 動作的替身：open 回 openResult（空字串是成功）。 */
+/** shell 動作的替身：open 回 openResult（空字串是成功）。retry 不在 T7.2 的範圍，回 null。 */
 function fakeActions(deps: AttachmentFileDeps, openResult = ''): ViewerAttachmentActions {
   return {
     resolvePath: (id) => resolveAttachmentPath(deps, id),
     open: () => Promise.resolve(openResult),
     reveal: () => undefined,
+    retry: () => Promise.resolve(null),
   };
 }
 
 /** 被呼叫就丟出 FAKE_SHELL_CALLED_CODE 的 shell 替身：拒絕的輸入若走到 shell，結果會變成 viewer_open_failed。 */
 function throwingActions(deps: AttachmentFileDeps): ViewerAttachmentActions {
   const called = (): never => { throw Object.assign(new Error('fake'), { code: FAKE_SHELL_CALLED_CODE }); };
-  return { resolvePath: (id) => resolveAttachmentPath(deps, id), open: called, reveal: called };
+  return { resolvePath: (id) => resolveAttachmentPath(deps, id), open: called, reveal: called, retry: called };
 }
 
 describe('lb-attachment:// protocol', () => {

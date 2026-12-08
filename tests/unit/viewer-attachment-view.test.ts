@@ -1,0 +1,47 @@
+// T7.3 檢視器附件：給定附件的種類與狀態、位元組數、重新取得的結果，斷言顯示用的輸出與 viewer:retryAttachment 的 IPC 結果。
+import { describe, expect, it } from 'vitest';
+import { createViewerIpcHandlers, type ViewerAttachmentActions } from '../../src/main/ipc/index.ts';
+import { attachmentActions, formatAttachmentSize, retryResultTextKey } from '../../src/renderer/components/viewer/attachment-view.ts';
+import type { ViewerRetryResult } from '../../src/shared/ipc-contract.ts';
+import { FAKE_ATTACHMENT_ACTION_CASES, FAKE_RETRY_FAILED_RESULT, FAKE_RETRY_INVALID_INPUTS, FAKE_RETRY_INVALID_RESULT, FAKE_RETRY_IPC_CASES,
+  FAKE_RETRY_IPC_INPUT, FAKE_RETRY_TEXT_CASES, FAKE_RETRY_THROWN_CODE, FAKE_RETRY_UNAVAILABLE_RESULT, FAKE_SIZE_CASES,
+  FAKE_SIZE_LOCALE } from '../fixtures/viewer-attachment-view.ts';
+
+/** retry 回傳固定結果的替身；其他動作不在這裡測。 */
+function actionsReturning(result: () => Promise<ViewerRetryResult>): ViewerAttachmentActions {
+  return { resolvePath: () => Promise.resolve(null), open: () => Promise.resolve(''), reveal: () => undefined, retry: result };
+}
+
+describe('attachmentActions', () => {
+  it.each(FAKE_ATTACHMENT_ACTION_CASES)('$kind $status', ({ kind, status, expected }) => {
+    expect(attachmentActions({ kind, status })).toEqual(expected);
+  });
+});
+
+describe('formatAttachmentSize', () => {
+  it.each(FAKE_SIZE_CASES)('$bytes bytes', ({ bytes, expected }) => {
+    expect(formatAttachmentSize(bytes, FAKE_SIZE_LOCALE)).toBe(expected);
+  });
+});
+
+describe('retryResultTextKey', () => {
+  it.each(FAKE_RETRY_TEXT_CASES)('$result', ({ result, expected }) => {
+    expect(retryResultTextKey(result)).toBe(expected);
+  });
+});
+
+describe('viewer retryAttachment', () => {
+  it.each(FAKE_RETRY_IPC_CASES)('returns the collector result $collected', async ({ collected, expected }) => {
+    const handlers = createViewerIpcHandlers(null, { attachments: actionsReturning(() => Promise.resolve(collected)) });
+    expect(await handlers.retryAttachment(FAKE_RETRY_IPC_INPUT)).toEqual(expected);
+  });
+
+  it('rejects invalid input, returns unavailable without the actions, and keeps the cause of an exception', async () => {
+    const handlers = createViewerIpcHandlers(null, { attachments: actionsReturning(() => Promise.resolve(null)) });
+    for (const input of FAKE_RETRY_INVALID_INPUTS) expect(await handlers.retryAttachment(input)).toEqual(FAKE_RETRY_INVALID_RESULT);
+    expect(await createViewerIpcHandlers(null).retryAttachment(FAKE_RETRY_IPC_INPUT)).toEqual(FAKE_RETRY_UNAVAILABLE_RESULT);
+    const throwing = createViewerIpcHandlers(null, { attachments: actionsReturning(() =>
+      Promise.reject(Object.assign(new Error('fake'), { code: FAKE_RETRY_THROWN_CODE }))) });
+    expect(await throwing.retryAttachment(FAKE_RETRY_IPC_INPUT)).toEqual(FAKE_RETRY_FAILED_RESULT);
+  });
+});

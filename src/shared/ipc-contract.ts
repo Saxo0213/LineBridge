@@ -12,6 +12,7 @@ export const IPC_CHANNELS = {
   viewerSearch: 'viewer:search',
   viewerOpenAttachment: 'viewer:openAttachment',
   viewerRevealAttachment: 'viewer:revealAttachment',
+  viewerRetryAttachment: 'viewer:retryAttachment',
   /** main → renderer：儀表板事件（DashboardEvent），只有 main 送、renderer 收。 */
   dashboardEvent: 'dashboard:event',
   dashboardListChats: 'dashboard:listChats',
@@ -342,14 +343,25 @@ export interface ViewerAttachmentInput {
 }
 
 /**
+ * T7.3 重新取得附件（F1〈附件〉複製時機 3「使用者手動點擊時」）：從官方 LINE 本機快取再複製一次。
+ * 結果是 AttachmentCollector.collectFromOfficialCache 的結果代碼（bridge/local-cache 的 LocalCacheResultCode）；
+ * null 表示沒有執行（附件已是 ready、不存在、不是外部來源，或找不到官方快取資料夾、存放失敗）。
+ */
+export const VIEWER_RETRY_RESULTS = ['LOCAL_CACHE_READY', 'LOCAL_CACHE_NOT_CACHED', 'LOCAL_CACHE_HMAC_FAILED', 'LOCAL_CACHE_KEY_MISSING',
+  'LOCAL_CACHE_FORMAT_INVALID', 'LOCAL_CACHE_THUMB_READY'] as const;
+export type ViewerRetryResult = (typeof VIEWER_RETRY_RESULTS)[number] | null;
+
+/**
  * viewer IPC 的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。
  * - viewer_invalid_input：renderer 傳來的參數不符合 schema。
  * - viewer_read_failed：讀 DB 失敗；`cause` 保留下層的代碼（沒有代碼時為 null）。
  * - viewer_attachment_unavailable：附件不存在、不是 ready，或檔案不在附件存放目錄內（不區分，和 read_message_attachment 相同）。
  * - viewer_open_failed：系統程式開啟失敗（shell.openPath 回傳的訊息是自由文字，不外傳，cause 為 null）。
+ * - viewer_retry_failed：重新取得附件時發生未預期的例外；`cause` 保留下層的代碼。
  * DB 沒有開啟不算錯誤：回空結果，畫面顯示「尚無訊息」。
  */
-export const VIEWER_IPC_ERROR_CODES = ['viewer_invalid_input', 'viewer_read_failed', 'viewer_attachment_unavailable', 'viewer_open_failed'] as const;
+export const VIEWER_IPC_ERROR_CODES = ['viewer_invalid_input', 'viewer_read_failed', 'viewer_attachment_unavailable', 'viewer_open_failed',
+  'viewer_retry_failed'] as const;
 export type ViewerIpcErrorCode = (typeof VIEWER_IPC_ERROR_CODES)[number];
 
 export type ViewerIpcResult<T> = { ok: true; value: T } | { ok: false; code: ViewerIpcErrorCode; cause: string | null };
@@ -364,6 +376,8 @@ export interface LineBridgeApi {
     openAttachment(input: ViewerAttachmentInput): Promise<ViewerIpcResult<null>>;
     /** 在檔案總管中顯示附件（shell.showItemInFolder）。 */
     revealAttachment(input: ViewerAttachmentInput): Promise<ViewerIpcResult<null>>;
+    /** 從官方 LINE 本機快取重新取得附件（不是 ready 的附件）。 */
+    retryAttachment(input: ViewerAttachmentInput): Promise<ViewerIpcResult<ViewerRetryResult>>;
   };
   dashboard: {
     /** 訂閱 main 推送的儀表板事件；回傳取消訂閱的函式。 */

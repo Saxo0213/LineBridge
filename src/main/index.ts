@@ -750,6 +750,8 @@ async function startMcpServer(): Promise<void> {
         resolvePath: (attachmentId: string) => resolveAttachmentPath(attachmentFiles, attachmentId),
         open: (path: string) => shell.openPath(path),
         reveal: (path: string) => shell.showItemInFolder(path),
+        // T7.3：F1〈附件〉複製時機 3（使用者手動點擊）。collector 在同步啟動後才建立，還沒有時回 null。
+        retry: (attachmentId: string) => attachments?.collectFromOfficialCache(attachmentId) ?? Promise.resolve(null),
       } } : {}),
     }));
     // T4.2、T4.3 儀表板：聊天室列表、待核准清單、權限變更（預覽與執行兩步）、同步狀態、送出紀錄、全域停送開關。

@@ -1,4 +1,4 @@
-// F8 檢視器的 IPC handler（T7.1；T7.2 加開啟附件、在資料夾中顯示）。renderer 傳來的參數一律先驗證；檢視器只讀，不改任何資料。
+// F8 檢視器的 IPC handler（T7.1；T7.2 加開啟附件、在資料夾中顯示；T7.3 加重新取得附件）。renderer 傳來的參數一律先驗證；檢視器只讀，不改任何資料。
 // 失敗時回錯誤代碼（ARCHITECTURE〈錯誤代碼〉），不把例外或自由文字傳給 renderer。
 import { z } from 'zod';
 import { ChatTypeSchema } from '../../shared/contracts/account.js';
@@ -64,6 +64,17 @@ export function createViewerIpcHandlers(store: ViewerStore | null, options: View
       actions.reveal(path);
       return { ok: true, value: null };
     }),
+    retryAttachment: async (input) => {
+      const parsed = AttachmentInputSchema.safeParse(input);
+      if (!parsed.success) return fail('viewer_invalid_input', null);
+      const actions = options.attachments;
+      if (!actions) return fail('viewer_attachment_unavailable', null);
+      try {
+        return { ok: true, value: await actions.retry(parsed.data.attachmentId) };
+      } catch (err) {
+        return fail('viewer_retry_failed', causeOf(err));
+      }
+    },
   };
 
   /** 驗證 attachment_id、在 main 解析路徑後才執行動作；renderer 不會拿到路徑。 */
@@ -95,4 +106,5 @@ export function registerViewerIpc(target: IpcHandleTarget, handlers: ViewerIpcHa
   target.handle(IPC_CHANNELS.viewerSearch, (_event, input) => handlers.search(input));
   target.handle(IPC_CHANNELS.viewerOpenAttachment, (_event, input) => handlers.openAttachment(input));
   target.handle(IPC_CHANNELS.viewerRevealAttachment, (_event, input) => handlers.revealAttachment(input));
+  target.handle(IPC_CHANNELS.viewerRetryAttachment, (_event, input) => handlers.retryAttachment(input));
 }

@@ -3,7 +3,12 @@
 // 2026-12-08 使用者決定：UI 先做，照 LINEJS 左右訊息顯示整個移植。F8 只讀，所以照搬「顯示」的部分，刪除：
 // - 送出相關：composer、回覆、提及、收回、reaction 選擇、送出回饋、附件上傳與下載。
 // - Agent、好友清單、排序選單、個人資料、記事本／相簿／儲存檔案、已讀名單（LineBridge 沒有這些功能或資料）。
-// - 頭像與 sticon、貼圖、圖片附件的圖片（要等 T7.2 的 lb-attachment protocol；先顯示預留框與文字）。
+// - 頭像與 sticon、貼圖的圖片（lb-attachment:// 只提供圖片附件，F8〈安全〉；先顯示預留框與文字）。
+// T7.3 加入（F8〈訊息呈現〉〈附件狀態〉）：
+// - 圖片附件的縮圖（LineMediaImage，照搬 LINEJS）；點擊放大（ImageLightbox，LineBridge 新增）。
+// - message-actions 的「開啟」（照搬 LINEJS），加上「在資料夾中顯示」；失敗時的提示照搬 LINEJS notify 的文字，改成時間軸上方的狀態列。
+// - 檔案卡片的「下載」：從官方 LINE 本機快取重新取得（F1〈附件〉複製時機 3），結果代碼轉成說明。
+// - 上方的聊天室內搜尋（ChatSearch）；點結果時往前載入，直到找到那則訊息，捲動過去並短暫標示。
 // - 300 則的顯示視窗與附件狀態輪詢。LINEJS 由 main 推送 refreshRevision 觸發重讀；LineBridge 還沒有事件推送（T6），
 //   改成選中的聊天室定期分頁重讀全部已載入的訊息，收回、編輯、reaction、附件狀態的變更都會反映。
 // 版面、class 名稱、泡泡分組（run）、日期分隔、收回／刪除／編輯標示、系統事件與內容卡片的判斷照搬。
@@ -12,7 +17,11 @@ import { VIEWER_PAGE_LIMIT_MAX, type ViewerConversation, type ViewerMessage } fr
 import { rendererLocale, useText } from '../../../shared/i18n/useText.js';
 import { viewerClient } from '../../api.js';
 import { AvatarPlaceholder, AvatarWithTypeBadge } from './Avatar.js';
+import { attachmentActions, retryResultTextKey, type RetryTextKey } from './attachment-view.js';
+import { ChatSearch } from './ChatSearch.js';
 import { FileAttachmentCard } from './FileAttachmentCard.js';
+import { ImageLightbox } from './ImageLightbox.js';
+import { LineMediaImage } from './LineMediaImage.js';
 import { MessageReactions } from './MessageReactions.js';
 import { renderMessageText } from './MessageText.js';
 import {
@@ -27,6 +36,10 @@ const LATEST_BUTTON_DISTANCE_PX = 300;
 const NEAR_BOTTOM_PX = 40;
 /** 聊天室列表與選中聊天室時間軸重新整理的間隔。 */
 const CONVERSATION_REFRESH_MS = 5_000;
+/** 搜尋結果跳轉時最多往前載入幾頁（PAGE_SIZE × 40 = 3000 則）。 */
+const JUMP_MAX_PAGES = 40;
+/** 跳到的訊息標示多久。 */
+const JUMP_HIGHLIGHT_MS = 2_000;
 
 /**
  * 用重讀到的訊息更新已載入的訊息；內容沒變的保留原物件，什麼都沒變時回傳原陣列（不重畫）。
@@ -92,6 +105,15 @@ export function Conversations() {
   const [farFromBottom, setFarFromBottom] = useState(false);
   const [visibleMessageDate, setVisibleMessageDate] = useState<string | null>(null);
   const [editHistoryOpen, setEditHistoryOpen] = useState<Record<string, boolean>>({});
+  /** 開啟、下載、搜尋跳轉的提示（LINEJS notify）；換聊天室時清除。 */
+  const [notice, setNotice] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
+  const [lightbox, setLightbox] = useState<{ attachmentId: string; alt: string } | null>(null);
+  const lightboxReturn = useRef<HTMLElement | null>(null);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const jumpTarget = useRef<string | null>(null);
+  const jumping = useRef(false);
+  const cursorRef = useRef<string | null>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const timelineContent = useRef<HTMLDivElement>(null);
   const requestGeneration = useRef(0);
@@ -108,6 +130,7 @@ export function Conversations() {
   const initialPending = useRef(false);
   const conversationsRef = useRef<ViewerConversation[]>([]);
   conversationsRef.current = conversations;
+  cursorRef.current = cursor;
 
   const conversation = conversations.find((item) => conversationKey(item) === selected) ?? null;
   const routeKey = selected ?? '';
@@ -130,6 +153,7 @@ export function Conversations() {
     olderRequest.current = null; setLoadingOlder(false); setLoadFailed(false);
     anchor.current = null; jumpToBottom.current = false; nearBottom.current = true; pinTop.current = null; setFarFromBottom(false);
     setMessages([]); setCursor(null); setVisibleMessageDate(null);
+    setNotice(null); setLightbox(null); setHighlighted(null); setRetrying(new Set()); jumpTarget.current = null; jumping.current = false;
     initialLoaded.current = false; initialPending.current = false;
     const target = conversations.find((item) => conversationKey(item) === selected);
     if (!target) return;
@@ -200,6 +224,12 @@ export function Conversations() {
   useLayoutEffect(() => {
     const pane = timeline.current;
     if (!pane) return;
+    const target = jumpTarget.current;
+    if (target) {
+      jumpTarget.current = null; anchor.current = null; jumpToBottom.current = false;
+      revealMessage(target);
+      return;
+    }
     const pending = anchor.current;
     if (pending) {
       if ('elementId' in pending) {
@@ -236,9 +266,92 @@ export function Conversations() {
     anchor.current = first ? { elementId: first.id, offset: first.getBoundingClientRect().top - paneTop } : { height: pane.scrollHeight };
   }
 
+  /** 捲到那則訊息並短暫標示；讀者離開最下面，定期重讀不會把畫面拉回最新。 */
+  function revealMessage(messageId: string): void {
+    const element = document.getElementById(`message-${messageId}`);
+    if (!element) return;
+    nearBottom.current = false; pinTop.current = null;
+    element.scrollIntoView({ block: 'center' });
+    element.focus({ preventScroll: true });
+    setHighlighted(messageId);
+  }
+
+  useEffect(() => {
+    if (!highlighted) return;
+    const timer = setTimeout(() => setHighlighted(null), JUMP_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [highlighted]);
+
+  /** 搜尋結果：已載入就直接捲過去；否則往前分頁載入，直到找到或到達 JUMP_MAX_PAGES。 */
+  async function jumpToMessage(messageId: string): Promise<void> {
+    const target = conversation;
+    if (!target || jumping.current) return;
+    if (messagesRef.current.some((item) => item.messageId === messageId)) { revealMessage(messageId); return; }
+    const generation = requestGeneration.current;
+    jumping.current = true;
+    try {
+      let pageCursor = cursorRef.current;
+      const collected: ViewerMessage[] = [];
+      let found = false;
+      for (let pageIndex = 0; pageIndex < JUMP_MAX_PAGES && pageCursor && !found; pageIndex += 1) {
+        const page = await api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: pageCursor, limit: PAGE_SIZE });
+        if (generation !== requestGeneration.current) return;
+        collected.push(...page.messages);
+        pageCursor = page.olderCursor;
+        found = page.messages.some((item) => item.messageId === messageId);
+      }
+      if (collected.length > 0) {
+        if (found) jumpTarget.current = messageId;
+        setMessages((current) => chronological([...collected.filter((item) => !current.some((existing) => existing.messageId === item.messageId)), ...current]));
+        setCursor(pageCursor);
+      }
+      if (!found) setNotice(text('viewer.searchMessageNotLoaded'));
+    } catch {
+      if (generation === requestGeneration.current) setNotice(text('viewer.loadFailed'));
+    } finally {
+      if (generation === requestGeneration.current) jumping.current = false;
+    }
+  }
+
+  async function openAttachment(attachmentId: string): Promise<void> {
+    const generation = requestGeneration.current;
+    try { await api.openAttachment(attachmentId); }
+    catch { if (generation === requestGeneration.current) setNotice(text('viewer.unableToOpenAttachmentCheckThatTheFileExists')); }
+  }
+
+  async function revealAttachment(attachmentId: string): Promise<void> {
+    const generation = requestGeneration.current;
+    try { await api.revealAttachment(attachmentId); }
+    catch { if (generation === requestGeneration.current) setNotice(text('viewer.unableToOpenAttachmentCheckThatTheFileExists')); }
+  }
+
+  /** 「下載」：從官方 LINE 本機快取重新取得；成功時下一次重讀（CONVERSATION_REFRESH_MS）就會顯示為 ready。 */
+  async function retryAttachment(attachmentId: string): Promise<void> {
+    const generation = requestGeneration.current;
+    setRetrying((current) => new Set(current).add(attachmentId));
+    let key: RetryTextKey | null;
+    try { key = retryResultTextKey(await api.retryAttachment(attachmentId)); }
+    catch { key = 'viewer.unableToDownloadAttachmentTryAgainLater'; }
+    if (generation !== requestGeneration.current) return;
+    setRetrying((current) => { const next = new Set(current); next.delete(attachmentId); return next; });
+    setNotice(key ? text(key) : null);
+  }
+
+  function openLightbox(attachmentId: string, alt: string): void {
+    lightboxReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setLightbox({ attachmentId, alt });
+  }
+
+  function closeLightbox(): void {
+    setLightbox(null);
+    const back = lightboxReturn.current;
+    lightboxReturn.current = null;
+    if (back && document.contains(back)) back.focus();
+  }
+
   async function older(): Promise<void> {
     const generation = requestGeneration.current;
-    if (!conversation || !cursor || !timeline.current || olderRequest.current === generation) return;
+    if (!conversation || !cursor || !timeline.current || olderRequest.current === generation || jumping.current) return;
     olderRequest.current = generation;
     setLoadingOlder(true);
     try {
@@ -301,6 +414,8 @@ export function Conversations() {
         <header className="chat-header line-chat-header"><div className="chat-title-wrap">
           <AvatarWithTypeBadge chatType={conversation.chatType}><AvatarPlaceholder kind={conversation.chatType === 'direct' ? 'person' : 'group'} className="chat-conversation-avatar" /></AvatarWithTypeBadge>
           <h2>{conversation.title || conversationFallbackTitle(text, conversation.chatType)}</h2></div></header>
+        <ChatSearch api={api} chatType={conversation.chatType} chatId={conversation.chatId} locale={locale} onPick={(messageId) => void jumpToMessage(messageId)} />
+        {notice && <p className="viewer-notice" role="status">{notice}<button type="button" className="viewer-notice-close" aria-label={text('viewer.close')} onClick={() => setNotice(null)}>×</button></p>}
         <div className="timeline-frame">
         <div className="timeline" id="timeline" tabIndex={-1} ref={timeline} onScroll={(event) => {
           const own = pinTop.current !== null && Math.abs(event.currentTarget.scrollTop - pinTop.current) < 1;
@@ -326,6 +441,8 @@ export function Conversations() {
             const recalledMarker = message.deleted
               ? <span className="message-recalled-label">{recalledOriginal ? recalledMarkerLabel(message, text) : text('viewer.arg0NoData', { arg0: recalledMarkerLabel(message, text) })}</span>
               : null;
+            // LINEJS：ready 的附件在 message-actions 有「開啟」（收回後只顯示原文時也一樣，附件列的篩選相同）。
+            const openable = (!message.deleted || recalledOriginal) ? message.attachments.filter((attachment) => attachmentActions(attachment).canOpen) : [];
             const editVersions = message.edited?.versions ?? [];
             const editKey = message.messageId;
             const editHistoryShown = editVersions.length > 0 && editHistoryOpen[editKey] === true;
@@ -341,7 +458,7 @@ export function Conversations() {
               {message.direction === 'inbound' && !isEvent && (showIdentity
                 ? <div className="message-identity">{senderAvatar}{conversation.chatType !== 'direct' && <span className="message-sender-name">{senderLabel}</span>}</div>
                 : <div className="inbound-avatar-spacer" aria-hidden="true" />)}
-              <article className={`message ${message.direction}${message.kind === 'sticker' ? ' sticker-message' : ''}${systemLike ? ' system-event-message' : ''}${bare ? ' bubble-bare' : ''}${bubbleTail ? ' bubble-tail' : ''}`} tabIndex={0} id={`message-${message.messageId}`}>
+              <article className={`message ${message.direction}${message.kind === 'sticker' ? ' sticker-message' : ''}${systemLike ? ' system-event-message' : ''}${bare ? ' bubble-bare' : ''}${bubbleTail ? ' bubble-tail' : ''}${highlighted === message.messageId ? ' jump-highlight' : ''}`} tabIndex={0} id={`message-${message.messageId}`}>
                 {message.replyToMessageId && <button className="reply-reference" title={quoted?.preview || text('viewer.quotedMessage')}
                   aria-label={quoted ? text('viewer.replyToArg0Arg1', { arg0: quotedSenderName ?? '', arg1: quoted.preview }) : text('viewer.quotedMessage')}
                   onClick={() => document.getElementById(`message-${quoted?.messageId ?? message.replyToMessageId ?? ''}`)?.scrollIntoView({ block: 'center' })}>
@@ -370,11 +487,22 @@ export function Conversations() {
                     <time dateTime={version.until}>{new Date(version.until).toLocaleString(locale)}</time><span className="message-edit-history-text">{version.text}</span></li>)}</ul>
                 </div>}
                 {(!message.deleted || recalledOriginal) && message.attachments.filter((attachment) => !message.deleted || attachment.status === 'ready').map((attachment) => <div className={`attachment-wrap${attachment.status === 'ready' ? ' ready' : ''}`} key={attachment.id}>
-                  <FileAttachmentCard attachment={attachment} durationMs={message.content?.type === 'media' ? message.content.durationMs : null} />
+                  {attachmentActions(attachment).inlineImage
+                    ? <LineMediaImage attachmentId={attachment.id} revision={`${attachment.status}:${attachment.sizeBytes}`} fallback={text('viewer.imagePreviewUnavailable')}
+                      className="inline-attachment-image" alt={attachment.name || text('viewer.imageAttachment')}
+                      onOpen={() => openLightbox(attachment.id, attachment.name || text('viewer.imageAttachment'))} />
+                    : <FileAttachmentCard attachment={attachment} durationMs={message.content?.type === 'media' ? message.content.durationMs : null}
+                      locale={locale} retrying={retrying.has(attachment.id)} onRetry={() => void retryAttachment(attachment.id)} />}
                 </div>)}
               </article>
               <div className="message-trailing-meta">
                 <div className="message-meta-line">
+                {openable.length > 0 && <div className="message-actions has-open">
+                  {openable.map((attachment, attachmentIndex) => <React.Fragment key={attachment.id}>{attachmentIndex > 0 && <span className="meta-sep" aria-hidden="true">｜</span>}
+                    <button className="reply-action" onClick={() => void openAttachment(attachment.id)}>{text('viewer.open')}</button>
+                    <span className="meta-sep" aria-hidden="true">｜</span>
+                    <button className="reply-action" onClick={() => void revealAttachment(attachment.id)}>{text('viewer.showInFolder')}</button></React.Fragment>)}
+                </div>}
                 {(recalledMarker || editedMarker) && <div className="message-meta-status">{recalledMarker}{editedMarker}</div>}
                 </div>
                 <div className="message-meta-bottom">
@@ -392,5 +520,7 @@ export function Conversations() {
         </div>
       </> : <div className="empty-screen"><h2>{text('viewer.selectAChat')}</h2></div>}
     </section>
+    {lightbox && <ImageLightbox attachmentId={lightbox.attachmentId} alt={lightbox.alt}
+      onOpenExternally={() => void openAttachment(lightbox.attachmentId)} onClose={closeLightbox} />}
   </div>;
 }

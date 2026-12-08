@@ -1,7 +1,7 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
 import type { DashboardChat, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
-  McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerSearchResult } from '../../shared/ipc-contract.js';
+  McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult, ViewerSearchResult } from '../../shared/ipc-contract.js';
 import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
 import type { ApprovalDecideResult } from '../permissions/index.js';
 
@@ -19,9 +19,10 @@ export interface ViewerIpcHandlers {
   search(input: unknown): ViewerIpcResult<ViewerSearchResult[]>;
   openAttachment(input: unknown): Promise<ViewerIpcResult<null>>;
   revealAttachment(input: unknown): Promise<ViewerIpcResult<null>>;
+  retryAttachment(input: unknown): Promise<ViewerIpcResult<ViewerRetryResult>>;
 }
 
-/** 附件的開啟與顯示（T7.2）：由 src/main/index.ts 注入（路徑解析用 attachment-protocol.ts 的 resolveAttachmentPath，動作用 Electron shell）。 */
+/** 附件的開啟與顯示（T7.2）、重新取得（T7.3）：由 src/main/index.ts 注入（路徑解析用 attachment-protocol.ts 的 resolveAttachmentPath，動作用 Electron shell）。 */
 export interface ViewerAttachmentActions {
   /** attachment_id → 存放目錄內的路徑；不能用時回 null。 */
   resolvePath(attachmentId: string): Promise<string | null>;
@@ -29,6 +30,8 @@ export interface ViewerAttachmentActions {
   open(path: string): Promise<string>;
   /** shell.showItemInFolder。 */
   reveal(path: string): void;
+  /** T7.3：AttachmentCollector.collectFromOfficialCache（同步還沒啟動、沒有 collector 時回 null）。 */
+  retry(attachmentId: string): Promise<ViewerRetryResult>;
 }
 
 export interface ViewerIpcOptions {

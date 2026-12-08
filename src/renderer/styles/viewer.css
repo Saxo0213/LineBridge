@@ -1,0 +1,32 @@
+/* T7.3 檢視器（F8）：LineBridge 新寫的部分。顏色沿用 theme.css 的變數，對話框沿用 styles.css 的 modal-scrim。 */
+
+/* 聊天室內搜尋（ChatSearch） */
+.chat-search { padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.chat-search-form { display: flex; gap: 8px; align-items: center; }
+.chat-search-form .search-field { flex: 1; min-width: 0; }
+.chat-search-form input { width: 100%; box-sizing: border-box; }
+.chat-search-status { margin: 6px 0 0; color: var(--secondary); font-size: 12px; }
+.chat-search-results ul { margin: 6px 0 0; padding: 0; list-style: none; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+.chat-search-result { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--subtle); border-radius: 0;
+  background: var(--surface); text-align: left; }
+.chat-search-result:hover, .chat-search-result:focus-visible { background: var(--subtle); }
+.chat-search-result-meta { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--secondary); }
+.chat-search-result-meta strong { color: var(--text); }
+.chat-search-result-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 開啟、下載、跳轉的提示（LINEJS notify 的位置改成時間軸上方） */
+.viewer-notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--border);
+  background: var(--subtle); font-size: 13px; }
+.viewer-notice-close { margin-left: auto; min-height: 0; padding: 0 6px; border: 0; background: transparent; font-size: 16px; line-height: 1; }
+
+/* 搜尋跳到的訊息 */
+.message.jump-highlight { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* 圖片縮圖可以點擊放大 */
+.inline-attachment-image-button { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; min-height: 0; }
+
+/* 圖片放大檢視（ImageLightbox） */
+.image-lightbox-scrim { z-index: 60; }
+.image-lightbox { display: flex; flex-direction: column; gap: 12px; align-items: center; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); }
+.image-lightbox-image { max-width: calc(100vw - 48px); max-height: calc(100vh - 120px); object-fit: contain; border-radius: 4px; background: var(--surface); }
+.image-lightbox-buttons { display: flex; gap: 8px; }

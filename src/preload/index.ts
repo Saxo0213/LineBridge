@@ -9,6 +9,7 @@ const api: LineBridgeApi = {
     search: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerSearch, input),
     openAttachment: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerOpenAttachment, input),
     revealAttachment: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerRevealAttachment, input),
+    retryAttachment: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerRetryAttachment, input),
   },
   dashboard: {
     onEvent: (listener) => {
