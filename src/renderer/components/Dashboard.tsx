@@ -1,4 +1,4 @@
-// T4.2～T4.5 儀表板頁：全域停送開關、總覽卡片、待確認送出卡片、同步狀態、聊天室列表、送出紀錄、資料管理。資料由 main 經 IPC 提供；收到事件時更新：
+// T4.2～T4.5 儀表板頁：新版提示（T8.3）、全域停送開關、總覽卡片、待確認送出卡片、同步狀態、聊天室列表、送出紀錄、資料管理。資料由 main 經 IPC 提供；收到事件時更新：
 // - syncRoundComplete（訊息或未讀數有變動的一輪結束）→ 重新讀取聊天室列表，未讀數即時更新。
 //   同步狀態變成 monitoring 或匯入進度到 complete 時也重新讀取（初次匯入完成後沒有資料變動時不會有 syncRoundComplete）。
 // - pendingSendCreated／pendingSendResolved → 重新讀取待核准清單（視窗開啟前就在等的項目也算進去）；核准或拒絕之後也重新讀取。
@@ -18,6 +18,7 @@ import { PendingSends } from './PendingSendCard.js';
 import { SendLog } from './SendLog.js';
 import { SendStopSwitch } from './SendStopSwitch.js';
 import { SyncStatus } from './SyncStatus.js';
+import { UpdateNotice } from './UpdateNotice.js';
 
 type DashboardError = 'dashboard.loadFailed' | 'dashboard.permissionChanged' | 'dashboard.permissionFailed' | 'dashboard.sendStopFailed';
 
@@ -60,6 +61,7 @@ export function Dashboard() {
       {text(error)}
       <button type="button" onClick={() => setError(null)}>{text('dashboard.close')}</button>
     </div>}
+    <UpdateNotice />
     <SendStopSwitch client={client} onFailed={onSendStopFailed} />
     <Overview unread={totalUnread(chats)} pending={pending.length} />
     <PendingSends pending={pending} chats={chats} client={client} onDecided={loadPending} />

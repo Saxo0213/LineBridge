@@ -40,6 +40,10 @@ const api: LineBridgeApi = {
   settings: {
     setLocale: (input) => ipcRenderer.invoke(IPC_CHANNELS.settingsSetLocale, input),
   },
+  update: {
+    getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.updateGetStatus),
+    openDownload: () => ipcRenderer.invoke(IPC_CHANNELS.updateOpenDownload),
+  },
 };
 
 contextBridge.exposeInMainWorld('lineBridge', api);

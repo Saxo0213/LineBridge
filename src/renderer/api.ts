@@ -1,7 +1,7 @@
 // renderer 取得 preload 暴露的白名單 API（T4.1）。
 import type { DashboardApplyPermissionInput, DashboardChat, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
   DashboardPermissionChange, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
-  LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
+  LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
   ViewerListMessagesInput, ViewerMessagePage, ViewerRetryResult, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
 import type { Locale } from '../shared/i18n/index.js';
 
@@ -109,6 +109,17 @@ export interface SettingsClient {
 export function settingsClient(): SettingsClient {
   const { settings } = lineBridge();
   return { setLocale: (locale) => unwrapDashboard(settings.setLocale({ locale })) };
+}
+
+/** T8.3 新版提示（SPEC〈發佈方式〉）。 */
+export interface UpdateClient {
+  getStatus(): Promise<UpdateStatus>;
+  openDownload(): Promise<null>;
+}
+
+export function updateClient(): UpdateClient {
+  const { update } = lineBridge();
+  return { getStatus: () => unwrapDashboard(update.getStatus()), openDownload: () => unwrapDashboard(update.openDownload()) };
 }
 
 export function viewerClient(): ViewerClient {

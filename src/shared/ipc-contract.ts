@@ -32,7 +32,15 @@ export const IPC_CHANNELS = {
   mcpClientPreview: 'mcpClient:preview',
   mcpClientApply: 'mcpClient:apply',
   settingsSetLocale: 'settings:setLocale',
+  updateGetStatus: 'update:getStatus',
+  updateOpenDownload: 'update:openDownload',
 } as const;
+
+/**
+ * T8.3 新版提示（SPEC〈發佈方式〉）。沒有新版本、或檢查失敗時都是 none（畫面不顯示任何提示）。
+ * available 帶新版本號、目前版本與 zip 檔名；發佈資料夾路徑不傳給 renderer（開啟由 main 決定路徑）。
+ */
+export type UpdateStatus = { state: 'none' } | { state: 'available'; currentVersion: string; latestVersion: string; file: string };
 
 /** T8.1 變更介面語言（F7〈實作〉：存在 settings，之後的畫面、系統匣、通知、MCP 錯誤說明都用新的語言）。 */
 export interface SettingsLocaleInput {
@@ -160,10 +168,12 @@ export interface DashboardApplyPermissionInput {
  * - dashboard_pending_not_found：核准／拒絕的那一筆已經結束等待（已決定、逾時或取消），或不存在（T4.5）；`cause` 是 approval_not_pending。
  * - dashboard_pending_expired：按「核准」時已超過期限，改成逾時，不送出（T4.5）；`cause` 是 approval_expired。
  * - 核准／拒絕寫入 pending_sends 失敗：dashboard_write_failed，`cause` 是 approval_store_failed，有下層代碼時接在冒號後面。
+ * - dashboard_update_unavailable：沒有新版本可開啟下載位置（T8.3）。
+ * - 開啟發佈資料夾失敗：dashboard_open_folder_failed（T8.3）。
  */
 export const DASHBOARD_IPC_ERROR_CODES = ['dashboard_invalid_input', 'dashboard_chat_not_found', 'dashboard_permission_changed',
   'dashboard_read_failed', 'dashboard_write_failed', 'dashboard_unavailable', 'dashboard_open_folder_failed', 'dashboard_clear_mismatch',
-  'dashboard_mcp_config_failed', 'dashboard_pending_not_found', 'dashboard_pending_expired'] as const;
+  'dashboard_mcp_config_failed', 'dashboard_pending_not_found', 'dashboard_pending_expired', 'dashboard_update_unavailable'] as const;
 export type DashboardIpcErrorCode = (typeof DASHBOARD_IPC_ERROR_CODES)[number];
 
 export type DashboardIpcResult<T> = { ok: true; value: T } | { ok: false; code: DashboardIpcErrorCode; cause: string | null };
@@ -430,5 +440,12 @@ export interface LineBridgeApi {
   settings: {
     /** 變更介面語言（使用者確認後才呼叫）：存檔後重新載入畫面、更新系統匣選單。 */
     setLocale(input: SettingsLocaleInput): Promise<DashboardIpcResult<null>>;
+  };
+  /** T8.3 新版提示（SPEC〈發佈方式〉）。 */
+  update: {
+    /** 啟動時的版本檢查結果（檢查還沒結束時等它結束）。 */
+    getStatus(): Promise<DashboardIpcResult<UpdateStatus>>;
+    /** 用檔案總管開啟發佈資料夾（不改變任何東西，不需確認）；沒有新版本時回 dashboard_update_unavailable。 */
+    openDownload(): Promise<DashboardIpcResult<null>>;
   };
 }

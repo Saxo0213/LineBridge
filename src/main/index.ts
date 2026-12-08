@@ -8,12 +8,13 @@ import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-sync.js';
-import { ATTACHMENT_SCHEME, type DashboardSyncSnapshot } from '../shared/ipc-contract.js';
+import { ATTACHMENT_SCHEME, type DashboardSyncSnapshot, type UpdateStatus } from '../shared/ipc-contract.js';
 import { AttachmentRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
   PermissionRepository, SendLogRepository, SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
 import { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, createDashboardIpcHandlers, createDataIpcHandlers,
-  createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerViewerIpc, resolveAttachmentPath,
-  type DashboardStore } from './ipc/index.js';
+  createUpdateIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerUpdateIpc,
+  registerViewerIpc, resolveAttachmentPath, type DashboardStore } from './ipc/index.js';
+import { checkForUpdate } from './update/index.js';
 import { createEventBus, type EventBus } from './events/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
@@ -45,6 +46,15 @@ const SYNC_CONFIG = {
   },
   /** 同步失敗時的本機診斷檔名（只含代碼，LINEJS 放在 userData）。 */
   diagnosticFile: 'external-monitor-failure.json',
+} as const;
+
+/** T8.3 新版提示的設定值（SPEC〈發佈方式〉：發佈資料夾與版本檔）。 */
+const UPDATE_CONFIG = {
+  folder: 'X:\\0000_ArchApp\\LineBridge-S',
+  manifestName: 'latest.json',
+  /** 發佈資料夾可能在沒有連上的網路磁碟：超過期限就當成沒有新版本。 */
+  timeoutMs: 10_000,
+  maxBytes: 4096,
 } as const;
 
 /**
@@ -819,6 +829,23 @@ async function startMcpServer(): Promise<void> {
     }, {
       onError: (code, cause) => logger.warn('data', 'failed', { code, cause }),
       onMcpConfigWritten: (client) => logger.info('mcp', 'client config written', { client }),
+    }));
+    // T8.3 新版提示：啟動時讀一次發佈資料夾的版本檔。失敗時不顯示提示，只記代碼。
+    const updateStatus: Promise<UpdateStatus> = checkForUpdate({ ...UPDATE_CONFIG, currentVersion: app.getVersion() }).then((result) => {
+      if (!result.ok) {
+        logger.info('update', 'check failed', { code: result.code, cause: result.cause });
+        return { state: 'none' };
+      }
+      logger.info('update', 'checked', { state: result.state });
+      return result.state === 'available'
+        ? { state: 'available', currentVersion: result.currentVersion, latestVersion: result.latestVersion, file: result.file }
+        : { state: 'none' };
+    });
+    registerUpdateIpc(ipcMain, createUpdateIpcHandlers({
+      getStatus: () => updateStatus,
+      openFolder: () => shell.openPath(UPDATE_CONFIG.folder),
+    }, {
+      onError: (code, cause) => logger.warn('update', 'failed', { code, cause }),
     }));
     // MCP 錯誤說明會用到介面語言，所以在啟動 MCP 之前決定。
     currentLocale = resolveLocale();

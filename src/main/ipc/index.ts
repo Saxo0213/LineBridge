@@ -1,7 +1,8 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
 import type { DashboardChat, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
-  McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult, ViewerSearchResult } from '../../shared/ipc-contract.js';
+  McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult,
+  ViewerSearchResult } from '../../shared/ipc-contract.js';
 import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
 import type { ApprovalDecideResult } from '../permissions/index.js';
 import type { Locale } from '../../shared/i18n/index.js';
@@ -142,3 +143,22 @@ export interface DataIpcHandlers {
 }
 
 export { createDataIpcHandlers, registerDataIpc } from './data-ipc.js';
+
+/** T8.3 新版提示：src/main/index.ts 把 update 模組的檢查結果與 shell.openPath 包成這個介面（ipc 不 import update）。 */
+export interface UpdateIpcDeps {
+  /** 啟動時的檢查結果（失敗時是 none）。 */
+  getStatus(): Promise<UpdateStatus>;
+  /** 用檔案總管開啟發佈資料夾；成功回空字串（shell.openPath）。 */
+  openFolder(): Promise<string>;
+}
+
+export interface UpdateIpcOptions {
+  onError?: (code: DashboardIpcErrorCode, cause: string | null) => void;
+}
+
+export interface UpdateIpcHandlers {
+  getStatus(): Promise<DashboardIpcResult<UpdateStatus>>;
+  openDownload(): Promise<DashboardIpcResult<null>>;
+}
+
+export { createUpdateIpcHandlers, registerUpdateIpc } from './update-ipc.js';
