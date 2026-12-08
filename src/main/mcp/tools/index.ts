@@ -1,0 +1,32 @@
+// 讀取工具對外的介面（F4〈工具〉的 5 個讀取工具；ARCHITECTURE〈模組化介面〉）。
+// 每個工具只查 F1 DB（透過注入的 MessageQueryStore），不做權限檢查（權限由 dispatcher 先問 policy，F4〈分工〉），
+// 只用 permissions 的 filterVisible 拿掉 hidden 聊天室的結果（F5）。工具彼此不互相呼叫。
+import type { McpTool } from '../dispatcher.js';
+import { createListActiveChatsTool } from './list-active-chats.js';
+import { createListTargetsTool } from './list-targets.js';
+import { createQueryTargetMessagesTool } from './query-target-messages.js';
+import { createQueryTargetMessagesByTimeTool } from './query-target-messages-by-time.js';
+import { createReadMessageAttachmentTool, type ReadMessageAttachmentDeps } from './read-message-attachment.js';
+
+export { createListTargetsTool, LIST_TARGETS_DEFINITION } from './list-targets.js';
+export { createQueryTargetMessagesTool, QUERY_TARGET_MESSAGES_DEFINITION } from './query-target-messages.js';
+export { createQueryTargetMessagesByTimeTool, QUERY_TARGET_MESSAGES_BY_TIME_DEFINITION } from './query-target-messages-by-time.js';
+export { createListActiveChatsTool, LIST_ACTIVE_CHATS_DEFINITION } from './list-active-chats.js';
+export { createReadMessageAttachmentTool, READ_MESSAGE_ATTACHMENT_DEFINITION } from './read-message-attachment.js';
+export type { ReadMessageAttachmentDeps } from './read-message-attachment.js';
+export { READ_TOOL_ERROR_CODES } from './shared.js';
+export type { ChatLevelOf, ReadToolErrorCode, ReadToolQueryDeps } from './shared.js';
+
+/** 5 個讀取工具需要的依賴（src/main/index.ts 建立後傳入）。 */
+export type ReadToolDeps = ReadMessageAttachmentDeps;
+
+/** 建立 5 個讀取工具（順序同 F4〈工具〉表格）。 */
+export function createReadTools(deps: ReadToolDeps): McpTool[] {
+  return [
+    createListTargetsTool(deps),
+    createQueryTargetMessagesTool(deps),
+    createQueryTargetMessagesByTimeTool(deps),
+    createListActiveChatsTool(deps),
+    createReadMessageAttachmentTool(deps),
+  ];
+}

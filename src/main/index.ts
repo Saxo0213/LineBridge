@@ -5,13 +5,13 @@ import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
-import { AttachmentRepository, ExternalMonitorRepository, MetaRepository, migrate, openDatabase, PermissionRepository,
+import { AttachmentRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PermissionRepository,
   SettingsRepository, type DatabaseSync } from './db/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
-import { createToolRegistry, McpDispatcher, McpHttpServer } from './mcp/index.js';
+import { createReadTools, createToolRegistry, McpDispatcher, McpHttpServer } from './mcp/index.js';
 import { SlidingWindowRateLimiter } from './system/index.js';
 import { createPermissionGuard, type PermissionGuardConfig, type PermissionStore } from './permissions/index.js';
 
@@ -366,14 +366,22 @@ function createPermissionStore(db: DatabaseSync | null): PermissionStore {
 
 /**
  * T3.1：組裝 MCP（F4〈Transport〉〈系統元件〉）。傳輸只綁 127.0.0.1；dispatcher、速率限制、工具清單在這裡建立後傳入。
- * T3.1 還沒有工具（T3.3 加入讀取工具），權限判斷在 T3.2 接上。log 只記代碼與 port，不記 request 內容。
+ * 權限判斷在 T3.2 接上。T3.3 加入 5 個讀取工具：查詢走 db 的 MessageQueryRepository，hidden 過濾用權限判斷同一個 store 的等級；
+ * DB 開啟失敗時不註冊讀取工具。log 只記代碼與 port，不記 request 內容。
  */
 async function startMcpServer(): Promise<void> {
+  const permissionStore = createPermissionStore(database);
+  const readTools = database ? createReadTools({
+    queries: new MessageQueryRepository(database),
+    attachments: new AttachmentRepository(database),
+    levelOf: (chatType, chatId) => permissionStore.getLevel(chatType, chatId),
+    attachmentsRoot: paths.attachmentsDir,
+  }) : [];
   const dispatcher = new McpDispatcher({
     config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
-    tools: createToolRegistry([]),
+    tools: createToolRegistry(readTools),
     rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),
-    guard: createPermissionGuard({ store: createPermissionStore(database), config: PERMISSION_CONFIG }),
+    guard: createPermissionGuard({ store: permissionStore, config: PERMISSION_CONFIG }),
     onDiagnostic: (code) => logger.warn('mcp', 'failed', { code }),
   });
   // settings 是預設 port 時不指定 port，讓照搬的 start() 在 EADDRINUSE 時改用隨機 port（F4〈Transport〉、LINEJS mcpHttpPort 未設定的行為）。

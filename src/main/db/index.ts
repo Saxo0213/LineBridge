@@ -20,6 +20,13 @@ export type { ExternalSourceRecord } from './repositories/meta.js';
 export { PermissionRepository, PERMISSION_LEVELS, isPermissionLevel } from './repositories/permissions.js';
 export type { PermissionLevel, PermissionRecord } from './repositories/permissions.js';
 export { SettingsRepository, SETTINGS_KEYS } from './repositories/settings.js';
+export { MessageQueryRepository } from './repositories/message-query.js';
+export type { ActiveChatQuery, ConversationTargetQuery, MessageFilterInput, ReadableMessageAttachment, TargetMessageQuery,
+  TargetMessageRow } from './repositories/message-query.js';
+import type { MessageQueryRepository } from './repositories/message-query.js';
+/** T3.3 讀取工具需要的唯讀查詢契約（只有公開方法）。 */
+export type MessageQueryStore = Pick<MessageQueryRepository, 'listConversationTargets' | 'listActiveChats' | 'queryTargetMessageRows'
+  | 'getReadableMessageAttachment'>;
 export { AttachmentRepository } from './repositories/attachments.js';
 export type { AttachmentRecord, ChangedMessageKey, ExternalAttachmentSource, ExternalAttachmentSourceKind,
   ExternalAttachmentSourceStatus } from './repositories/attachments.js';

@@ -5,3 +5,7 @@ export type { McpHttpServerOptions, McpJsonRpcHandler, McpJsonRpcResponse } from
 export { McpDispatcher, McpDomainError, MCP_DISPATCHER_ERROR_CODES, createToolRegistry, mapErrorToJsonRpc } from './dispatcher.js';
 export type { McpDispatchResult, McpDispatcherConfig, McpDispatcherDeps, McpDispatcherErrorCode, McpErrorCode, McpTool,
   McpToolCallDecision, McpToolCallGuard, McpToolDefinition, McpToolRegistry } from './dispatcher.js';
+// T3.3 讀取工具（F4〈工具〉）。
+export { createListActiveChatsTool, createListTargetsTool, createQueryTargetMessagesByTimeTool, createQueryTargetMessagesTool,
+  createReadMessageAttachmentTool, createReadTools, READ_TOOL_ERROR_CODES } from './tools/index.js';
+export type { ChatLevelOf, ReadMessageAttachmentDeps, ReadToolDeps, ReadToolErrorCode, ReadToolQueryDeps } from './tools/index.js';
