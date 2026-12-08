@@ -44,12 +44,15 @@ const ASAR_ALLOWED: readonly RegExp[] = [/^package\.json$/, /^out\/(main|preload
 const FORBIDDEN: readonly RegExp[] = [
   /\.map$/i,
   /\.(ts|tsx|mts|cts|cs)$/i,
-  /(^|\/)(src|tests|test|fixtures|node_modules|native|scripts|docs)\//i,
+  /\.(test|spec)\.[cm]?[jt]sx?$/i,
+  /(^|\/)(src|tests|test|__tests__|fixtures|node_modules|native|scripts|docs)\//i,
   /(^|\/)\.env/i,
 ];
 
 export interface PackageCheckResult {
   ok: boolean;
+  /** 路徑不合格（含 `.`、`..`、空的路徑段、`:`），或同一個路徑出現不只一次（不分大小寫）。 */
+  invalid: string[];
   /** 缺少的必要檔（`zip:` 或 `asar:` 開頭）。 */
   missing: string[];
   /** 符合黑名單的檔案。 */
@@ -65,9 +68,29 @@ export function normalizeEntries(entries: readonly string[]): string[] {
     .filter((entry) => entry.length > 0 && !entry.endsWith('/'));
 }
 
+/** 路徑段不能是空的、`.`、`..`，也不能有 `:`（磁碟代號、NTFS 資料流）。白名單只比對字首，所以先擋掉這些寫法。 */
+function isPlainPath(entry: string): boolean {
+  return entry.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..' && !part.includes(':'));
+}
+
 export function checkPackage(zipEntries: readonly string[], asarEntries: readonly string[]): PackageCheckResult {
-  const zip = normalizeEntries(zipEntries);
-  const asar = normalizeEntries(asarEntries);
+  const invalid: string[] = [];
+  const forbidden: string[] = [];
+  const unexpected: string[] = [];
+  /** 不合格與重複的路徑列進 invalid，其餘回傳給白名單與黑名單檢查。 */
+  const plain = (prefix: string, entries: string[]): string[] => {
+    const seen = new Set<string>();
+    const kept: string[] = [];
+    for (const entry of entries) {
+      const key = entry.toLowerCase();
+      if (!isPlainPath(entry) || seen.has(key)) invalid.push(`${prefix}${entry}`);
+      else kept.push(entry);
+      seen.add(key);
+    }
+    return kept;
+  };
+  const zip = plain('zip:', normalizeEntries(zipEntries));
+  const asar = plain('asar:', normalizeEntries(asarEntries));
   const zipSet = new Set(zip);
   const asarSet = new Set(asar);
   const required = new Set(REQUIRED_ZIP_FILES);
@@ -75,8 +98,6 @@ export function checkPackage(zipEntries: readonly string[], asarEntries: readonl
     ...REQUIRED_ZIP_FILES.filter((file) => !zipSet.has(file)).map((file) => `zip:${file}`),
     ...REQUIRED_ASAR_FILES.filter((file) => !asarSet.has(file)).map((file) => `asar:${file}`),
   ];
-  const forbidden: string[] = [];
-  const unexpected: string[] = [];
   const classify = (prefix: string, entries: string[], allowed: (entry: string) => boolean): void => {
     for (const entry of entries) {
       if (FORBIDDEN.some((rule) => rule.test(entry))) forbidden.push(`${prefix}${entry}`);
@@ -85,7 +106,8 @@ export function checkPackage(zipEntries: readonly string[], asarEntries: readonl
   };
   classify('zip:', zip, (entry) => required.has(entry) || ZIP_ALLOWED.some((rule) => rule.test(entry)));
   classify('asar:', asar, (entry) => ASAR_ALLOWED.some((rule) => rule.test(entry)));
-  return { ok: missing.length === 0 && forbidden.length === 0 && unexpected.length === 0, missing, forbidden, unexpected };
+  const ok = invalid.length === 0 && missing.length === 0 && forbidden.length === 0 && unexpected.length === 0;
+  return { ok, invalid, missing, forbidden, unexpected };
 }
 
 /**
@@ -115,6 +137,19 @@ export function listAsarHeader(head: Uint8Array): string[] {
   };
   walk(header, '');
   return files;
+}
+
+/**
+ * 在 zip 檔尾找 End of Central Directory：從後往前找簽章 `PK\x05\x06`，而且「固定 22 bytes ＋ 註解長度」剛好到檔尾的那一個。
+ * 註解裡出現同樣的簽章時不會誤認。找不到時拋出 `package_zip_invalid`。回傳在 tail 中的位置。
+ */
+export function findEndOfCentralDirectory(tail: Uint8Array): number {
+  const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+  for (let at = tail.byteLength - 22; at >= 0; at -= 1) {
+    if (view.getUint32(at, true) !== 0x06054b50) continue;
+    if (at + 22 + view.getUint16(at + 20, true) === tail.byteLength) return at;
+  }
+  throw new Error('package_zip_invalid');
 }
 
 /** asar 檔頭需要讀的長度：offset 4 的 uint32 LE 是檔頭 pickle 的大小，加上前 8 bytes。 */

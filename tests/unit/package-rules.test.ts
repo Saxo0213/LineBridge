@@ -1,12 +1,21 @@
-// T8.5 發佈包內容規則：給定 zip 與 app.asar 的檔案清單（假清單），斷言檢查結果；給定假 asar 檔頭，斷言解析出的檔案清單。
+// T8.5 發佈包內容規則：給定 zip 與 app.asar 的檔案清單（假清單），斷言檢查結果；給定假 asar 檔頭與 zip 檔尾，斷言解析結果。
 import { describe, expect, it } from 'vitest';
-import { asarHeaderSize, checkPackage, listAsarHeader } from '../../scripts/package-rules.ts';
+import { asarHeaderSize, checkPackage, findEndOfCentralDirectory, listAsarHeader } from '../../scripts/package-rules.ts';
 import {
-  BACKSLASH_ZIP_ENTRIES, BAD_ASAR_HEADERS, EXPECTED_ASAR_FILES, EXPECTED_ASAR_INVALID, EXPECTED_FORBIDDEN_RESULT, EXPECTED_GOOD_RESULT,
-  EXPECTED_MISSING_RESULT, EXPECTED_UNEXPECTED_RESULT, FAKE_ASAR_TREE, FORBIDDEN_ASAR_EXTRA, FORBIDDEN_ZIP_EXTRA, GOOD_ASAR_ENTRIES,
-  GOOD_ZIP_ENTRIES, MISSING_ASAR_ENTRIES, MISSING_ZIP_ENTRIES, UNEXPECTED_ASAR_EXTRA, UNEXPECTED_ZIP_EXTRA, expectedAsarHeaderSize,
-  fakeAsarHeader,
+  BACKSLASH_ZIP_ENTRIES, BAD_ASAR_HEADERS, EXPECTED_ASAR_FILES, EXPECTED_ASAR_HEADER_SIZE, EXPECTED_ASAR_INVALID, EXPECTED_FORBIDDEN_RESULT,
+  EXPECTED_GOOD_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_MISSING_RESULT, EXPECTED_UNEXPECTED_RESULT, FAKE_ASAR_TREE, FAKE_ZIP_TAIL_CASES,
+  FORBIDDEN_ASAR_EXTRA, FORBIDDEN_ZIP_EXTRA, GOOD_ASAR_ENTRIES, GOOD_ZIP_ENTRIES, INVALID_ASAR_EXTRA, INVALID_ZIP_EXTRA, MISSING_ASAR_ENTRIES,
+  MISSING_ZIP_ENTRIES, UNEXPECTED_ASAR_EXTRA, UNEXPECTED_ZIP_EXTRA, fakeAsarHeader,
 } from '../fixtures/package.ts';
+
+/** 把「回傳值或拋出的錯誤代碼」轉成資料，用 toEqual 比對。 */
+function outcome<T>(run: () => T): { ok: true; value: T } | { ok: false; code: string } {
+  try {
+    return { ok: true, value: run() };
+  } catch (err) {
+    return { ok: false, code: (err as Error).message };
+  }
+}
 
 describe('checkPackage', () => {
   it('passes a package with the required files and Electron runtime files only', () => {
@@ -30,16 +39,27 @@ describe('checkPackage', () => {
     expect(checkPackage([...GOOD_ZIP_ENTRIES, ...UNEXPECTED_ZIP_EXTRA], [...GOOD_ASAR_ENTRIES, ...UNEXPECTED_ASAR_EXTRA]))
       .toEqual(EXPECTED_UNEXPECTED_RESULT);
   });
+
+  it('lists duplicated paths and paths with ., .., : or empty parts as invalid', () => {
+    expect(checkPackage([...GOOD_ZIP_ENTRIES, ...INVALID_ZIP_EXTRA], [...GOOD_ASAR_ENTRIES, ...INVALID_ASAR_EXTRA]))
+      .toEqual(EXPECTED_INVALID_RESULT);
+  });
 });
 
 describe('app.asar header', () => {
   it('reads the header size and lists the files', () => {
     const header = fakeAsarHeader(FAKE_ASAR_TREE);
-    expect(asarHeaderSize(header.subarray(0, 8))).toBe(expectedAsarHeaderSize(header));
+    expect(asarHeaderSize(header.subarray(0, 8))).toEqual(EXPECTED_ASAR_HEADER_SIZE);
     expect(listAsarHeader(header)).toEqual(EXPECTED_ASAR_FILES);
   });
 
   it.each(BAD_ASAR_HEADERS)('rejects %s', (_name, header) => {
-    expect(() => listAsarHeader(header)).toThrow(EXPECTED_ASAR_INVALID);
+    expect(outcome(() => listAsarHeader(header))).toEqual(EXPECTED_ASAR_INVALID);
+  });
+});
+
+describe('zip end of central directory', () => {
+  it.each(FAKE_ZIP_TAIL_CASES)('finds it with %s', (_name, tail, expected) => {
+    expect(outcome(() => findEndOfCentralDirectory(tail))).toEqual(expected);
   });
 });
