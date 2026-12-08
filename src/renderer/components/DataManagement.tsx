@@ -2,9 +2,8 @@
 // - 開啟資料資料夾：直接開啟（不改變任何東西）。
 // - 清除所有資料：先預覽，確認視窗列出要刪除的資料夾與項目、會重新啟動並重新做初次匯入；確認才執行。
 // - 設定 Claude／Codex MCP：先預覽，確認視窗列出設定檔、加入或取代的項目、備份位置；確認才寫入。
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { MCP_CLIENT_KINDS, type DataClearPreview, type McpClientConfigPlan, type McpClientKind,
-  type McpClientStatus } from '../../shared/ipc-contract.js';
+import { useMemo, useState } from 'react';
+import { MCP_CLIENT_KINDS, type DataClearPreview, type McpClientConfigPlan, type McpClientKind } from '../../shared/ipc-contract.js';
 import { useText } from '../../shared/i18n/useText.js';
 import { DashboardIpcError, dataClient } from '../api.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
@@ -21,17 +20,11 @@ function failureCode(err: unknown): string {
 export function DataManagement() {
   const text = useText();
   const client = useMemo(dataClient, []);
-  const [statuses, setStatuses] = useState<McpClientStatus[] | null>(null);
   const [clearPreview, setClearPreview] = useState<DataClearPreview | null>(null);
   const [mcpPreview, setMcpPreview] = useState<McpClientConfigPlan | null>(null);
   const [busy, setBusy] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-
-  const loadStatus = useCallback(() => {
-    client.mcpStatus().then(setStatuses, () => setStatuses(null));
-  }, [client]);
-  useEffect(loadStatus, [loadStatus]);
 
   const run = async (task: () => Promise<void>): Promise<void> => {
     if (busy) return;
@@ -77,16 +70,8 @@ export function DataManagement() {
       setNotice({ kind: 'error', text: text('mcp.failed', { arg0: failureCode(err) }) });
     } finally {
       setMcpPreview(null);
-      loadStatus();
     }
   });
-
-  const statusText = (kind: McpClientKind): string => {
-    const status = statuses?.find((item) => item.client === kind);
-    if (!status) return text('mcp.statusUnknown');
-    if (!status.installed) return text('mcp.statusNotInstalled');
-    return status.connected ? text('mcp.statusConnected') : text('mcp.statusNotConnected');
-  };
 
   return <>
     {notice && <div className={notice.kind === 'error' ? 'error-banner' : 'dashboard-notice'} role={notice.kind === 'error' ? 'alert' : 'status'}>
@@ -106,7 +91,6 @@ export function DataManagement() {
       <h2>{text('mcp.title')}</h2>
       <ul className="dashboard-mcp-list">{MCP_CLIENT_KINDS.map((kind) => <li key={kind}>
         <span>{text(CLIENT_TEXT[kind])}</span>
-        <span className="dashboard-sync-detail">{statusText(kind)}</span>
         <button type="button" onClick={() => { void startMcp(kind); }} disabled={busy || clearing}>
           {text('mcp.configure', { arg0: text(CLIENT_TEXT[kind]) })}
         </button>

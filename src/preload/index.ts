@@ -28,7 +28,6 @@ const api: LineBridgeApi = {
     applyClear: (input) => ipcRenderer.invoke(IPC_CHANNELS.dataApplyClear, input),
   },
   mcpClient: {
-    status: () => ipcRenderer.invoke(IPC_CHANNELS.mcpClientStatus),
     preview: (client) => ipcRenderer.invoke(IPC_CHANNELS.mcpClientPreview, client),
     apply: (plan) => ipcRenderer.invoke(IPC_CHANNELS.mcpClientApply, plan),
   },

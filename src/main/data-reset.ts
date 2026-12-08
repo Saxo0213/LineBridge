@@ -2,21 +2,30 @@
 // 執行中的程式不能刪除整個資料目錄：Electron 自己的快取（userData）也在裡面，執行時檔案是開著的。所以分成兩段：
 // 1. 使用者確認後：寫入一次性 token 到請求檔（資料目錄外面），用 app.relaunch 帶 token 參數，再結束程式。
 //    結束流程（src/main/index.ts 的 will-quit）先停止 MCP 與 bridge，再關閉 DB。
-// 2. 重新啟動時，在建立資料目錄、log、Electron userData 之前呼叫 consumeClearDataRequest：
-//    參數的 token 和請求檔相同才刪除資料目錄；請求檔不論結果都刪除（只能用一次）。之後照常啟動，重新做初次匯入。
+// 2. 重新啟動時：先取得單一執行個體鎖（審查第 1 輪 P1：其他程序不會同時開啟資料目錄），
+//    再呼叫 consumeClearDataRequest，參數的 token 和請求檔相同才刪除資料目錄的內容。請求檔不論結果都先刪除（只能用一次）。
+//    單一執行個體鎖的鎖檔（userData 的 lockfile）由這個程序開著，不能刪除，所以保留；其他全部刪除。之後照常啟動，重新做初次匯入。
+// 這裡不拋例外：所有失敗都回代碼與下層 cause（審查第 1 輪 P2）。
 import { randomUUID } from 'node:crypto';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { AppPaths } from './paths.js';
 
 export const CLEAR_DATA_ARG_PREFIX = '--linebridge-clear-data=';
+/** Chromium 單一執行個體鎖在 userData 底下的鎖檔（ProcessSingleton 的 kLockFileName）。 */
+export const ELECTRON_LOCK_FILE = 'lockfile';
 
 /** 清除資料的錯誤代碼（`<元件>_<原因>`）。 */
 export const DATA_RESET_ERROR_CODES = [
   /** 有清除參數，但沒有請求檔（不刪除）。 */
   'data_reset_request_missing',
+  /** 請求檔存在但讀不到（不刪除）；cause 是下層代碼。 */
+  'data_reset_request_unreadable',
+  /** 刪除請求檔失敗（不刪除資料，避免 token 被重複使用）；cause 是下層代碼。 */
+  'data_reset_request_consume_failed',
   /** 參數的 token 和請求檔不同（不刪除）。 */
   'data_reset_token_mismatch',
-  /** 刪除資料目錄失敗（重試後仍失敗）；cause 是下層代碼。 */
+  /** 刪除資料目錄失敗（重試後仍失敗；可能只刪除了一部分）；cause 是下層代碼。 */
   'data_reset_delete_failed',
 ] as const;
 export type DataResetErrorCode = (typeof DATA_RESET_ERROR_CODES)[number];
@@ -28,7 +37,7 @@ export type ClearDataOutcome =
 
 const TOKEN_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Windows 上剛結束的程序可能還沒放開檔案：rmSync 遇到 EBUSY／EPERM 等會重試。 */
-const DELETE_RETRY = { maxRetries: 20, retryDelay: 250 } as const;
+const DELETE_OPTIONS = { recursive: true, force: true, maxRetries: 20, retryDelay: 250 } as const;
 
 function errnoCode(error: unknown): string | null {
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
@@ -47,21 +56,49 @@ export function writeClearDataRequest(paths: Pick<AppPaths, 'clearRequestFile'>)
   return token;
 }
 
-/** 第 2 段：啟動時呼叫。沒有清除參數時什麼都不做。 */
-export function consumeClearDataRequest(paths: Pick<AppPaths, 'dataDir' | 'clearRequestFile'>, argv: readonly string[]): ClearDataOutcome {
+/** 資料夾裡的項目；資料夾不存在時是空陣列。 */
+function entriesOf(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+/** 刪除資料目錄的內容；Electron userData 只保留單一執行個體的鎖檔。 */
+function deleteDataDir(paths: Pick<AppPaths, 'dataDir' | 'electronDir'>): void {
+  for (const name of entriesOf(paths.dataDir)) {
+    const full = join(paths.dataDir, name);
+    if (full !== paths.electronDir) rmSync(full, DELETE_OPTIONS);
+  }
+  for (const name of entriesOf(paths.electronDir)) {
+    if (name !== ELECTRON_LOCK_FILE) rmSync(join(paths.electronDir, name), DELETE_OPTIONS);
+  }
+}
+
+/** 第 2 段：取得單一執行個體鎖之後呼叫。沒有清除參數時什麼都不做。 */
+export function consumeClearDataRequest(paths: Pick<AppPaths, 'dataDir' | 'electronDir' | 'clearRequestFile'>,
+  argv: readonly string[]): ClearDataOutcome {
   const arg = argv.find((value) => value.startsWith(CLEAR_DATA_ARG_PREFIX));
   if (arg === undefined) return { kind: 'none' };
   const token = arg.slice(CLEAR_DATA_ARG_PREFIX.length);
   let stored: string;
   try {
     stored = readFileSync(paths.clearRequestFile, 'utf8').trim();
-  } catch {
-    return { kind: 'failed', code: 'data_reset_request_missing', cause: null };
+  } catch (error) {
+    const cause = errnoCode(error);
+    return cause === 'ENOENT' ? { kind: 'failed', code: 'data_reset_request_missing', cause: null }
+      : { kind: 'failed', code: 'data_reset_request_unreadable', cause };
   }
-  rmSync(paths.clearRequestFile, { force: true });
+  try {
+    rmSync(paths.clearRequestFile, { force: true });
+  } catch (error) {
+    return { kind: 'failed', code: 'data_reset_request_consume_failed', cause: errnoCode(error) };
+  }
   if (!TOKEN_PATTERN.test(token) || stored !== token) return { kind: 'failed', code: 'data_reset_token_mismatch', cause: null };
   try {
-    rmSync(paths.dataDir, { recursive: true, force: true, ...DELETE_RETRY });
+    deleteDataDir(paths);
   } catch (error) {
     return { kind: 'failed', code: 'data_reset_delete_failed', cause: errnoCode(error) };
   }

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, shell } from 'electron';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureAppDirs, resolveAppPaths } from './paths.js';
@@ -132,10 +133,14 @@ const outDir = fileURLToPath(new URL('..', import.meta.url));
 
 // 所有資料都放在 %LOCALAPPDATA%\LineBridge，程式資料夾不寫入任何東西（SPEC §4）。
 const paths = resolveAppPaths(process.env['LOCALAPPDATA']);
-// T4.4「清除所有資料」的第 2 段：上一次結束前已停止 MCP 與 bridge、關閉 DB；在建立資料目錄、log、Electron userData 之前刪除。
-const clearOutcome = consumeClearDataRequest(paths, process.argv);
-ensureAppDirs(paths);
+// setPath 要求資料夾已存在；單一執行個體鎖依 userData 決定，所以先設定 userData 再取得鎖。
+mkdirSync(paths.electronDir, { recursive: true });
 app.setPath('userData', paths.electronDir);
+const hasInstanceLock = app.requestSingleInstanceLock();
+// T4.4「清除所有資料」的第 2 段：上一次結束前已停止 MCP 與 bridge、關閉 DB。取得單一執行個體鎖之後才刪除
+// （審查第 1 輪 P1：其他程序不會同時開啟資料目錄），而且在建立資料目錄、開啟 log 與 DB 之前。沒有取得鎖時不清除，程式隨後結束。
+const clearOutcome = hasInstanceLock ? consumeClearDataRequest(paths, process.argv) : { kind: 'none' as const };
+ensureAppDirs(paths);
 const logger = createLogger(paths.logsDir);
 if (clearOutcome.kind === 'cleared') logger.info('data', 'cleared');
 else if (clearOutcome.kind === 'failed') logger.warn('data', 'clear failed', { code: clearOutcome.code, cause: clearOutcome.cause });
@@ -674,7 +679,7 @@ async function startMcpServer(): Promise<void> {
   logger.info('mcp', 'listening', { port: server.status().port });
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (!hasInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', showWindow);
@@ -736,7 +741,6 @@ if (!app.requestSingleInstanceLock()) {
       openFolder: () => shell.openPath(paths.dataDir),
       requestClear,
       mcpClients: {
-        status: () => mcpLocalClients.status(),
         preview: (client) => mcpLocalClients.previewConnect(client),
         apply: (plan) => mcpLocalClients.applyConnect(plan),
       },

@@ -1,9 +1,9 @@
 // T4.4 資料管理與 MCP client 設定：清除請求（暫存資料夾裡的假資料目錄）、IPC handler（注入假的動作）。只斷言輸入輸出。
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CLEAR_DATA_ARG_PREFIX, clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest,
+import { CLEAR_DATA_ARG_PREFIX, ELECTRON_LOCK_FILE, clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest,
   writeClearDataRequest } from '../../src/main/data-reset.ts';
 import { createDataIpcHandlers, type DataIpcDeps, type DataIpcMcpClients } from '../../src/main/ipc/index.ts';
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths.ts';
@@ -28,12 +28,13 @@ function setupDataDir(): AppPaths {
 }
 
 describe('clear data request', () => {
-  it('deletes the data folder when the relaunch argument carries the token of the request file, and uses the request once', () => {
+  it('deletes the data folder contents except the Electron lock file when the relaunch argument carries the token, and uses the request once', () => {
     const paths = setupDataDir();
     const token = writeClearDataRequest(paths);
     const argv = ['C:\\FakeApp\\LineBridge.exe', ...clearDataRelaunchArgs([], token)];
     expect(consumeClearDataRequest(paths, argv)).toEqual({ kind: 'cleared' });
-    expect(existsSync(paths.dataDir)).toBe(false);
+    expect(readdirSync(paths.dataDir)).toEqual(['electron']);
+    expect(readdirSync(paths.electronDir)).toEqual([ELECTRON_LOCK_FILE]);
     expect(existsSync(paths.clearRequestFile)).toBe(false);
     expect(consumeClearDataRequest(paths, argv)).toEqual({ kind: 'failed', code: 'data_reset_request_missing', cause: null });
   });
@@ -55,6 +56,14 @@ describe('clear data request', () => {
     expect(existsSync(join(paths.dataDir, 'linebridge.db'))).toBe(true);
   });
 
+  it('keeps the data and reports the lower code when the request file cannot be read', () => {
+    const paths = setupDataDir();
+    mkdirSync(paths.clearRequestFile);
+    expect(consumeClearDataRequest(paths, [`${CLEAR_DATA_ARG_PREFIX}00000000-0000-4000-8000-000000000000`]))
+      .toEqual({ kind: 'failed', code: 'data_reset_request_unreadable', cause: 'EISDIR' });
+    expect(existsSync(join(paths.dataDir, 'linebridge.db'))).toBe(true);
+  });
+
   it('replaces an old clear argument when relaunching again', () => {
     expect(clearDataRelaunchArgs(['--fake-flag', `${CLEAR_DATA_ARG_PREFIX}old`], 'new'))
       .toEqual(['--fake-flag', `${CLEAR_DATA_ARG_PREFIX}new`]);
@@ -72,7 +81,6 @@ function fakeDeps(overrides: Partial<DataIpcDeps> = {}, mcp: Partial<DataIpcMcpC
   const cleared: number[] = [];
   const applied: McpClientConfigPlan[] = [];
   const mcpClients: DataIpcMcpClients = {
-    status: () => Promise.resolve([{ client: 'claude', installed: true, connected: false }, { client: 'codex', installed: false, connected: false }]),
     preview: (client) => Promise.resolve({ ok: true, plan: client === 'claude' ? FAKE_CLAUDE_PLAN : FAKE_CODEX_PLAN }),
     apply: (plan) => { applied.push(plan); return Promise.resolve({ ok: true, client: plan.client, filePath: plan.filePath, backupPath: plan.backupPath }); },
     ...mcp,
@@ -108,12 +116,10 @@ describe('data IPC', () => {
     expect(createDataIpcHandlers(fake.deps).applyClear({ dataDir: FAKE_DATA_DIR })).toEqual({ ok: false, code: 'dashboard_write_failed', cause: 'EACCES' });
   });
 
-  it('returns the client status and a preview, and writes only a valid previewed plan', async () => {
+  it('returns a preview without writing, and writes only a valid previewed plan', async () => {
     const fake = fakeDeps();
     const written: string[] = [];
     const handlers = createDataIpcHandlers(fake.deps, { onMcpConfigWritten: (client) => written.push(client) });
-    expect(await handlers.mcpStatus()).toEqual({ ok: true, value: [{ client: 'claude', installed: true, connected: false },
-      { client: 'codex', installed: false, connected: false }] });
     expect(await handlers.mcpPreview('codex')).toEqual({ ok: true, value: FAKE_CODEX_PLAN });
     expect(fake.applied).toEqual([]);
     expect(await handlers.mcpApply(FAKE_CLAUDE_PLAN)).toEqual({ ok: true,
@@ -151,7 +157,6 @@ describe('data IPC', () => {
 
   it('reports unavailable without the MCP client config', async () => {
     const handlers = createDataIpcHandlers(fakeDeps({ mcpClients: null }).deps);
-    expect(await handlers.mcpStatus()).toEqual({ ok: false, code: 'dashboard_unavailable', cause: null });
     expect(await handlers.mcpPreview('claude')).toEqual({ ok: false, code: 'dashboard_unavailable', cause: null });
     expect(await handlers.mcpApply(FAKE_CLAUDE_PLAN)).toEqual({ ok: false, code: 'dashboard_unavailable', cause: null });
   });

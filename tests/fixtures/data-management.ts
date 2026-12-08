@@ -9,6 +9,7 @@ export const FAKE_DATA_FILES: Record<string, string> = {
   'attachments/fake-chat/fake-image.png': 'fake-image-bytes',
   'logs/linebridge-2026-12-08.log': '{"level":"info"}',
   'electron/Cache/fake-cache': 'fake-cache-bytes',
+  'electron/lockfile': '',
 };
 
 export const FAKE_DATA_DIR = 'C:\\FakeLocalAppData\\LineBridge';

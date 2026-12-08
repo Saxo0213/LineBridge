@@ -1,7 +1,7 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
 import type { DashboardChat, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
-  McpClientKind, McpClientStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage } from '../../shared/ipc-contract.js';
+  McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage } from '../../shared/ipc-contract.js';
 import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
 
 export { VIEWER_IPC_ERROR_CODES, type ViewerIpcErrorCode, type ViewerIpcResult } from '../../shared/ipc-contract.js';
@@ -76,7 +76,6 @@ export { createDashboardIpcHandlers, dashboardEventForRenderer, forwardDashboard
 
 /** T4.4：MCP client 設定（src/main/index.ts 把 McpLocalClients 包成這個介面；ipc 不 import mcp）。 */
 export interface DataIpcMcpClients {
-  status(): Promise<McpClientStatus[]>;
   preview(client: McpClientKind): Promise<{ ok: true; plan: McpClientConfigPlan } | { ok: false; code: string; cause?: string }>;
   apply(plan: McpClientConfigPlan): Promise<{ ok: true; client: McpClientKind; filePath: string; backupPath: string | null }
     | { ok: false; code: string; cause?: string }>;
@@ -105,7 +104,6 @@ export interface DataIpcHandlers {
   openFolder(): Promise<DashboardIpcResult<null>>;
   previewClear(): DashboardIpcResult<DataClearPreview>;
   applyClear(input: unknown): DashboardIpcResult<null>;
-  mcpStatus(): Promise<DashboardIpcResult<McpClientStatus[]>>;
   mcpPreview(input: unknown): Promise<DashboardIpcResult<McpClientConfigPlan>>;
   mcpApply(input: unknown): Promise<DashboardIpcResult<McpClientConfigResult>>;
 }

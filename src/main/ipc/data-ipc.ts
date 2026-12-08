@@ -56,14 +56,6 @@ export function createDataIpcHandlers(deps: DataIpcDeps, options: DataIpcOptions
       }
       return { ok: true, value: null };
     },
-    mcpStatus: async () => {
-      if (!deps.mcpClients) return fail('dashboard_unavailable', null);
-      try {
-        return { ok: true, value: await deps.mcpClients.status() };
-      } catch {
-        return fail('dashboard_mcp_config_failed', null);
-      }
-    },
     mcpPreview: async (input) => {
       const parsed = ClientSchema.safeParse(input);
       if (!parsed.success) return fail('dashboard_invalid_input', null);
@@ -88,7 +80,6 @@ export function registerDataIpc(target: IpcHandleTarget, handlers: DataIpcHandle
   target.handle(IPC_CHANNELS.dataOpenFolder, () => handlers.openFolder());
   target.handle(IPC_CHANNELS.dataPreviewClear, () => handlers.previewClear());
   target.handle(IPC_CHANNELS.dataApplyClear, (_event, input) => handlers.applyClear(input));
-  target.handle(IPC_CHANNELS.mcpClientStatus, () => handlers.mcpStatus());
   target.handle(IPC_CHANNELS.mcpClientPreview, (_event, input) => handlers.mcpPreview(input));
   target.handle(IPC_CHANNELS.mcpClientApply, (_event, input) => handlers.mcpApply(input));
 }

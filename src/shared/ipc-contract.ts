@@ -22,7 +22,6 @@ export const IPC_CHANNELS = {
   dataOpenFolder: 'data:openFolder',
   dataPreviewClear: 'data:previewClear',
   dataApplyClear: 'data:applyClear',
-  mcpClientStatus: 'mcpClient:status',
   mcpClientPreview: 'mcpClient:preview',
   mcpClientApply: 'mcpClient:apply',
 } as const;
@@ -43,14 +42,6 @@ export interface DataClearInput {
 /** MCP client 種類（和 src/main/mcp/client-config.ts 的 LocalClientKind 相同）。 */
 export const MCP_CLIENT_KINDS = ['claude', 'codex'] as const;
 export type McpClientKind = (typeof MCP_CLIENT_KINDS)[number];
-
-export interface McpClientStatus {
-  client: McpClientKind;
-  /** client 的設定資料夾存在。 */
-  installed: boolean;
-  /** 設定檔已有指向目前 MCP server 的項目，而且連得上。 */
-  connected: boolean;
-}
 
 /** 要寫入 client 設定的項目（和 client-config.ts 的 ClientConfigEntry 相同）。 */
 export type McpClientConfigEntry =
@@ -341,7 +332,6 @@ export interface LineBridgeApi {
   };
   /** T4.4 MCP client 設定（F4、F6〈變更確認〉）。 */
   mcpClient: {
-    status(): Promise<DashboardIpcResult<McpClientStatus[]>>;
     /** 預覽要寫入的設定（不寫入）。 */
     preview(client: McpClientKind): Promise<DashboardIpcResult<McpClientConfigPlan>>;
     /** 寫入設定（使用者確認後才呼叫；先備份原本的設定檔）。 */
