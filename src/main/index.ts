@@ -120,19 +120,21 @@ const UIA_CONFIG = {
  * 所以送出用的 LineUia 呼叫期限放寬到 15 秒（結果檢查最多輪詢 5 秒，再觀察 1.5 秒）。
  */
 const SEND_CONFIG = {
-  uiaRequestTimeoutMs: 15_000,
+  /** 2026-12-09：填字前最多等使用者閒置 10 秒，期限從 15 秒放寬到 30 秒。 */
+  uiaRequestTimeoutMs: 30_000,
   /** 每項之間隨機 1–5 秒；一項 failed 或 unknown 後同一批其餘 skipped。 */
   queue: { minIntervalMs: 1_000, maxIntervalMs: 5_000, skipAfterFailure: true },
   /** confirm 等級等待核准的上限（F5：600 秒）。 */
   approvalTimeoutMs: 600_000,
-  sendAction: { fillTimeoutMs: 1_500, fillPollMs: 100 },
+  /** 不打擾使用者：使用者閒置 1.5 秒才動 LINE，最多等 10 秒，等不到回 failed（send_action_user_busy）。 */
+  sendAction: { fillTimeoutMs: 1_500, fillPollMs: 100, idleMs: 1_500, idleWaitMs: 10_000 },
   resultCheck: { timeoutMs: 5_000, pollMs: 250, settleMs: 1_500 },
   /**
    * T6.3 圖片、檔案。超過上限的檔案約 7–10 秒才跳提示視窗（T6.2），所以檔案要觀察 12 秒沒有提示才算 sent；
    * 這些指令比文字久，用另一個逾時較長的 LineUia 呼叫（逾時會結束程序，剪貼簿就來不及還原）。
    */
   mediaRequestTimeoutMs: 40_000,
-  imagePaste: { timeoutMs: 3_000, pollMs: 100 },
+  imagePaste: { timeoutMs: 3_000, pollMs: 100, idleMs: 1_500, idleWaitMs: 10_000 },
   fileDialog: { dialogTimeoutMs: 5_000, pollMs: 50 },
   mediaResultCheck: { timeoutMs: 15_000, pollMs: 250, settleMs: 1_500, imageAlertWatchMs: 3_000, fileAlertWatchMs: 12_000 },
 } as const;
@@ -551,7 +553,7 @@ function createDashboardStore(db: DatabaseSync): DashboardStore {
     clearLevel: (chatType, chatId) => permissions.clearLevel(chatType, chatId),
     getDefaultLevel: () => settingsStore.getDefaultPermissionLevel(),
     setDefaultLevel: (level) => settingsStore.setDefaultPermissionLevel(level),
-    listSendLog: (limit) => chats.listSendLog(limit),
+    listSendLog: (limit, filter) => chats.listSendLog(limit, filter),
     isSendStopped: () => settingsStore.isSendStopped(),
     setSendStopped: (stopped) => settingsStore.setSendStopped(stopped),
   };
@@ -643,11 +645,12 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     findWindow: (title, signal, expectation) => finder.find(title, signal, expectation),
     checkState: (title, signal) => stateChecker.check(title, signal),
     fillText: (title, text, signal) => sendAction.fillText(title, text, signal),
-    pressEnter: (title, text, signal) => sendAction.pressEnter(title, text, signal),
+    pressEnter: (title, text, signal, inputTick) => sendAction.pressEnter(title, text, signal, inputTick),
+    restoreForeground: (prev, signal) => sendAction.restoreForeground(prev, signal),
     checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
     inspectFile: (path) => checkSendFile(path),
     pasteImage: (title, path, signal) => imagePaster.pasteImage(title, path, signal),
-    pressImageEnter: (title, signal) => sendAction.pressImageEnter(title, signal),
+    pressImageEnter: (title, signal, inputTick) => sendAction.pressImageEnter(title, signal, inputTick),
     sendFile: (title, path, signal) => fileSender.sendFile(title, path, signal),
     checkMedia: (title, media, before, signal) => mediaResultChecker.checkMedia(title, media, before, signal),
     recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG),

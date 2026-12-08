@@ -94,6 +94,16 @@ export interface McpClientConfigResult {
 
 /** 送出紀錄顯示的筆數（F6〈畫面區塊〉：最近 50 筆 send_log）。 */
 export const DASHBOARD_SEND_LOG_LIMIT = 50;
+/** 有篩選條件時最多顯示的筆數（紀錄頁篩選欄，2026-12-09）。 */
+export const DASHBOARD_SEND_LOG_FILTERED_LIMIT = 200;
+
+/** 紀錄頁篩選欄：時間範圍（ISO，含 from、不含 to）、內容與聊天室名稱的部分字串（最多 200 字）。都省略時是最近 50 筆。 */
+export interface DashboardSendLogFilter {
+  from?: string;
+  to?: string;
+  text?: string;
+  chat?: string;
+}
 
 /** 送出紀錄的一列（send_log 的一列加上聊天室名稱）。 */
 export interface DashboardSendLogEntry {
@@ -441,7 +451,7 @@ export interface LineBridgeApi {
     /** 同步狀態的最新值（視窗開啟時讀一次）。 */
     getSyncSnapshot(): Promise<DashboardIpcResult<DashboardSyncSnapshot>>;
     /** 最近 DASHBOARD_SEND_LOG_LIMIT 筆送出紀錄（新到舊）。DB 沒有開啟時回空陣列。 */
-    listSendLog(): Promise<DashboardIpcResult<DashboardSendLogEntry[]>>;
+    listSendLog(filter?: DashboardSendLogFilter): Promise<DashboardIpcResult<DashboardSendLogEntry[]>>;
     /** 全域停送開關是否打開。 */
     getSendStopped(): Promise<DashboardIpcResult<boolean>>;
     /** 打開或關閉全域停送開關（立即生效，不跳確認視窗）；回傳寫入後讀回的值。 */

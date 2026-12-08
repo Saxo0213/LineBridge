@@ -67,6 +67,8 @@ export const UIA_ERROR_CODES = [
   'uia_send_window_invalid',
   'uia_send_target_changed',
   'uia_send_post_failed',
+  'uia_user_active',
+  'uia_user_input',
   // T6.3 送圖片、送檔案
   'uia_alert_preexisting',
   'uia_alert_close_failed',

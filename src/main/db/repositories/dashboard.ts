@@ -57,6 +57,19 @@ function toRecord(row: Row): DashboardChatRecord {
   };
 }
 
+/** 紀錄頁篩選：時間（毫秒，含 from、不含 to）、內容與聊天室名稱的部分字串。 */
+export interface SendLogFilter {
+  from?: number;
+  to?: number;
+  text?: string;
+  chat?: string;
+}
+
+/** 部分比對的 LIKE 樣式：\ % _ 跳脫成一般字元。 */
+function likePattern(value: string): string {
+  return `%${value.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
 export class DashboardRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -67,14 +80,24 @@ export class DashboardRepository {
     return rows.map(toRecord);
   }
 
-  /** 最近的 `limit` 筆送出紀錄，新到舊（F6：最近 50 筆 send_log）。 */
-  listSendLog(limit: number): DashboardSendLogRecord[] {
+  /**
+   * 最近的 `limit` 筆送出紀錄，新到舊（F6：最近 50 筆 send_log）。
+   * filter（2026-12-09 紀錄頁篩選欄）：requested_at 在 [from, to)、內容包含 text、聊天室名稱包含 chat（不分大小寫，% _ 當一般字元）。
+   */
+  listSendLog(limit: number, filter: SendLogFilter = {}): DashboardSendLogRecord[] {
+    const where: string[] = [];
+    const params: Record<string, SQLInputValue> = { limit };
+    if (filter.from !== undefined) { where.push('s.requested_at >= $from'); params.from = filter.from; }
+    if (filter.to !== undefined) { where.push('s.requested_at < $to'); params.to = filter.to; }
+    if (filter.text) { where.push(`s.text LIKE $text ESCAPE '\\'`); params.text = likePattern(filter.text); }
+    if (filter.chat) { where.push(`COALESCE(${CONVERSATION_TITLE_SQL}, '') LIKE $chat ESCAPE '\\'`); params.chat = likePattern(filter.chat); }
     const rows = this.db.prepare(`SELECT s.id, s.chat_type, s.chat_id, COALESCE(${CONVERSATION_TITLE_SQL}, '') AS title,
              s.text, s.requested_at, s.state, s.error
       FROM send_log s
       LEFT JOIN conversations c ON c.chat_type = s.chat_type AND c.chat_id = s.chat_id
       ${PEER_CONTACT_JOIN}
-      ORDER BY s.id DESC LIMIT ?`).all(limit) as Row[];
+      ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY s.id DESC LIMIT $limit`).all(params) as Row[];
     return rows.map((row) => ({
       id: Number(row.id),
       chatType: String(row.chat_type),

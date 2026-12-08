@@ -12,7 +12,10 @@ internal static partial class LineUia {
   // 文字輸入：再確認一次輸入框是空的（狀態檢查之後使用者可能又打字），SetValue，等 Value 等於 text。
   // 不相等（或 SetValue 失敗）時，只有輸入框的內容剛好是這次填的 text 才清空（ClearOwnText）；是別的內容（使用者在這期間打的字、
   // 或 LINE 改過的文字）就不動它（第 1 輪審查 P1-1）。這段文字不會被送出：送出動作要求 Value 完全等於 text。
-  static Dictionary<string, object> SetText(Profile profile, Scene scene, string title, string text, int timeoutMs, int pollMs, string version) {
+  // 不打擾使用者（2026-12-09）：呼叫前 RunLine 已等使用者閒置（idleBaseline 是那時的最後輸入 tick）；Value 等於 text 後再比一次，
+  // 期間有新輸入就清掉自己的字、回 uia_user_input。回傳 inputTick 給 send_enter 比對，prevForeground 給 restore_foreground。
+  static Dictionary<string, object> SetText(Profile profile, Scene scene, string title, string text, int timeoutMs, int pollMs, string version,
+      uint idleBaseline, IntPtr foreground) {
     InputTarget t = LocateInput(profile, scene, title);
     if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
     try {
@@ -27,9 +30,12 @@ internal static partial class LineUia {
       if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_text_mismatch").With("cleared", ClearOwnText(t, text));
       Thread.Sleep(pollMs);
     }
+    AbortIfInput(t, text, idleBaseline);
     Dictionary<string, object> r = Ok();
     r["version"] = version;
     r["window"] = t.Chat.Window;
+    r["inputTick"] = (long)idleBaseline;
+    r["prevForeground"] = foreground.ToInt64();
     return r;
   }
 
@@ -38,9 +44,11 @@ internal static partial class LineUia {
   // 等焦點的期間使用者可能切換聊天室或焦點（第 1 輪審查 P1-5）：焦點到了之後重新取得畫面、重新定位（標題、分頁、輸入框），
   // 要求還是同一個視窗、同一個輸入框元素（RuntimeId 相同），而且這個輸入框有焦點、Value 等於 text，才立刻送鍵；送鍵前的訊息清單也在這時讀。
   // 剩下的空窗是「最後一次確認」到「LINE 處理 PostMessage 的按鍵」之間（同一個程序內連續的呼叫，毫秒級），F3 已寫明。
-  static Dictionary<string, object> SendEnter(Profile profile, Scene scene, LineProcess line, string title, string text) {
+  // inputTick（set_text、paste_image 回傳）：入口和 PostMessage 前各比一次最後輸入 tick，使用者在這期間有操作就清掉自己的字、不送鍵。
+  static Dictionary<string, object> SendEnter(Profile profile, Scene scene, LineProcess line, string title, string text, uint? inputTick) {
     InputTarget t = LocateInput(profile, scene, title);
     if (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
+    if (inputTick.HasValue) AbortIfInput(t, text, inputTick.Value);
     IntPtr window = TopWindowHandle(t, line);
     AutomationElement input = t.Input.Element;
     if (!input.Current.HasKeyboardFocus) {
@@ -63,6 +71,7 @@ internal static partial class LineUia {
     string beforePrev, beforeLast;
     int beforeCount = MessageSnapshot(profile, now.Chat.Tree, out beforePrev, out beforeLast);
     List<string> beforeTail = MessageTail(profile, now.Chat.Tree, MediaTailSize);
+    if (inputTick.HasValue) AbortIfInput(now, text, inputTick.Value);
     if (!PostMessageW(window, WmKeyDown, (IntPtr)VkReturn, (IntPtr)ReturnDownLParam)) throw new UiaFailure("uia_send_post_failed");
     PostMessageW(window, WmKeyUp, (IntPtr)VkReturn, (IntPtr)ReturnUpLParam);
     Dictionary<string, object> r = Ok();
@@ -320,7 +329,11 @@ internal static partial class LineUia {
   // 圖片 (a)：見檔頭。剪貼簿一定在 finally 還原（sequence 沒變才還原）。
   // 送 Ctrl+V 用 SendInput（PostMessage 帶不了 Ctrl 的狀態），所以按之前確認前景視窗就是這個聊天室所在的視窗；
   // 確認和 SendInput 之間的空窗（毫秒級）使用者剛好切走視窗時，Ctrl+V 會貼到別的程式（貼的是這張圖片），F3 寫明。
-  static Dictionary<string, object> PasteImage(Profile profile, Scene scene, LineProcess line, string title, string path, int timeoutMs, int pollMs) {
+  // 不打擾使用者：RunLine 已等閒置；按 Ctrl+V 前再比一次（有新輸入就不貼）。Ctrl+V 本身是 SendInput，會更新最後輸入 tick，
+  // 所以貼上後重新取基準，回傳給 send_enter 比對。
+  static Dictionary<string, object> PasteImage(Profile profile, Scene scene, LineProcess line, string title, string path, int timeoutMs, int pollMs,
+      uint idleBaseline, IntPtr foreground) {
+    uint pastedTick = idleBaseline;
     InputTarget t = LocateInput(profile, scene, title);
     if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
     if (Alerts(profile, scene).Count != 0) throw new UiaFailure("uia_alert_preexisting");
@@ -357,7 +370,9 @@ internal static partial class LineUia {
       if (InputValue(now).Length != 0) throw new UiaFailure("uia_state_draft_present");
       if (!now.Input.Element.Current.HasKeyboardFocus || GetForegroundWindow() != window) throw new UiaFailure("uia_paste_focus_failed");
       if (!StillOurs(owner, ours)) throw new UiaFailure("uia_clipboard_changed");
+      if (LastInputTick() != idleBaseline) throw new UiaFailure("uia_user_input").With("cleared", true);
       PressCtrlV();
+      pastedTick = LastInputTick();
       Stopwatch watch = Stopwatch.StartNew();
       while (true) {
         Scene seen = Observe(line, profile);
@@ -381,6 +396,88 @@ internal static partial class LineUia {
     r["window"] = t.Chat.Window;
     r["restored"] = restored;
     r["droppedFormats"] = backup.Dropped;
+    r["inputTick"] = (long)pastedTick;
+    r["prevForeground"] = foreground.ToInt64();
+    return r;
+  }
+
+  // ---------------- 不打擾使用者（2026-12-09；F3〈待補研究〉R7、R8） ----------------
+  // GetLastInputInfo 是這個工作階段最後一次鍵盤或滑鼠輸入的 tick（不需要 hook）。UIA SetValue、SetFocus、PostMessage 不會更新它；
+  // SendInput（Ctrl+V）會。tick 是 32 位元會繞回，一律 unchecked 相減。
+  const int DefaultIdleMs = 1500;
+  const int DefaultIdleWaitMs = 10000;
+  const int MaxIdleWaitMs = 60000;
+  const int IdlePollMs = 100;
+
+  [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+
+  static uint LastInputTick() {
+    var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)) };
+    if (!GetLastInputInfo(ref info)) throw new UiaFailure("uia_internal");
+    return info.dwTime;
+  }
+
+  // 純函式：baseline 有值而最後輸入不等於它（期間有新輸入）→ abort；距最後輸入已滿 idleMs → proceed；否則 wait。
+  internal static string DecideInputGate(uint now, uint lastInput, uint? baseline, int idleMs) {
+    if (baseline.HasValue && lastInput != baseline.Value) return "abort";
+    return unchecked(now - lastInput) >= (uint)idleMs ? "proceed" : "wait";
+  }
+
+  // 等使用者閒置 idleMs；waitMs 內等不到回 uia_user_active（還沒碰 LINE）。回傳閒置時的最後輸入 tick（之後比對的基準）。
+  static uint WaitIdle(int idleMs, int waitMs) {
+    Stopwatch watch = Stopwatch.StartNew();
+    while (true) {
+      uint last = LastInputTick();
+      if (DecideInputGate(unchecked((uint)Environment.TickCount), last, null, idleMs) == "proceed") return last;
+      if (watch.ElapsedMilliseconds >= waitMs) throw new UiaFailure("uia_user_active");
+      Thread.Sleep(IdlePollMs);
+    }
+  }
+
+  // 基準之後有新輸入：只清掉自己填的字（ClearOwnText），回 uia_user_input，不送鍵。
+  static void AbortIfInput(InputTarget t, string text, uint baseline) {
+    if (DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) == "abort") {
+      throw new UiaFailure("uia_user_input").With("cleared", ClearOwnText(t, text));
+    }
+  }
+
+  // 純函式：prev 不存在 → skip_invalid；prev 本來就是 LINE → skip_was_line；目前前景不是 LINE（使用者已自己切走）→ skip_user_moved；否則 restore。
+  internal static string DecideRestore(bool prevValid, bool prevIsLine, bool currentIsLine) {
+    if (!prevValid) return "skip_invalid";
+    if (prevIsLine) return "skip_was_line";
+    return currentIsLine ? "restore" : "skip_user_moved";
+  }
+
+  static bool IsLineWindow(IntPtr window, LineProcess line) {
+    uint pid;
+    return window != IntPtr.Zero && GetWindowThreadProcessId(window, out pid) != 0 && line.ProcessIds.Contains((int)pid);
+  }
+
+  // 送完（結果確定後）把前景還給動手前的視窗。先 SetForegroundWindow；被前景鎖擋下時改用 UIA SetFocus（實測能越過前景鎖）。
+  static Dictionary<string, object> RestoreForeground(LineProcess line, long prevValue) {
+    IntPtr prev = new IntPtr(prevValue);
+    bool prevValid = prev != IntPtr.Zero && IsWindow(prev);
+    string decision = DecideRestore(prevValid, prevValid && IsLineWindow(prev, line), IsLineWindow(GetForegroundWindow(), line));
+    string method = null;
+    if (decision == "restore") {
+      if (SetForegroundWindow(prev) && GetForegroundWindow() == prev) {
+        method = "set_foreground";
+      } else {
+        try {
+          AutomationElement.FromHandle(prev).SetFocus();
+          if (GetForegroundWindow() == prev) method = "uia_focus";
+        } catch (Exception) {
+          method = null;
+        }
+      }
+    }
+    Dictionary<string, object> r = Ok();
+    r["version"] = line.Version;
+    r["decision"] = decision;
+    r["restored"] = method != null;
+    r["method"] = method;
     return r;
   }
 

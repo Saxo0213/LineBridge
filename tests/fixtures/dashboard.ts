@@ -41,7 +41,7 @@ export function openDashboardFixture(): { db: DatabaseSync; repo: DashboardRepos
     clearLevel: (chatType, chatId) => permissions.clearLevel(chatType, chatId),
     getDefaultLevel: () => settings.getDefaultPermissionLevel(),
     setDefaultLevel: (level) => settings.setDefaultPermissionLevel(level),
-    listSendLog: (limit) => repo.listSendLog(limit),
+    listSendLog: (limit, filter) => repo.listSendLog(limit, filter),
     isSendStopped: () => settings.isSendStopped(),
     setSendStopped: (stopped) => settings.setSendStopped(stopped),
   };
@@ -75,6 +75,21 @@ export const FAKE_SEND_LOG_ENTRIES: DashboardSendLogEntry[] = [
 
 /** T4.3：送出紀錄只取最新幾筆（輸入筆數、預期的 id）。 */
 export const FAKE_SEND_LOG_LIMIT_CASE = { limit: 2, ids: [4, 3] } as const;
+
+/** 紀錄頁篩選欄（2026-12-09）：條件 → 符合的 id（新到舊）。%、_ 當一般字元；空白字串不算條件；時間含 from、不含 to。 */
+export const FAKE_SEND_LOG_FILTER_CASES: { filter: Record<string, unknown>; ids: number[] }[] = [
+  { filter: {}, ids: [4, 3, 2, 1] },
+  { filter: { text: 'HELLO' }, ids: [2, 1] },
+  { filter: { chat: 'buddy' }, ids: [3] },
+  { filter: { text: '%' }, ids: [] },
+  { filter: { text: '   ', chat: '' }, ids: [4, 3, 2, 1] },
+  { filter: { from: new Date(1_765_000_001_000).toISOString() }, ids: [4, 3] },
+  { filter: { to: new Date(1_765_000_001_000).toISOString() }, ids: [2, 1] },
+  { filter: { from: new Date(1_765_000_000_000).toISOString(), to: new Date(1_765_000_002_000).toISOString(), chat: 'group' }, ids: [2, 1] },
+];
+/** 不合法的篩選條件：多餘欄位、時間格式不對、文字超過 200 字。 */
+export const FAKE_SEND_LOG_INVALID_FILTERS: unknown[] = [{ state: 'sent' }, { from: '2026-12-09' }, { text: 'x'.repeat(201) }, 'text'];
+export const FAKE_SEND_LOG_INVALID_RESULT = { ok: false, code: 'dashboard_invalid_input', cause: null } as const;
 
 /** T4.3：全域停送開關的權限設定（送出前再確認用）。 */
 export const FAKE_SEND_STOP_LEVELS = [

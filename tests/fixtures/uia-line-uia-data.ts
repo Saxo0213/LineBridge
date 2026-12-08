@@ -332,6 +332,42 @@ export const MEDIA_INVALID_CASE: ContractCase = {
   ],
 };
 
+// ── 不打擾使用者（2026-12-09）：等閒置、途中有輸入就中止、送完還原前景 ──
+const gate = (fields: object) => ({ command: 'decide_input_gate', ...fields });
+export const INPUT_GATE_CASE: ContractCase = {
+  requests: [
+    gate({ now: 10000, lastInput: 7000, idleMs: 2000 }),
+    gate({ now: 10000, lastInput: 9000, idleMs: 2000 }),
+    gate({ now: 10000, lastInput: 9500, baseline: 7000, idleMs: 2000 }),
+    gate({ now: 10000, lastInput: 7000, baseline: 7000, idleMs: 0 }),
+    // tick 繞回：now 已繞過 0，相差 1796 ms，未滿 2000。
+    gate({ now: 500, lastInput: 4294966000, idleMs: 2000 }),
+    gate({ now: 3000, lastInput: 4294966000, idleMs: 2000 }),
+  ],
+  expected: [
+    { ok: true, gate: 'proceed' }, { ok: true, gate: 'wait' }, { ok: true, gate: 'abort' }, { ok: true, gate: 'proceed' },
+    { ok: true, gate: 'wait' }, { ok: true, gate: 'proceed' },
+  ],
+};
+export const INPUT_GATE_INVALID_CASE: ContractCase = {
+  requests: [
+    gate({ lastInput: 7000, idleMs: 2000 }),
+    gate({ now: -1, lastInput: 7000, idleMs: 2000 }),
+    gate({ now: 10000, lastInput: 4294967296, idleMs: 2000 }),
+    gate({ now: 10000, lastInput: 7000, baseline: 'x', idleMs: 2000 }),
+    gate({ now: 10000, lastInput: 7000 }),
+  ],
+  expected: [invalidArg('now'), invalidArg('now'), invalidArg('lastInput'), invalidArg('baseline'), invalidArg('idleMs')],
+};
+const restore = (prevValid: unknown, prevIsLine: unknown, currentIsLine: unknown) => ({ command: 'decide_restore', prevValid, prevIsLine, currentIsLine });
+export const RESTORE_CASE: ContractCase = {
+  requests: [restore(true, false, true), restore(true, false, false), restore(true, true, true), restore(false, false, true), restore(true, false, 1)],
+  expected: [
+    { ok: true, restore: 'restore' }, { ok: true, restore: 'skip_user_moved' }, { ok: true, restore: 'skip_was_line' },
+    { ok: true, restore: 'skip_invalid' }, invalidArg('currentIsLine'),
+  ],
+};
+
 // ── 請求與回應契約 ──
 export const ECHO_ID_CASE: ContractCase = {
   requests: [

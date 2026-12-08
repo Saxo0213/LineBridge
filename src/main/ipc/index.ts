@@ -4,7 +4,7 @@ import type { DashboardChat, DashboardDefaultPermissionPreview, DashboardEvent, 
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
   McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult,
   ViewerSearchResult } from '../../shared/ipc-contract.js';
-import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
+import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel, SendLogFilter } from '../db/index.js';
 import type { ApprovalDecideResult } from '../permissions/index.js';
 import type { Locale } from '../../shared/i18n/index.js';
 
@@ -64,8 +64,8 @@ export interface DashboardStore {
   clearLevel(chatType: string, chatId: string): void;
   getDefaultLevel(): PermissionLevel;
   setDefaultLevel(level: PermissionLevel): void;
-  /** 最近的 `limit` 筆送出紀錄，新到舊。 */
-  listSendLog(limit: number): DashboardSendLogRecord[];
+  /** 最近的 `limit` 筆送出紀錄，新到舊；filter 是紀錄頁的篩選條件。 */
+  listSendLog(limit: number, filter?: SendLogFilter): DashboardSendLogRecord[];
   isSendStopped(): boolean;
   setSendStopped(stopped: boolean): void;
 }
@@ -105,7 +105,7 @@ export interface DashboardIpcHandlers {
   previewDefaultPermission(input: unknown): DashboardIpcResult<DashboardDefaultPermissionPreview>;
   applyDefaultPermission(input: unknown): DashboardIpcResult<DashboardPermissionLevel>;
   getSyncSnapshot(): DashboardIpcResult<DashboardSyncSnapshot>;
-  listSendLog(): DashboardIpcResult<DashboardSendLogEntry[]>;
+  listSendLog(input?: unknown): DashboardIpcResult<DashboardSendLogEntry[]>;
   getSendStopped(): DashboardIpcResult<boolean>;
   setSendStopped(input: unknown): DashboardIpcResult<boolean>;
   approvePending(input: unknown): DashboardIpcResult<null>;

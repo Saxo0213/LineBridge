@@ -42,7 +42,7 @@
 //                                                而且 alertWatchMs 內沒有 AlertWindow，才是 sent；出現 AlertWindow 就關閉，回 failed（alert:true）；
 //                                                關不掉回 unknown（alertOpen:true）
 //   這三個指令會改剪貼簿（paste_image，事後還原）、送 Ctrl+V（SendInput，送前確認前景）、按選檔視窗的「開啟」（會送出）。
-// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、error_codes
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
 // T5.1 限制（find_chat、open_chat、current_title、read_messages）：不送出、不碰輸入框、不開選單、不切分頁。
@@ -111,6 +111,8 @@ internal static partial class LineUia {
     "uia_send_window_invalid",      // send_enter：讀不到該視窗的頂層 hwnd，或 hwnd 不屬於 LINE 程序，不送鍵
     "uia_send_target_changed",      // send_enter：等焦點後重新定位，已經不是同一個視窗或同一個輸入框，不送鍵
     "uia_send_post_failed",         // send_enter：PostMessage WM_KEYDOWN 失敗（沒有送出按鍵）
+    "uia_user_active",              // set_text、paste_image：等待上限內使用者一直在操作（鍵盤或滑鼠），沒有碰 LINE
+    "uia_user_input",               // set_text、send_enter、paste_image：動作途中偵測到使用者輸入，中止；已清掉這次填的字（回應帶 cleared），沒有送鍵
     "uia_alert_preexisting",        // paste_image、send_file：動作前已經有 LINE 提示視窗（AlertWindow）開著，不動它、不送
     "uia_alert_close_failed",       // paste_image：貼上後跳出的提示視窗關不掉（WindowPattern.Close 後仍在）；沒有送出，視窗留著要使用者處理
     "uia_file_unreadable",          // paste_image、send_file：路徑不是現存的檔案，或讀不到
@@ -563,6 +565,26 @@ internal static partial class LineUia {
       decided[command == "decide_opened" ? "chosen" : "preexisting"] = chosen >= 0 ? (object)chosen : null;
       return decided;
     }
+    if (command == "decide_input_gate") {
+      // 不打擾使用者：now、lastInput、baseline 是 GetTickCount 的 32 位元 tick（會繞回）。
+      uint now = (uint)RequireLong(request, "now", 0, UInt32.MaxValue);
+      uint lastInput = (uint)RequireLong(request, "lastInput", 0, UInt32.MaxValue);
+      uint? baseline = null;
+      object rawBaseline;
+      if (request.TryGetValue("baseline", out rawBaseline) && rawBaseline != null) baseline = (uint)RequireLong(request, "baseline", 0, UInt32.MaxValue);
+      int idleMs = RequireInt(request, "idleMs", 0, MaxIdleWaitMs);
+      Dictionary<string, object> gate = Ok();
+      gate["gate"] = DecideInputGate(now, lastInput, baseline, idleMs);
+      return gate;
+    }
+    if (command == "decide_restore") {
+      bool prevValid = RequireBool(request, "prevValid");
+      bool prevIsLine = RequireBool(request, "prevIsLine");
+      bool currentIsLine = RequireBool(request, "currentIsLine");
+      Dictionary<string, object> restore = Ok();
+      restore["restore"] = DecideRestore(prevValid, prevIsLine, currentIsLine);
+      return restore;
+    }
     if (command != "check_version" && command != "parse_chat_item" && command != "match_title" && command != "chat_kind"
         && command != "decide_send_result" && command != "decide_media_result") throw new UiaFailure("uia_command_unknown");
     RequireWhitelist(whitelist, whitelistError);
@@ -652,11 +674,23 @@ internal static partial class LineUia {
   static Dictionary<string, object> RunLine(string command, Dictionary<string, object> request, Whitelist whitelist, string whitelistError) {
     if (command != "version" && command != "find_chat" && command != "open_chat" && command != "current_title" && command != "read_messages"
         && command != "check_state" && command != "set_text" && command != "send_enter" && command != "check_result"
-        && command != "paste_image" && command != "send_file") throw new UiaFailure("uia_command_unknown");
+        && command != "paste_image" && command != "send_file" && command != "restore_foreground") throw new UiaFailure("uia_command_unknown");
     // 先檢查參數，參數不對就不碰 LINE。
     string title = null, itemName = null, text = null, beforeLast = null, media = null, filePath = null;
     List<string> beforeTail = null;
     int index = 0, timeoutMs = 0, pollMs = 0, count = 0, beforeCount = 0, settleMs = 0, alertWatchMs = 0;
+    // 不打擾使用者：set_text、paste_image 先等使用者閒置 idleMs（最多 idleWaitMs）；send_enter 用 inputTick 比對途中有沒有新輸入。
+    int idleMs = 0, idleWaitMs = 0;
+    uint? inputTick = null;
+    long prevForeground = 0;
+    if (command == "set_text" || command == "paste_image") {
+      idleMs = OptionalInt(request, "idleMs", 0, MaxIdleWaitMs, DefaultIdleMs);
+      idleWaitMs = OptionalInt(request, "idleWaitMs", 0, MaxIdleWaitMs, DefaultIdleWaitMs);
+    }
+    if (command == "send_enter" && request.ContainsKey("inputTick") && request["inputTick"] != null) {
+      inputTick = (uint)RequireLong(request, "inputTick", 0, UInt32.MaxValue);
+    }
+    if (command == "restore_foreground") prevForeground = RequireLong(request, "prev", 0, Int64.MaxValue);
     if (command == "check_state" || command == "set_text" || command == "send_enter" || command == "check_result"
         || command == "paste_image" || command == "send_file") {
       title = RequireString(request, "title", MaxNameChars);
@@ -703,9 +737,18 @@ internal static partial class LineUia {
     if (command == "paste_image" || command == "send_file") filePath = RequireFilePath(request);
     RequireWhitelist(whitelist, whitelistError);
     LineProcess line = DetectLine(whitelist.ProcessName);
+    // 還原前景不讀 LINE 畫面，只需要 LINE 的程序（判斷視窗屬於誰）。
+    if (command == "restore_foreground") return RestoreForeground(line, prevForeground);
     try {
       Profile profile = RequireProfile(whitelist, line.Version);
       ChatTypeKind chatKind = ChatTypeOf(chatType, profile);  // 白名單沒有這個 chatType 時，在讀 LINE 畫面之前回參數錯誤
+      // 等閒置在讀畫面之前：等待期間畫面可能變了。前景視窗在動手前記下，送完由 TS 呼叫 restore_foreground 還回去。
+      uint idleBaseline = 0;
+      IntPtr foreground = IntPtr.Zero;
+      if (command == "set_text" || command == "paste_image") {
+        idleBaseline = WaitIdle(idleMs, idleWaitMs);
+        foreground = GetForegroundWindow();
+      }
       Scene scene = Observe(line, profile);
       List<object> checkpoints = CheckStructure(profile, scene);
       if (command == "version") {
@@ -722,13 +765,13 @@ internal static partial class LineUia {
       }
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
-      if (command == "set_text") return SetText(profile, scene, title, text, timeoutMs, pollMs, line.Version);
-      if (command == "send_enter") return SendEnter(profile, scene, line, title, media == "image" ? profile.ImageDraftValue : text);
+      if (command == "set_text") return SetText(profile, scene, title, text, timeoutMs, pollMs, line.Version, idleBaseline, foreground);
+      if (command == "send_enter") return SendEnter(profile, scene, line, title, media == "image" ? profile.ImageDraftValue : text, inputTick);
       if (command == "check_result" && media != null) {
         return CheckMediaResult(profile, line, title, media, beforeCount, beforeTail, Math.Max(timeoutMs, alertWatchMs + 2 * pollMs), pollMs, settleMs, alertWatchMs);
       }
       if (command == "check_result") return CheckResult(profile, line, title, text, beforeCount, beforeLast, timeoutMs, pollMs, settleMs);
-      if (command == "paste_image") return PasteImage(profile, scene, line, title, filePath, timeoutMs, pollMs);
+      if (command == "paste_image") return PasteImage(profile, scene, line, title, filePath, timeoutMs, pollMs, idleBaseline, foreground);
       if (command == "send_file") return SendFile(profile, scene, line, title, filePath, timeoutMs, pollMs);
       return CurrentTitle(profile, scene, line.Version);
     } catch (UiaFailure f) {
@@ -754,6 +797,24 @@ internal static partial class LineUia {
     object v;
     if (!request.TryGetValue(key, out v) || !(v is int) || (int)v < min || (int)v > max) throw new UiaFailure("uia_argument_invalid").With("argument", key);
     return (int)v;
+  }
+
+  // 整數參數，可超過 int 範圍（JavaScriptSerializer 超過 int 的整數是 long）：tick、hwnd 用。
+  static long RequireLong(Dictionary<string, object> request, string key, long min, long max) {
+    object v;
+    long n;
+    if (!request.TryGetValue(key, out v)) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    if (v is int) n = (int)v;
+    else if (v is long) n = (long)v;
+    else throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    if (n < min || n > max) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    return n;
+  }
+
+  static bool RequireBool(Dictionary<string, object> request, string key) {
+    object v;
+    if (!request.TryGetValue(key, out v) || !(v is bool)) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    return (bool)v;
   }
 
   // 要送出的文字：1～MaxTextChars 字、不是只有空白、不含控制字元（換行、Tab 沒有實測：Enter 在輸入框裡就是送出）。

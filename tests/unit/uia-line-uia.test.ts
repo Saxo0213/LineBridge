@@ -57,6 +57,9 @@ import {
   OPENED_WAIT_CASE,
   OTHER_WHITELIST_EXPECTED,
   SCRATCH_PREFIX,
+  INPUT_GATE_CASE,
+  INPUT_GATE_INVALID_CASE,
+  RESTORE_CASE,
   SEND_FAILED_CASE,
   SEND_INCOMING_CASE,
   SEND_INVALID_CASE,
@@ -330,6 +333,20 @@ describe('image and file result decision for one poll (T6.3)', () => {
 
   it('rejects a missing or unknown media, a bad tail and missing flags', () => {
     expectPure(MEDIA_INVALID_CASE);
+  });
+});
+
+describe('not disturbing the user (decide_input_gate, decide_restore)', () => {
+  it('waits for idle, proceeds after idleMs, aborts on new input, and handles tick wrap', () => {
+    expectPure(INPUT_GATE_CASE);
+  });
+
+  it('rejects missing or out-of-range ticks and idleMs', () => {
+    expectPure(INPUT_GATE_INVALID_CASE);
+  });
+
+  it('restores the foreground only when LINE still holds it and the previous window was not LINE', () => {
+    expectPure(RESTORE_CASE);
   });
 });
 

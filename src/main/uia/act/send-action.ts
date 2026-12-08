@@ -18,13 +18,30 @@ import { uiaCauseOf, type UiaClient, type UiaResponse } from '../uia-client.js';
  * 回應格式不對、成功但欄位不對時，Enter 可能已經送出，為 true（呼叫者要當成結果不明，不可重試）。
  */
 export const SEND_ACTION_ERROR_CODES = ['send_action_draft_present', 'send_action_text_mismatch', 'send_action_input_mismatch',
-  'send_action_focus_failed', 'send_action_failed', 'send_action_bad_response'] as const;
+  'send_action_focus_failed', 'send_action_user_busy', 'send_action_failed', 'send_action_bad_response'] as const;
 export type SendActionErrorCode = typeof SEND_ACTION_ERROR_CODES[number];
 
 export interface SendActionConfig {
   /** set_text 等 Value 變成文字的上限與輪詢間隔（毫秒；LineUia 的範圍 200～5000、25～1000）。 */
   fillTimeoutMs: number;
   fillPollMs: number;
+  /** 不打擾使用者：使用者閒置 idleMs 才填字，最多等 idleWaitMs（LineUia 範圍 0～60000）。 */
+  idleMs: number;
+  idleWaitMs: number;
+}
+
+/** 不打擾使用者：填字（或貼圖）時記下的最後輸入 tick 和動手前的前景視窗（hwnd）。 */
+export interface InputGate {
+  inputTick: number;
+  prevForeground: number;
+}
+
+/** 純函式：LineUia 回應的 inputTick、prevForeground；缺少或型別不對回 null（舊版 LineUia）。 */
+export function inputGateOf(response: Record<string, unknown>): InputGate | null {
+  const { inputTick, prevForeground } = response;
+  if (typeof inputTick !== 'number' || !Number.isInteger(inputTick) || inputTick < 0) return null;
+  if (typeof prevForeground !== 'number' || !Number.isInteger(prevForeground) || prevForeground < 0) return null;
+  return { inputTick, prevForeground };
 }
 
 /** 送鍵前的訊息清單（結果檢查的比對基準）。 */
@@ -43,7 +60,7 @@ export function tailOf(value: unknown, count: unknown): string[] | null {
 }
 
 export type FillTextResult =
-  | { ok: true; window: 'main' | 'separate'; lineVersion: string | null }
+  | { ok: true; window: 'main' | 'separate'; lineVersion: string | null; gate: InputGate | null }
   | { ok: false; code: SendActionErrorCode; cause?: string; cleared?: boolean; lineVersion?: string };
 
 export type PressEnterResult =
@@ -52,9 +69,12 @@ export type PressEnterResult =
 
 export interface SendAction {
   fillText(title: string, text: string, signal: AbortSignal): Promise<FillTextResult>;
-  pressEnter(title: string, text: string, signal: AbortSignal): Promise<PressEnterResult>;
+  /** inputTick：fillText 回傳的基準；途中使用者有輸入就不送鍵（uia_user_input）。 */
+  pressEnter(title: string, text: string, signal: AbortSignal, inputTick?: number): Promise<PressEnterResult>;
   /** T6.3：同 pressEnter，但輸入框要是圖片草稿（clipboard.ts 貼上的圖片；LineUia send_enter media:"image"）。 */
-  pressImageEnter(title: string, signal: AbortSignal): Promise<PressEnterResult>;
+  pressImageEnter(title: string, signal: AbortSignal, inputTick?: number): Promise<PressEnterResult>;
+  /** 結果確定後把前景還給動手前的視窗（LineUia restore_foreground）。失敗不影響送出結果。 */
+  restoreForeground(prevForeground: number, signal: AbortSignal): Promise<void>;
 }
 
 /** uia-client 自己的失敗中，LineUia 程序可能已經送出 Enter 的那些（程序已啟動，但沒有拿到它的回應）。 */
@@ -69,6 +89,7 @@ export function enterMayHaveSent(cause: string): boolean {
 export function fillTextCode(cause: string): SendActionErrorCode {
   if (cause === 'uia_state_draft_present') return 'send_action_draft_present';
   if (cause === 'uia_text_mismatch' || cause === 'uia_text_set_failed') return 'send_action_text_mismatch';
+  if (cause === 'uia_user_active' || cause === 'uia_user_input') return 'send_action_user_busy';
   return 'send_action_failed';
 }
 
@@ -76,6 +97,7 @@ export function fillTextCode(cause: string): SendActionErrorCode {
 export function pressEnterCode(cause: string): SendActionErrorCode {
   if (cause === 'uia_send_input_mismatch') return 'send_action_input_mismatch';
   if (cause === 'uia_send_focus_failed') return 'send_action_focus_failed';
+  if (cause === 'uia_user_input') return 'send_action_user_busy';
   return 'send_action_failed';
 }
 
@@ -107,7 +129,8 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
   };
   return {
     async fillText(title, text, signal) {
-      const response = await client.request('set_text', { title, text, timeoutMs: config.fillTimeoutMs, pollMs: config.fillPollMs }, signal);
+      const response = await client.request('set_text', { title, text, timeoutMs: config.fillTimeoutMs, pollMs: config.fillPollMs,
+        idleMs: config.idleMs, idleWaitMs: config.idleWaitMs }, signal);
       const lineVersion = versionOf(response);
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) {
@@ -116,10 +139,14 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
       }
       const window = windowOf(response);
       if (!window) return { ok: false, code: 'send_action_bad_response', ...version };
-      return { ok: true, window, lineVersion: lineVersion ?? null };
+      return { ok: true, window, lineVersion: lineVersion ?? null, gate: inputGateOf(response) };
     },
 
-    pressEnter: (title, text, signal) => enter({ title, text }, signal),
-    pressImageEnter: (title, signal) => enter({ title, media: 'image' }, signal),
+    pressEnter: (title, text, signal, inputTick) => enter({ title, text, ...(inputTick === undefined ? {} : { inputTick }) }, signal),
+    pressImageEnter: (title, signal, inputTick) => enter({ title, media: 'image', ...(inputTick === undefined ? {} : { inputTick }) }, signal),
+    async restoreForeground(prevForeground, signal) {
+      // 還原失敗（被前景鎖擋、使用者已切走）不影響送出結果，也不重試。
+      await client.request('restore_foreground', { prev: prevForeground }, signal);
+    },
   };
 }

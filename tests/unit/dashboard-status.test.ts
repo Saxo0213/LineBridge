@@ -7,6 +7,7 @@ import { chatListRefreshKey, progressPercent } from '../../src/renderer/componen
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../../src/shared/dashboard-sync.ts';
 import { dashboardDeps, FAKE_CHAT_REFRESH_INITIAL_KEY, FAKE_CHAT_REFRESH_STEPS, FAKE_DASHBOARD_EVENTS, FAKE_INVALID_INPUT_RESULT,
   FAKE_INVALID_SEND_STOPPED_INPUTS, FAKE_NON_SYNC_EVENT, FAKE_PROGRESS_PERCENT_CASES, FAKE_SEND_LOG_EMPTY_RESULT, FAKE_SEND_LOG_LIMIT_CASE,
+  FAKE_SEND_LOG_FILTER_CASES, FAKE_SEND_LOG_INVALID_FILTERS, FAKE_SEND_LOG_INVALID_RESULT,
   FAKE_SEND_LOG_RESULT, FAKE_SEND_RECHECK_CONFIG, FAKE_SEND_STOP_INITIAL, FAKE_SEND_STOP_LEVELS, FAKE_SEND_STOP_ON_INPUT, FAKE_SEND_STOP_STEPS,
   FAKE_SEND_STOPPED_AFTER_INVALID, FAKE_STORE_WRITE_ERROR, FAKE_STORE_WRITE_FAILED, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS, FAKE_SYNC_SNAPSHOT_RESULT,
   FAKE_UNAVAILABLE_RESULT, openDashboardFixture, type FakeRecheckCase, FAKE_NO_DASHBOARD_STORE, FAKE_NO_PENDING_SENDS } from '../fixtures/dashboard.ts';
@@ -58,6 +59,23 @@ describe('send log', () => {
   it('limits the list to the latest rows', () => {
     const { repo } = setup();
     expect(repo.listSendLog(FAKE_SEND_LOG_LIMIT_CASE.limit).map((row) => row.id)).toEqual(FAKE_SEND_LOG_LIMIT_CASE.ids);
+  });
+
+  it('filters by time range, content and chat name', () => {
+    const { store } = setup();
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store));
+    const ids = FAKE_SEND_LOG_FILTER_CASES.map(({ filter }) => {
+      const result = handlers.listSendLog(filter);
+      return result.ok ? result.value.map((row) => row.id) : null;
+    });
+    expect(ids).toEqual(FAKE_SEND_LOG_FILTER_CASES.map((c) => c.ids));
+  });
+
+  it('rejects an invalid filter', () => {
+    const { store } = setup();
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store));
+    expect(FAKE_SEND_LOG_INVALID_FILTERS.map((filter) => handlers.listSendLog(filter)))
+      .toEqual(FAKE_SEND_LOG_INVALID_FILTERS.map(() => FAKE_SEND_LOG_INVALID_RESULT));
   });
 
   it('returns an empty list without a DB', () => {

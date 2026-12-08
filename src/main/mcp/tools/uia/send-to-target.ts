@@ -112,12 +112,17 @@ export const SEND_TO_TARGET_DEFINITION = {
 type Failure = { ok: false; code: string; cause?: string } & Record<string, unknown>;
 
 /** 各元件的介面（和 uia、system 的實作同形；mcp 不 import 它們）。 */
+/** 不打擾使用者：填字（貼圖）時的最後輸入 tick 與動手前的前景視窗；舊版 LineUia 沒有回傳時為 null。 */
+type Gate = { inputTick: number; prevForeground: number } | null;
+
 export interface SendTextPorts {
-  fillText(title: string, text: string, signal: AbortSignal): Promise<{ ok: true } | Failure>;
-  pressEnter(title: string, text: string, signal: AbortSignal):
+  fillText(title: string, text: string, signal: AbortSignal): Promise<{ ok: true; gate?: Gate } | Failure>;
+  pressEnter(title: string, text: string, signal: AbortSignal, inputTick?: number):
     Promise<{ ok: true; before: { count: number; last: string | null } } | (Failure & { mayHaveSent: boolean })>;
   checkResult(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
+  /** 結果確定後把前景還給動手前的視窗；失敗不影響結果。 */
+  restoreForeground(prevForeground: number, signal: AbortSignal): Promise<void>;
 }
 
 type Before = { count: number; last: string | null; tail: string[] };
@@ -126,11 +131,22 @@ type Before = { count: number; last: string | null; tail: string[] };
 export interface SendMediaPorts {
   /** 送出那一項之前的檔案檢查（不碰 LINE）：圖片或一般檔案，以及要交給 LineUia 的完整路徑。 */
   inspectFile(path: string): { ok: true; media: 'image' | 'file'; path: string } | Failure;
-  pasteImage(title: string, path: string, signal: AbortSignal): Promise<{ ok: true } | Failure>;
-  pressImageEnter(title: string, signal: AbortSignal): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
+  pasteImage(title: string, path: string, signal: AbortSignal): Promise<{ ok: true; gate?: Gate } | Failure>;
+  pressImageEnter(title: string, signal: AbortSignal, inputTick?: number): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
   sendFile(title: string, path: string, signal: AbortSignal): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
   checkMedia(title: string, media: 'image' | 'file', before: Before, signal: AbortSignal):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
+  restoreForeground(prevForeground: number, signal: AbortSignal): Promise<void>;
+}
+
+/** 結果確定後才還原前景（Enter 是 PostMessage，太早切走前景 LINE 可能丟掉按鍵）。還原失敗不影響送出結果。 */
+async function restoreAfter(ports: { restoreForeground(prev: number, signal: AbortSignal): Promise<void> }, gate: Gate | undefined, signal: AbortSignal): Promise<void> {
+  if (!gate) return;
+  try {
+    await ports.restoreForeground(gate.prevForeground, signal);
+  } catch {
+    // 還原只是體貼，不影響這一項的結果。
+  }
 }
 
 /** sameName：開啟時用訊息內容確認過（有同名聊天室），同一批之後的項目不送。不會出現在回傳給 agent 的結果。 */
@@ -147,12 +163,16 @@ function failureOf(state: 'failed' | 'unknown', result: Failure): ItemResult {
 export async function sendText(ports: SendTextPorts, title: string, text: string, signal: AbortSignal): Promise<ItemResult> {
   const filled = await ports.fillText(title, text, signal);
   if (!filled.ok) return failureOf('failed', filled);
-  const entered = await ports.pressEnter(title, text, signal);
-  if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
-  const checked = await ports.checkResult(title, text, entered.before, signal);
-  if (!checked.ok) return failureOf('unknown', checked);
-  if (checked.result === 'sent') return { state: 'sent' };
-  return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
+  try {
+    const entered = await ports.pressEnter(title, text, signal, filled.gate?.inputTick);
+    if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
+    const checked = await ports.checkResult(title, text, entered.before, signal);
+    if (!checked.ok) return failureOf('unknown', checked);
+    if (checked.result === 'sent') return { state: 'sent' };
+    return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
+  } finally {
+    await restoreAfter(ports, filled.gate, signal);
+  }
 }
 
 /**
@@ -162,21 +182,27 @@ export async function sendText(ports: SendTextPorts, title: string, text: string
  */
 export async function sendMedia(ports: SendMediaPorts, title: string, media: 'image' | 'file', path: string, signal: AbortSignal): Promise<ItemResult> {
   let before: Before;
-  if (media === 'image') {
-    const pasted = await ports.pasteImage(title, path, signal);
-    if (!pasted.ok) return failureOf('failed', pasted);
-    const entered = await ports.pressImageEnter(title, signal);
-    if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
-    before = entered.before;
-  } else {
-    const opened = await ports.sendFile(title, path, signal);
-    if (!opened.ok) return failureOf(opened.mayHaveSent ? 'unknown' : 'failed', opened);
-    before = opened.before;
+  let gate: Gate | undefined = null;
+  try {
+    if (media === 'image') {
+      const pasted = await ports.pasteImage(title, path, signal);
+      if (!pasted.ok) return failureOf('failed', pasted);
+      gate = pasted.gate;
+      const entered = await ports.pressImageEnter(title, signal, gate?.inputTick);
+      if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
+      before = entered.before;
+    } else {
+      const opened = await ports.sendFile(title, path, signal);
+      if (!opened.ok) return failureOf(opened.mayHaveSent ? 'unknown' : 'failed', opened);
+      before = opened.before;
+    }
+    const checked = await ports.checkMedia(title, media, before, signal);
+    if (!checked.ok) return failureOf('unknown', checked);
+    if (checked.result === 'sent') return { state: 'sent' };
+    return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
+  } finally {
+    await restoreAfter(ports, gate, signal);
   }
-  const checked = await ports.checkMedia(title, media, before, signal);
-  if (!checked.ok) return failureOf('unknown', checked);
-  if (checked.result === 'sent') return { state: 'sent' };
-  return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
 }
 
 export type SendLogState ='queued' | 'sent' | 'failed' | 'unknown' | 'skipped' | 'denied' | 'rejected' | 'expired';

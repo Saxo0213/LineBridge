@@ -19,8 +19,8 @@ export const SEND_FILE_PATH = 'C:\\Fake\\report.pdf';
 
 export const RESULT_CONFIG = { timeoutMs: 5000, pollMs: 250, settleMs: 1500 };
 export const MEDIA_RESULT_CONFIG = { timeoutMs: 15000, pollMs: 250, settleMs: 1500, imageAlertWatchMs: 3000, fileAlertWatchMs: 12000 };
-export const SEND_ACTION_CONFIG = { fillTimeoutMs: 1500, fillPollMs: 100 };
-export const IMAGE_PASTE_CONFIG = { timeoutMs: 3000, pollMs: 100 };
+export const SEND_ACTION_CONFIG = { fillTimeoutMs: 1500, fillPollMs: 100, idleMs: 1500, idleWaitMs: 10000 };
+export const IMAGE_PASTE_CONFIG = { timeoutMs: 3000, pollMs: 100, idleMs: 1500, idleWaitMs: 10000 };
 export const FILE_DIALOG_CONFIG = { dialogTimeoutMs: 5000, pollMs: 50 };
 
 /** 帶實測版本的 LineUia 失敗回應。 */
@@ -59,10 +59,18 @@ export const STATE_BAD_EXPECTED = { ok: false, code: 'state_check_bad_response' 
 
 // ── 文字輸入 ──
 export const FILL_OK_ENTRY: SendTableEntry = (p) => (p.title === SEND_NAME && p.text === SEND_TEXT && p.timeoutMs === 1500 && p.pollMs === 100
-  ? { ok: true, version: MEASURED_VERSION, window: 'main' } : uiaFail('uia_argument_invalid'));
-export const FILL_OK_EXPECTED = { ok: true, window: 'main', lineVersion: MEASURED_VERSION };
+  && p.idleMs === 1500 && p.idleWaitMs === 10000
+  ? { ok: true, version: MEASURED_VERSION, window: 'main', inputTick: 4294966000, prevForeground: 0x30a12 } : uiaFail('uia_argument_invalid'));
+export const FILL_OK_EXPECTED = { ok: true, window: 'main', lineVersion: MEASURED_VERSION, gate: { inputTick: 4294966000, prevForeground: 0x30a12 } };
 
 export const FILL_FAILURE_CASES: SendCase[] = [
+  // 不打擾使用者：一直在操作、途中有輸入（2026-12-09）。
+  { response: uiaFail('uia_user_active'),
+    expected: { ok: false, code: 'send_action_user_busy', cause: 'uia_user_active', lineVersion: MEASURED_VERSION } },
+  { response: uiaFail('uia_user_input', { cleared: true }),
+    expected: { ok: false, code: 'send_action_user_busy', cause: 'uia_user_input', cleared: true, lineVersion: MEASURED_VERSION } },
+  // 舊版 LineUia 沒有 inputTick：gate 為 null（不比對、不還原前景）。
+  { response: { ok: true, window: 'separate' }, expected: { ok: true, window: 'separate', lineVersion: null, gate: null } },
   { response: uiaFail('uia_state_draft_present'),
     expected: { ok: false, code: 'send_action_draft_present', cause: 'uia_state_draft_present', lineVersion: MEASURED_VERSION } },
   { response: uiaFail('uia_text_mismatch', { cleared: true }),
@@ -84,6 +92,7 @@ export const ENTER_NOT_SENT_CASES: SendCase[] = ([
   ['uia_send_focus_failed', 'send_action_focus_failed'],
   ['uia_send_window_invalid', 'send_action_failed'],
   ['uia_send_post_failed', 'send_action_failed'],
+  ['uia_user_input', 'send_action_user_busy'],
   ['uia_client_spawn_failed', 'send_action_failed'],
 ] as const).map(([cause, code]) => ({ response: uiaFail(cause), expected: { ok: false, code, cause, mayHaveSent: false, lineVersion: MEASURED_VERSION } }));
 
@@ -135,10 +144,14 @@ export const MEDIA_RESULT_CASES: { entry: SendTableEntry; media: 'image' | 'file
 
 // ── 貼上圖片 ──
 export const PASTE_OK_ENTRY: SendTableEntry = (p) => (p.title === SEND_NAME && p.path === SEND_IMAGE_PATH && p.timeoutMs === 3000 && p.pollMs === 100
-  ? { ok: true, version: MEASURED_VERSION, window: 'separate', restored: true, droppedFormats: 1 } : uiaFail('uia_argument_invalid'));
-export const PASTE_OK_EXPECTED = { ok: true, window: 'separate', restored: true, droppedFormats: 1, lineVersion: MEASURED_VERSION };
+  && p.idleMs === 1500 && p.idleWaitMs === 10000
+  ? { ok: true, version: MEASURED_VERSION, window: 'separate', restored: true, droppedFormats: 1, inputTick: 120, prevForeground: 0 }
+  : uiaFail('uia_argument_invalid'));
+export const PASTE_OK_EXPECTED = { ok: true, window: 'separate', restored: true, droppedFormats: 1, lineVersion: MEASURED_VERSION,
+  gate: { inputTick: 120, prevForeground: 0 } };
 
 export const PASTE_FAILURE_CASES: SendCase[] = [
+  failCase(uiaFail('uia_user_active'), { code: 'clipboard_user_busy', cause: 'uia_user_active' }),
   failCase(uiaFail('uia_state_draft_present'), { code: 'clipboard_draft_present', cause: 'uia_state_draft_present' }),
   failCase(uiaFail('uia_clipboard_busy'), { code: 'clipboard_busy', cause: 'uia_clipboard_busy' }),
   failCase(uiaFail('uia_clipboard_changed'), { code: 'clipboard_busy', cause: 'uia_clipboard_changed' }),

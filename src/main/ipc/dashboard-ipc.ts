@@ -7,10 +7,10 @@
 //   而且預覽之後權限被改過就不寫入。聊天室可以選 default（移除個別設定，使用預設等級）。renderer 傳來的參數一律先驗證；失敗時回錯誤代碼，不傳例外或自由文字。
 import { z } from 'zod';
 import { ChatTypeSchema } from '../../shared/contracts/account.js';
-import { DASHBOARD_EVENT_TYPES, DASHBOARD_PERMISSION_LEVELS, DASHBOARD_SEND_LOG_LIMIT, IPC_CHANNELS, type DashboardChat,
+import { DASHBOARD_EVENT_TYPES, DASHBOARD_PERMISSION_LEVELS, DASHBOARD_SEND_LOG_FILTERED_LIMIT, DASHBOARD_SEND_LOG_LIMIT, IPC_CHANNELS, type DashboardChat,
   type DashboardDefaultPermissionPreview, type DashboardEvent, type DashboardIpcErrorCode, type DashboardIpcResult, type DashboardPendingSend,
   type DashboardPermissionLevel, type DashboardPermissionPreview, type DashboardSendLogEntry } from '../../shared/ipc-contract.js';
-import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
+import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel, SendLogFilter } from '../db/index.js';
 import { effectiveLevel, parsePermissionChange } from '../permissions/index.js';
 import type { DashboardEventSink, DashboardEventSubscribe, DashboardIpcDeps, DashboardIpcHandlers, DashboardIpcOptions,
   DashboardPendingDecision, DashboardStore, IpcHandleTarget } from './index.js';
@@ -59,6 +59,28 @@ const SendStoppedSchema = z.strictObject({ stopped: z.boolean() });
 
 /** T4.5：approval broker 的 id 是 crypto.randomUUID()。 */
 const PendingDecisionSchema = z.strictObject({ id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) });
+
+const FilterTextSchema = z.string().max(200);
+const SendLogFilterSchema = z.strictObject({
+  from: z.iso.datetime({ offset: true }).optional(),
+  to: z.iso.datetime({ offset: true }).optional(),
+  text: FilterTextSchema.optional(),
+  chat: FilterTextSchema.optional(),
+});
+
+/** 純函式：紀錄頁的篩選條件 → DB 的篩選（時間轉毫秒，空白字串當作沒有條件）；格式不對回 null。undefined 表示沒有篩選。 */
+export function parseSendLogFilter(input: unknown): SendLogFilter | null {
+  if (input === undefined || input === null) return {};
+  const parsed = SendLogFilterSchema.safeParse(input);
+  if (!parsed.success) return null;
+  const { from, to, text, chat } = parsed.data;
+  const filter: SendLogFilter = {};
+  if (from) filter.from = Date.parse(from);
+  if (to) filter.to = Date.parse(to);
+  if (text?.trim()) filter.text = text.trim();
+  if (chat?.trim()) filter.chat = chat.trim();
+  return filter;
+}
 
 /** 純函式：send_log 的一列 → 畫面的一列。 */
 export function toDashboardSendLogEntry(record: DashboardSendLogRecord): DashboardSendLogEntry {
@@ -177,8 +199,13 @@ export function createDashboardIpcHandlers(deps: DashboardIpcDeps, options: Dash
       return run('dashboard_read_failed', (): DashboardIpcResult<DashboardPermissionLevel> => ({ ok: true, value: store.getDefaultLevel() }));
     },
     getSyncSnapshot: () => run('dashboard_read_failed', () => ({ ok: true, value: deps.getSyncSnapshot() })),
-    listSendLog: () => run('dashboard_read_failed', () => ({ ok: true,
-      value: deps.store?.listSendLog(DASHBOARD_SEND_LOG_LIMIT).map(toDashboardSendLogEntry) ?? [] })),
+    listSendLog: (input) => {
+      const filter = parseSendLogFilter(input);
+      if (!filter) return fail('dashboard_invalid_input', null);
+      const limit = Object.keys(filter).length > 0 ? DASHBOARD_SEND_LOG_FILTERED_LIMIT : DASHBOARD_SEND_LOG_LIMIT;
+      return run('dashboard_read_failed', () => ({ ok: true,
+        value: deps.store?.listSendLog(limit, filter).map(toDashboardSendLogEntry) ?? [] }));
+    },
     getSendStopped: () => {
       const store = deps.store;
       if (!store) return fail('dashboard_unavailable', null);
@@ -233,7 +260,7 @@ export function registerDashboardIpc(target: IpcHandleTarget, handlers: Dashboar
   target.handle(IPC_CHANNELS.dashboardPreviewDefaultPermission, (_event, input) => handlers.previewDefaultPermission(input));
   target.handle(IPC_CHANNELS.dashboardApplyDefaultPermission, (_event, input) => handlers.applyDefaultPermission(input));
   target.handle(IPC_CHANNELS.dashboardGetSyncSnapshot, () => handlers.getSyncSnapshot());
-  target.handle(IPC_CHANNELS.dashboardListSendLog, () => handlers.listSendLog());
+  target.handle(IPC_CHANNELS.dashboardListSendLog, (_event, input: unknown) => handlers.listSendLog(input));
   target.handle(IPC_CHANNELS.dashboardGetSendStopped, () => handlers.getSendStopped());
   target.handle(IPC_CHANNELS.dashboardSetSendStopped, (_event, input) => handlers.setSendStopped(input));
   target.handle(IPC_CHANNELS.dashboardApprovePending, (_event, input) => handlers.approvePending(input));

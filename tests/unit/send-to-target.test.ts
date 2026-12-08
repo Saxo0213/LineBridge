@@ -25,6 +25,7 @@ const fakePorts: SendTextPorts = {
   fillText: (_title, text) => Promise.resolve(textPortResponses(text).fill),
   pressEnter: (_title, text) => Promise.resolve(textPortResponses(text).enter),
   checkResult: (_title, text) => Promise.resolve(textPortResponses(text).check),
+  restoreForeground: () => Promise.resolve(),
 };
 
 /** 假的檔案（T6.3）：路徑決定檔案檢查與各元件的結果（tests/fixtures/send-file.ts）。 */
@@ -48,6 +49,7 @@ function createFakeMediaPorts(): SendMediaPorts {
       return Promise.resolve(mediaPortResponses(current).dialog);
     },
     checkMedia: () => Promise.resolve(mediaPortResponses(current).check),
+    restoreForeground: () => Promise.resolve(),
   };
 }
 
