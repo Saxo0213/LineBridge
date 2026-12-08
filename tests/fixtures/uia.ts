@@ -30,6 +30,7 @@ export const UIA_ERROR_CODES = [
   'uia_chat_not_found',
   'uia_candidate_changed',
   'uia_candidate_name_mismatch',
+  'uia_open_title_preexisting',
   'uia_invoke_unavailable',
   'uia_invoke_failed',
   'uia_open_title_mismatch',
@@ -45,7 +46,7 @@ const NO_INFO = { exactName: false, isGroup: false, memberCount: null, unreadCou
 
 /**
  * 聊天清單項目 Name（uia-components.md §4 的格式；群組格式依 T5.1 同名實測：具名群組＝「名稱, N人, …」，
- * 未命名群組＝「成員1, 成員2, …, N人, …」）與預期的解析結果。chatName = 「N人」欄之前的全部欄位，沒有「N人」欄時是 title。
+ * 未命名群組＝「成員1, 成員2, …, N人, …」）與預期的解析結果。chatName = title（沒有「N人」欄，或「N人」欄緊接在 title 後面）；「N人」欄前面還有其他欄位時名稱邊界不確定，chatName 為 null，那些欄位不回傳。
  */
 export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expected: Record<string, unknown> }[] = [
   {
@@ -104,17 +105,16 @@ export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expe
     },
   },
   {
-    label: 'unnamed group whose first member has the title is a candidate with a longer chatName',
+    label: 'unnamed group whose first member has the title is a candidate whose name is uncertain (chatName null)',
     title: 'Fake Person A',
     name: 'Fake Person A, Fake Person A, Fake Member 2, 3人, fake preview, 2026年12月7日',
-    expected: {
-      candidate: true,
-      ...NO_INFO,
-      chatName: 'Fake Person A, Fake Person A, Fake Member 2',
-      isGroup: true,
-      memberCount: 3,
-      dateLabel: '2026年12月7日',
-    },
+    expected: { candidate: true, ...NO_INFO, chatName: null, isGroup: true, memberCount: 3, dateLabel: '2026年12月7日' },
+  },
+  {
+    label: '1:1 preview containing the separator and an N人 field is not returned as part of a name',
+    title: 'Fake Person A',
+    name: 'Fake Person A, fake private preview, 3人, 昨天',
+    expected: { candidate: true, ...NO_INFO, chatName: null, isGroup: true, memberCount: 3, dateLabel: '昨天' },
   },
   {
     label: 'title that itself contains the separator',

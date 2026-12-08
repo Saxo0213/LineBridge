@@ -54,7 +54,8 @@ internal static class LineUia {
     "uia_filter_switch_failed",     // 送鍵前焦點不在「全部」鈕（不送鍵）；或送鍵後焦點不在「全部」、主視窗輸入框 Value 改變（帶 draftChanged）
     "uia_chat_not_found",           // 聊天清單沒有同名候選
     "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
-    "uia_candidate_name_mismatch",  // open_chat：候選的聊天室名稱（chatName）不等於 title，不 Invoke（回應帶 chatName）
+    "uia_candidate_name_mismatch",  // open_chat：候選的聊天室名稱不確定等於 title（chatName 為 null），不 Invoke
+    "uia_open_title_preexisting",   // open_chat：Invoke 前已有標題相符的聊天室開著，無法確認開啟的是候選，不 Invoke（回應帶 window）
     "uia_invoke_unavailable",       // 清單項目沒有 InvokePattern
     "uia_invoke_failed",            // Invoke 丟出例外
     "uia_open_title_mismatch",      // Invoke 後，時限內目前聊天室標題沒有變成預期的聊天室
@@ -70,6 +71,8 @@ internal static class LineUia {
   const int MaxIdChars = 200;
   const int MaxNameChars = 1000;
   const int MaxListIndex = 100000;
+  const int FocusWaitMs = 500;   // SetFocus 後等「全部」拿到鍵盤焦點的上限
+  const int FocusPollMs = 25;
   static readonly string[] SupportedPatterns = new string[] { "InvokePattern", "WindowPattern", "SelectionPattern" };
   static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
@@ -274,7 +277,7 @@ internal static class LineUia {
 
   internal sealed class ChatItemInfo {
     public bool ExactName;
-    public string ChatName;   // 推測的聊天室名稱（群組：「N人」欄之前的所有欄位）；open_chat 只接受 ChatName == title 的候選
+    public string ChatName;   // 確定的聊天室名稱（= title）；名稱邊界不確定時為 null。open_chat 只接受 ChatName == title 的候選
     public int? UnreadCount;
     public int? MemberCount;
     public string DateLabel;
@@ -304,9 +307,10 @@ internal static class LineUia {
     }
     int last = fields.Length - 1;
     if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];
-    // 群組的聊天室名稱是「N人」欄之前的全部欄位（未命名群組＝成員名稱逐欄列出；T5.1 同名實測：第一個成員和 title 同名的
-    // 未命名群組也會以 title 開頭）。沒有「N人」欄時名稱就是 title。
-    info.ChatName = memberAt > start ? title + f.Separator + String.Join(f.Separator, fields, start, memberAt - start) : title;
+    // 聊天室名稱：沒有「N人」欄，或「N人」欄緊接在 title（與未讀數）後面 → 名稱就是 title。
+    // 「N人」欄前面還有其他欄位 → 那些欄位可能是未命名群組的成員（T5.1 同名實測：第一個成員和 title 同名的未命名群組），
+    // 也可能是含分隔字串的預覽；分不出來，所以名稱不確定（null），不回傳那些欄位（F3：不讀訊息內容），open_chat 拒絕開啟。
+    info.ChatName = memberAt > start ? null : title;
     return info;
   }
 
@@ -827,13 +831,18 @@ internal static class LineUia {
     if (buttons.Count != 1) throw new UiaFailure("uia_filter_not_found").With("matched", buttons.Count);
     AutomationElement all = buttons[0].Element;
     IntPtr window = MainWindowHandle(scene, line);
+    List<string> draftsBefore = MainDrafts(profile, scene);
     try {
       all.SetFocus();
     } catch (InvalidOperationException) {
       throw new UiaFailure("uia_filter_switch_failed");
     }
-    List<string> draftsBefore = MainDrafts(profile, scene);
-    if (!all.Current.HasKeyboardFocus) throw new UiaFailure("uia_filter_switch_failed");
+    // LINE 在背景時，SetFocus 立刻返回，但焦點約 87 ms 後才到「全部」（測試電腦實測）：輪詢等焦點，最多 FocusWaitMs。
+    Stopwatch focusWatch = Stopwatch.StartNew();
+    while (!all.Current.HasKeyboardFocus) {
+      if (focusWatch.ElapsedMilliseconds >= FocusWaitMs) throw new UiaFailure("uia_filter_switch_failed");
+      Thread.Sleep(FocusPollMs);
+    }
     if (!PostMessageW(window, WmKeyDown, (IntPtr)VkSpace, (IntPtr)SpaceDownLParam)) throw new UiaFailure("uia_filter_switch_failed");
     PostMessageW(window, WmKeyUp, (IntPtr)VkSpace, (IntPtr)SpaceUpLParam);
     Thread.Sleep(settleMs);
@@ -853,9 +862,13 @@ internal static class LineUia {
   }
 
   // 主視窗裡輸入框（白名單 draftInput）的 Value，只用來比對送鍵前後是否相同；不回傳、不寫回。
+  // 主視窗開著聊天室（有標題列）卻找不到輸入框 → 定位失敗，不能保護草稿，拒絕（第 3 輪審查 P2）。
   static List<string> MainDrafts(Profile profile, Scene scene) {
     var drafts = new List<string>();
-    foreach (Node n in scene.Main.Nodes.FindAll(delegate (Node x) { return Matches(profile.DraftInput, x); })) {
+    List<Node> inputs = scene.Main.Nodes.FindAll(delegate (Node x) { return Matches(profile.DraftInput, x); });
+    bool chatOpen = scene.Main.Nodes.Exists(delegate (Node x) { return Matches(profile.ChatTitleBar, x); });
+    if (chatOpen && inputs.Count == 0) throw new UiaFailure("uia_filter_switch_failed").With("draftInputFound", false);
+    foreach (Node n in inputs) {
       object pattern;
       if (!n.Element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) throw new UiaFailure("uia_filter_switch_failed");
       drafts.Add(((ValuePattern)pattern).Current.Value ?? "");
@@ -892,15 +905,17 @@ internal static class LineUia {
     List<Node> items = ChatListItems(profile, scene);
     if (index >= items.Count) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
     Node item = items[index];
-    ChatItemInfo candidate = ParseChatItem(LiveName(item), title, profile.Format);
-    if (candidate == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
-    // 候選的聊天室名稱比 title 長（例如第一個成員同名的未命名群組）：開啟後標題不會相符，所以 Invoke 前就拒絕，
-    // 不切換畫面。要開這個候選，用 find_chat 回傳的 chatName 當 title。
-    if (candidate.ChatName != title) throw new UiaFailure("uia_candidate_name_mismatch").With("chatName", candidate.ChatName);
+    RequireOpenableCandidate(LiveName(item), title, profile, items.Count);
     object pattern;
     if (!item.HasInvoke || !item.Element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) throw new UiaFailure("uia_invoke_unavailable");
-    // Invoke 前最後再讀一次 Name：同一列可能已經換成別的聊天室。
-    if (ParseChatItem(LiveName(item), title, profile.Format) == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
+    // 開啟前已經有標題相符的聊天室開著（主視窗或個別視窗）：Invoke 後無法分辨相符的是這次開啟的候選，
+    // 還是原本就開著的聊天室，所以不 Invoke（第 3 輪審查 P1）。由呼叫者決定（例如 T5.2 只有一個候選時視為已開啟）。
+    bool panelBefore;
+    foreach (OpenTitle t in ReadTitles(profile, scene, out panelBefore)) {
+      if (MatchTitle(t.Title, title, profile.Format) != "none") throw new UiaFailure("uia_open_title_preexisting").With("window", t.Window);
+    }
+    // Invoke 前最後再讀一次 Name 並完整核對：同一列可能已經換成別的聊天室。
+    RequireOpenableCandidate(LiveName(item), title, profile, items.Count);
     try {
       ((InvokePattern)pattern).Invoke();
     } catch (ElementNotAvailableException) {
@@ -913,7 +928,7 @@ internal static class LineUia {
       Thread.Sleep(pollMs);
       try {
         bool panelSeen;
-        // 主視窗與個別視窗可能同時開著標題相符的其他聊天室：相符的必須剛好一個，才能確定是這次開啟的候選。
+        // Invoke 前沒有任何相符的已開聊天室，所以現在相符的是 Invoke 後才出現的；仍要求剛好一個。
         var matched = new List<OpenTitle>();
         var matches = new List<string>();
         foreach (OpenTitle t in ReadTitles(profile, Observe(line, profile), out panelSeen)) {
@@ -939,6 +954,14 @@ internal static class LineUia {
       }
       if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_open_title_mismatch");
     }
+  }
+
+  // 候選核對：Name 還是 title 的候選，而且聊天室名稱確定等於 title。名稱邊界不確定（chatName 為 null，例如「N人」欄前面
+  // 還有欄位：可能是未命名群組的成員，也可能是含分隔字串的預覽）或名稱比 title 長 → 不 Invoke、不切換畫面。
+  static void RequireOpenableCandidate(string name, string title, Profile profile, int itemCount) {
+    ChatItemInfo candidate = ParseChatItem(name, title, profile.Format);
+    if (candidate == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", itemCount);
+    if (candidate.ChatName != title) throw new UiaFailure("uia_candidate_name_mismatch");
   }
 
   sealed class OpenTitle {
