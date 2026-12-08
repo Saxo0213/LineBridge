@@ -140,28 +140,23 @@ export function listAsarHeader(head: Uint8Array): string[] {
 }
 
 /**
- * 在 zip 檔尾找 End of Central Directory（EOCD）。`tail` 是檔案最後一段，`tailOffset` 是它在檔案中的位置。
- * 從後往前找簽章 `PK\x05\x06`，候選要同時符合：
- * - 「固定 22 bytes ＋ 註解長度」剛好到檔尾；
- * - 只有一個磁碟（兩個磁碟編號都是 0，本磁碟項目數＝總項目數）；
- * - 不是 ZIP64 時，中央目錄緊接在 EOCD 前面（中央目錄位置＋大小＝EOCD 的位置）。ZIP64 時由呼叫端再驗證 locator 與 record。
- * 註解裡出現同樣的簽章或假的 EOCD 時不會誤認。找不到時拋出 `package_zip_invalid`。回傳在 tail 中的位置。
+ * zip 檔尾裡所有可能的 End of Central Directory（EOCD）位置，由前到後（在 tail 中的位置）。
+ * 候選：簽章 `PK\x05\x06`、「固定 22 bytes ＋ 註解長度」剛好到檔尾、只有一個磁碟（兩個磁碟編號都是 0，本磁碟項目數＝總項目數）。
+ * 註解裡可以放一份看起來完整的假 EOCD，所以這裡不選；呼叫端由前到後逐一完整解析中央目錄，取第一個解析成功的
+ * （真的 EOCD 一定在註解之前，假的只能在註解裡、位置比較後面）。一個都沒有時拋出 `package_zip_invalid`。
  */
-export function findEndOfCentralDirectory(tail: Uint8Array, tailOffset: number): number {
+export function endOfCentralDirectoryCandidates(tail: Uint8Array): number[] {
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
-  for (let at = tail.byteLength - 22; at >= 0; at -= 1) {
+  const found: number[] = [];
+  for (let at = 0; at + 22 <= tail.byteLength; at += 1) {
     if (view.getUint32(at, true) !== 0x06054b50) continue;
     if (at + 22 + view.getUint16(at + 20, true) !== tail.byteLength) continue;
     if (view.getUint16(at + 4, true) !== 0 || view.getUint16(at + 6, true) !== 0) continue;
-    const entriesOnDisk = view.getUint16(at + 8, true);
-    const entries = view.getUint16(at + 10, true);
-    if (entriesOnDisk !== entries) continue;
-    const dirSize = view.getUint32(at + 12, true);
-    const dirOffset = view.getUint32(at + 16, true);
-    const zip64 = entries === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff;
-    if (zip64 || dirOffset + dirSize === tailOffset + at) return at;
+    if (view.getUint16(at + 8, true) !== view.getUint16(at + 10, true)) continue;
+    found.push(at);
   }
-  throw new Error('package_zip_invalid');
+  if (found.length === 0) throw new Error('package_zip_invalid');
+  return found;
 }
 
 /** asar 檔頭需要讀的長度：offset 4 的 uint32 LE 是檔頭 pickle 的大小，加上前 8 bytes。 */

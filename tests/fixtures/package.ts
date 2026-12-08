@@ -120,8 +120,8 @@ export const BAD_ASAR_HEADERS: readonly [string, Uint8Array][] = [
 ];
 export const EXPECTED_ASAR_INVALID = { ok: false, code: 'package_asar_invalid' } as const;
 
-/** 檔案中 tail 開始的位置（假的 zip：前面有 1000 bytes 的檔案資料）。 */
-export const FAKE_TAIL_OFFSET = 1000;
+/** 假的 zip 中 tail 開始的位置（前面有 1000 bytes 的檔案資料；只用來組 EOCD 的中央目錄位置）。 */
+const FAKE_TAIL_OFFSET = 1000;
 /** 中央目錄的假大小：tail 的前 10 bytes 是中央目錄的最後一段，EOCD 在 tail 的第 10 byte。 */
 const FAKE_DIR_SIZE = 100;
 
@@ -152,12 +152,20 @@ function fakeZip64Tail(): Uint8Array {
   view.setUint32(26, 0xffffffff, true);
   return tail;
 }
+/** 兩個磁碟的 EOCD（磁碟編號不是 0）：不支援，不算候選。 */
+function fakeMultiDiskTail(): Uint8Array {
+  const tail = fakeZipTail(new Uint8Array(0));
+  new DataView(tail.buffer).setUint16(14, 1, true);
+  return tail;
+}
+/** 候選由前到後；註解裡的假 EOCD 也列出（排在真的後面），由呼叫端解析中央目錄決定。 */
 export const FAKE_ZIP_TAIL_CASES: readonly [string, Uint8Array, unknown][] = [
-  ['no comment', fakeZipTail(new Uint8Array(0)), { ok: true, value: 10 }],
-  ['a comment holding a whole fake EOCD', fakeZipTail(FAKE_TRICKY_COMMENT), { ok: true, value: 10 }],
-  ['ZIP64 sentinels', fakeZip64Tail(), { ok: true, value: 10 }],
-  ['a central directory that does not end at the EOCD', fakeZipTail(new Uint8Array(0), { dirOffset: 0 }),
-    { ok: false, code: 'package_zip_invalid' }],
+  ['no comment', fakeZipTail(new Uint8Array(0)), { ok: true, value: [10] }],
+  ['a comment holding a whole fake EOCD', fakeZipTail(FAKE_TRICKY_COMMENT), { ok: true, value: [10, 32] }],
+  ['ZIP64 sentinels', fakeZip64Tail(), { ok: true, value: [10] }],
+  ['a central directory position that does not match (still a candidate)', fakeZipTail(new Uint8Array(0), { dirOffset: 0 }),
+    { ok: true, value: [10] }],
+  ['a multi-disk EOCD', fakeMultiDiskTail(), { ok: false, code: 'package_zip_invalid' }],
   ['no EOCD', new Uint8Array(40), { ok: false, code: 'package_zip_invalid' }],
   ['a comment length past the end', (() => { const t = fakeZipTail(new Uint8Array(0)); new DataView(t.buffer).setUint16(30, 5, true); return t; })(),
     { ok: false, code: 'package_zip_invalid' }],

@@ -5,7 +5,7 @@
 import { open, readFile, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
-import { asarHeaderSize, checkPackage, findEndOfCentralDirectory, listAsarHeader } from './package-rules.ts';
+import { asarHeaderSize, checkPackage, endOfCentralDirectoryCandidates, listAsarHeader } from './package-rules.ts';
 
 interface ZipEntry { name: string; method: number; compressedSize: number; size: number; localOffset: number }
 
@@ -27,23 +27,39 @@ async function readExactly(handle: FileHandle, length: number, position: number)
   return out;
 }
 
+/**
+ * 讀中央目錄：EOCD 候選由前到後逐一完整解析，取第一個成功的（註解裡的假 EOCD 位置一定比真的後面）。
+ * 全部失敗時回 `package_zip_invalid`。
+ */
 async function readZipDirectory(handle: FileHandle): Promise<ZipEntry[]> {
   const { size } = await handle.stat();
   if (size < 22) throw invalidZip();
   const tailLength = Math.min(size, 22 + 65_535);
   const tailOffset = size - tailLength;
   const tail = await readExactly(handle, tailLength, tailOffset);
-  const eocd = findEndOfCentralDirectory(tail, tailOffset);
+  for (const eocd of endOfCentralDirectoryCandidates(tail)) {
+    try {
+      return await readDirectoryAt(handle, tail, tailOffset, eocd);
+    } catch (err) {
+      if (!(err instanceof Error) || err.message !== 'package_zip_invalid') throw err;
+    }
+  }
+  throw invalidZip();
+}
+
+async function readDirectoryAt(handle: FileHandle, tail: Buffer, tailOffset: number, eocd: number): Promise<ZipEntry[]> {
+  const eocdAt = tailOffset + eocd;
   let count = tail.readUInt16LE(eocd + 10);
   let dirSize = tail.readUInt32LE(eocd + 12);
   let dirOffset = tail.readUInt32LE(eocd + 16);
-  // ZIP64：數量、中央目錄大小或位置任一個是 sentinel 時，真正的值在 ZIP64 end of central directory。
-  // locator 固定在 EOCD 前 20 bytes；用檔案中的絕對位置另外讀（註解很長時 locator 可能不在 tail 裡）。
-  if (count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff) {
-    const locatorAt = tailOffset + eocd - 20;
-    if (locatorAt < 0) throw invalidZip();
-    const locator = await readExactly(handle, 20, locatorAt);
-    if (locator.readUInt32LE(0) !== 0x07064b50) throw invalidZip();
+  const sentinel = count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff;
+  // ZIP64：EOCD 前 20 bytes 是 ZIP64 locator 時，真正的值在 ZIP64 end of central directory record
+  // （PKWARE APPNOTE 4.3.14～4.3.15；沒有 sentinel 也可能有）。用檔案中的絕對位置讀（註解很長時 locator 可能不在 tail 裡）。
+  // 中央目錄必須在 ZIP64 record（或 EOCD）之前結束。
+  let dirLimit = eocdAt;
+  const locatorAt = eocdAt - 20;
+  const locator = locatorAt >= 0 ? await readExactly(handle, 20, locatorAt) : null;
+  if (locator && locator.readUInt32LE(0) === 0x07064b50) {
     const zip64Offset = Number(locator.readBigUInt64LE(8));
     if (zip64Offset + 56 > locatorAt) throw invalidZip();
     const record = await readExactly(handle, 56, zip64Offset);
@@ -51,8 +67,11 @@ async function readZipDirectory(handle: FileHandle): Promise<ZipEntry[]> {
     count = Number(record.readBigUInt64LE(32));
     dirSize = Number(record.readBigUInt64LE(40));
     dirOffset = Number(record.readBigUInt64LE(48));
+    dirLimit = zip64Offset;
+  } else if (sentinel) {
+    throw invalidZip();
   }
-  if (dirSize > MAX_DIRECTORY_BYTES || dirOffset + dirSize > size || count * 46 > dirSize) throw invalidZip();
+  if (dirSize > MAX_DIRECTORY_BYTES || dirOffset + dirSize > dirLimit || count * 46 > dirSize) throw invalidZip();
   const dir = await readExactly(handle, dirSize, dirOffset);
   const entries: ZipEntry[] = [];
   let at = 0;
@@ -90,10 +109,13 @@ async function readZipDirectory(handle: FileHandle): Promise<ZipEntry[]> {
       }
       extra = fieldEnd;
     }
-    if (localOffset + 30 > size || localOffset + compressedSize > size) throw invalidZip();
+    // 檔案資料都在中央目錄之前。
+    if (localOffset + 30 + compressedSize > dirOffset) throw invalidZip();
     entries.push({ name, method, compressedSize, size: entrySize, localOffset });
     at = extraEnd + commentLength;
   }
+  // 中央目錄的大小要剛好是這些項目。
+  if (at !== dir.length) throw invalidZip();
   return entries;
 }
 
