@@ -155,7 +155,7 @@ describe('send_to_target permission checks (T5.5 驗收)', () => {
     expect(ctx.broker.listPending()).toEqual(EXPECTED_NO_ROWS);
     expect(ctx.logRows()).toEqual(EXPECTED_NO_ROWS);
     ctx.setLevel(c.autoLevel);
-    expect(output(await ctx.call(args(MAX_TEXTS))).isError).toBe(false);
+    expect(output(await ctx.call(args(MAX_TEXTS))).isError).toBe(c.maxTextsIsError);
   });
 
   it('refuses invalid arguments (no items, line breaks, other item types, extra fields)', async () => {

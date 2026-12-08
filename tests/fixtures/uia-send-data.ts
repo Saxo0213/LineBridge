@@ -99,6 +99,8 @@ export const ENTER_MAY_HAVE_SENT_CASES: SendCase[] = [
 ];
 /** LineUia 在送鍵前就拒絕的原因：不可能已送出。 */
 export const ENTER_NOT_SENT_CAUSE = 'uia_send_focus_failed';
+/** 送鍵前失敗時，enterMayHaveSent 的預期結果。 */
+export const EXPECTED_ENTER_NOT_SENT_MAY_HAVE_SENT = false;
 
 // ── 結果檢查 ──
 export const RESULT_BEFORE = { count: 12, last: LAST_B };
@@ -180,3 +182,5 @@ export const FILE_FAILURE_CASES: SendCase[] = [
 ];
 /** 檔案對話框在按「開啟」前就失敗的原因：不可能已送出。 */
 export const FILE_NOT_SENT_CAUSE = 'uia_file_dialog_text_mismatch';
+/** 按「開啟」前失敗時，fileMayHaveSent 的預期結果。 */
+export const EXPECTED_FILE_NOT_SENT_MAY_HAVE_SENT = false;

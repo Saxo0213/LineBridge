@@ -57,6 +57,10 @@ export function fakeInvalidInputError(): McpDomainError {
 export const FAKE_ERROR_DESCRIPTION = 'Fake description for the error code.';
 /** 假的說明表：只有 INVALID_INPUT 有說明，其他代碼沒有。 */
 export const FAKE_DESCRIPTIONS_BY_CODE: Readonly<Record<string, string>> = { INVALID_INPUT: FAKE_ERROR_DESCRIPTION };
+/** 依假的說明表回傳說明的 describeError 替身；表中沒有的代碼回 null（沒有說明）。 */
+export function fakeDescribeError(code: string): string | null {
+  return FAKE_DESCRIPTIONS_BY_CODE[code] ?? null;
+}
 
 type ExpectedHttpResult = { httpStatus: number; body: Record<string, unknown> };
 

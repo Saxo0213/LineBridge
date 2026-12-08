@@ -269,3 +269,7 @@ export const EXPECTED_EMPTY_NAME_COUNT = 0;
 /** 未知 key 的事件沒有依賴的 MID；超過上限的 sticon metadata 沒有範圍。 */
 export const EXPECTED_NO_EVENT_MIDS: readonly string[] = [];
 export const EXPECTED_NO_STICON_RANGES: readonly unknown[] = [];
+/** isRecalledNativeEnvelope：UNSENT 為字串 "true" 算已收回；UNSENT false 與 DPAPI 保護的 envelope 不算。 */
+export const EXPECTED_UNSENT_STRING_RECALLED = true;
+export const EXPECTED_UNSENT_FALSE_RECALLED = false;
+export const EXPECTED_DPAPI_RECALLED = false;

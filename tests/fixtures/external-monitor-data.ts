@@ -315,3 +315,6 @@ export const dpapiReplaceCase = {
   plain: { batchId: 'batch-2', observation: plainRow },
   protectedEncoding: 'dpapi',
 };
+
+/** raw.recall.recalledAt 與 raw.sourceDeleted.detectedAt 是可解析的時間字串。 */
+export const EXPECTED_TIMESTAMP_PARSEABLE = true;

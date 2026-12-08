@@ -172,3 +172,7 @@ export const EXPECTED_MCP_PREVIEW_FAILED = { ok: false, code: 'dashboard_mcp_con
 export const EXPECTED_MCP_APPLY_FAILED = { ok: false, code: 'dashboard_mcp_config_failed', cause: 'client_config_write_failed:EACCES' };
 export const EXPECTED_MCP_ERRORS: readonly unknown[] = [['dashboard_mcp_config_failed', 'client_config_not_installed'],
   ['dashboard_mcp_config_failed', 'client_config_write_failed:EACCES']];
+/** 清除要求用過或被拒後，要求檔不存在。 */
+export const EXPECTED_CLEAR_REQUEST_FILE_EXISTS = false;
+/** 沒有清除時，資料庫檔仍在。 */
+export const EXPECTED_DB_FILE_KEPT = true;

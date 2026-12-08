@@ -113,6 +113,7 @@ export const PAGING_CASE = {
   firstIds: ['m-g6', 'm-g5', 'm-g4', 'm-g3'],
   firstPageWithoutCursor: { returned: 4, limit: 4, hasMore: true },
   secondIds: ['m-g2', 'm-g1'],
+  secondHasMore: false,
   otherChatArgs: { chatId: FAKE_DIRECT_CHAT },
 };
 
@@ -121,6 +122,8 @@ export const CROSS_CHAT_CASE = {
   bySenderArgs: { senderId: FAKE_SENDER },
   bySenderIds: ['m-g6', 'm-g3', 'm-g1'],
   byTitleArgs: { conversationTitle: 'fake' },
+  /** 依標題查到的訊息中屬於 hidden 聊天室的 id：沒有。 */
+  expectedHiddenIdsByTitle: [] as string[],
   hiddenChatArgs: { chatId: FAKE_HIDDEN_CHAT },
   expectedHiddenChatOutput: {
     toolName: 'query_target_messages', messages: [], hasMore: false, nextCursor: null,

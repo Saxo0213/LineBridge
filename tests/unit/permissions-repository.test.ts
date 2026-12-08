@@ -10,6 +10,8 @@ import {
   EXPECTED_DEFAULT_LEVEL, EXPECTED_DIRECT_LEVEL, EXPECTED_NO_PERMISSION_ROWS, EXPECTED_GROUP_LEVEL, EXPECTED_INVALID_LEVEL_ERROR, EXPECTED_PERMISSION_ROWS,
   EXPECTED_SEND_STOPPED_OFF, EXPECTED_SEND_STOPPED_ON, FAKE_GARBAGE_SEND_STOPPED_INSERT, FAKE_INVALID_LEVEL, FAKE_INVALID_LEVEL_INSERT,
   FAKE_LEVEL_WRITES, FAKE_OTHER_TYPE_SAME_ID, FAKE_SEND_STOPPED_OFF, FAKE_SEND_STOPPED_ON, SELECT_SEND_STOPPED,
+  EXPECTED_SEND_STOPPED_AFTER_OFF, EXPECTED_SEND_STOPPED_AFTER_ON, EXPECTED_SEND_STOPPED_DEFAULT, EXPECTED_SEND_STOPPED_FOR_GARBAGE,
+  EXPECTED_UPDATED_AT_VALID,
 } from '../fixtures/permissions-repository-data.ts';
 
 function setup() {
@@ -35,7 +37,7 @@ describe('PermissionRepository', () => {
     expect(permissions.getLevel(FAKE_OTHER_TYPE_SAME_ID.chatType, FAKE_OTHER_TYPE_SAME_ID.chatId)).toBeNull();
     const rows = permissions.listPermissions();
     expect(rows.map(({ chatType, chatId, level }) => ({ chatType, chatId, level }))).toEqual(EXPECTED_PERMISSION_ROWS);
-    expect(rows.every((row) => Number.isSafeInteger(row.updatedAt) && row.updatedAt > 0)).toBe(true);
+    expect(rows.every((row) => Number.isSafeInteger(row.updatedAt) && row.updatedAt > 0)).toBe(EXPECTED_UPDATED_AT_VALID);
   });
 
   it('rejects an invalid level and leaves the table unchanged', () => {
@@ -48,22 +50,22 @@ describe('PermissionRepository', () => {
 
 describe('SettingsRepository send-stop switch', () => {
   it('is off when nothing is stored', () => {
-    expect(setup().settings.isSendStopped()).toBe(false);
+    expect(setup().settings.isSendStopped()).toBe(EXPECTED_SEND_STOPPED_DEFAULT);
   });
 
   it('round-trips on and off', () => {
     const { db, settings } = setup();
     settings.setSendStopped(FAKE_SEND_STOPPED_ON);
-    expect(settings.isSendStopped()).toBe(true);
+    expect(settings.isSendStopped()).toBe(EXPECTED_SEND_STOPPED_AFTER_ON);
     expect(db.prepare(SELECT_SEND_STOPPED).get()).toEqual(EXPECTED_SEND_STOPPED_ON);
     settings.setSendStopped(FAKE_SEND_STOPPED_OFF);
-    expect(settings.isSendStopped()).toBe(false);
+    expect(settings.isSendStopped()).toBe(EXPECTED_SEND_STOPPED_AFTER_OFF);
     expect(db.prepare(SELECT_SEND_STOPPED).get()).toEqual(EXPECTED_SEND_STOPPED_OFF);
   });
 
   it('treats an unrecognized stored value as on', () => {
     const { db, settings } = setup();
     db.prepare(FAKE_GARBAGE_SEND_STOPPED_INSERT).run();
-    expect(settings.isSendStopped()).toBe(true);
+    expect(settings.isSendStopped()).toBe(EXPECTED_SEND_STOPPED_FOR_GARBAGE);
   });
 });

@@ -72,3 +72,6 @@ export const EXPECTED_NO_PENDING: readonly unknown[] = [];
 export const EXPECTED_NO_CREATED_EVENTS: readonly unknown[] = [];
 /** items_json 不是 JSON 的列（寫入要被拒絕）。 */
 export const FAKE_REPO_BAD_JSON_ENTRY = { id: 'p2', chatType: 'direct', chatId: 'c1', itemsJson: 'not json', requestedAt: 1 } as const;
+/** decide 的預期回傳：第一次從 pending 改成功，第二次已不是 pending、不改。 */
+export const EXPECTED_FIRST_DECIDE_CHANGED = true;
+export const EXPECTED_SECOND_DECIDE_CHANGED = false;

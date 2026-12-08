@@ -54,6 +54,8 @@ import {
   STATE_FAILURE_CASES,
   STATE_OK_ENTRY,
   STATE_OK_EXPECTED,
+  EXPECTED_ENTER_NOT_SENT_MAY_HAVE_SENT,
+  EXPECTED_FILE_NOT_SENT_MAY_HAVE_SENT,
   type SendTableEntry,
 } from '../fixtures/uia-send-data.ts';
 
@@ -129,7 +131,7 @@ describe('send action (Enter)', () => {
     for (const { response, expected } of ENTER_MAY_HAVE_SENT_CASES) {
       expect(await action(response).pressEnter(SEND_NAME, SEND_TEXT, signal)).toEqual(expected);
     }
-    expect(enterMayHaveSent(ENTER_NOT_SENT_CAUSE)).toBe(false);
+    expect(enterMayHaveSent(ENTER_NOT_SENT_CAUSE)).toBe(EXPECTED_ENTER_NOT_SENT_MAY_HAVE_SENT);
   });
 });
 
@@ -185,6 +187,6 @@ describe('file dialog (T6.3)', () => {
     for (const { response, expected } of FILE_FAILURE_CASES) {
       expect(await sender(response).sendFile(SEND_NAME, SEND_FILE_PATH, signal)).toEqual(expected);
     }
-    expect(fileMayHaveSent(FILE_NOT_SENT_CAUSE)).toBe(false);
+    expect(fileMayHaveSent(FILE_NOT_SENT_CAUSE)).toBe(EXPECTED_FILE_NOT_SENT_MAY_HAVE_SENT);
   });
 });

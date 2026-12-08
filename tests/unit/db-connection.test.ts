@@ -8,7 +8,7 @@ import type { DatabaseSync } from '../../src/main/db/sqlite.ts';
 import {
   BROKEN_MIGRATION_EXPECTED, BROKEN_MIGRATIONS, COMMIT_CASE, DEFER_FOREIGN_KEYS_OPTIONS, DEFER_COMMIT_VIOLATION_CASE, DEFER_FOREIGN_KEYS_CASE, EXPECTED_DB_ERRORS,
   LB_LOWER_CASE, MIGRATE_RERUN_CASE, NESTED_TRANSACTION_CASE, OPEN_DATABASE_CASE, PARENT_CHILD_TABLES_SQL, SQL_ERROR_ROLLBACK_CASE,
-  THROW_ROLLBACK_CASE, TOO_NEW_SCHEMA_VERSION, fakeTransactionError, type FakeChildRow,
+  THROW_ROLLBACK_CASE, TOO_NEW_SCHEMA_VERSION, fakeTransactionError, type FakeChildRow, EXPECTED_IN_TRANSACTION_AFTER_ROLLBACK,
 } from '../fixtures/db-connection-data.ts';
 
 const dirs: string[] = [];
@@ -66,7 +66,7 @@ describe('transaction', () => {
     })).toThrow(THROW_ROLLBACK_CASE.errorMessage);
     expect(db.prepare('SELECT id FROM parent').all()).toEqual(THROW_ROLLBACK_CASE.expectedParents);
     expect(db.prepare('SELECT count(*) AS n FROM child').get()).toEqual(THROW_ROLLBACK_CASE.expectedChildCount);
-    expect(db.isTransaction).toBe(false);
+    expect(db.isTransaction).toBe(EXPECTED_IN_TRANSACTION_AFTER_ROLLBACK);
   });
 
   it('SQL 錯誤也會 rollback', () => {
@@ -101,7 +101,7 @@ describe('transaction', () => {
       insertChild(db, DEFER_COMMIT_VIOLATION_CASE.childWithMissingParent);
     }, DEFER_FOREIGN_KEYS_OPTIONS)).toThrow(EXPECTED_DB_ERRORS.foreignKey);
     expect(db.prepare('SELECT count(*) AS n FROM parent').get()).toEqual(DEFER_COMMIT_VIOLATION_CASE.expectedParentCount);
-    expect(db.isTransaction).toBe(false);
+    expect(db.isTransaction).toBe(EXPECTED_IN_TRANSACTION_AFTER_ROLLBACK);
   });
 
   it('巢狀呼叫被拒絕，外層 rollback', () => {

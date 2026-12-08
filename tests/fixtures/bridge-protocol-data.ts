@@ -81,3 +81,6 @@ export const FAKE_CLOSED_WITH_TRAILING = [
 /** closed 之後只有不完整的位元組。 */
 export const FAKE_CLOSED_FRAME = { version: 1, requestId: 'd'.repeat(32), sequence: 1, type: 'closed', sourceAccessed: false };
 export const FAKE_TRAILING_PARTIAL_BYTES = [0, 0];
+/** validateFrameEnvelope：完整的 hello 通過；多了協定外欄位的不通過。 */
+export const EXPECTED_HELLO_ENVELOPE_VALID = true;
+export const EXPECTED_EXTRA_ENVELOPE_VALID = false;

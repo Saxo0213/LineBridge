@@ -10,7 +10,7 @@ import {
   directPollTailCase, dpapiReplaceCase, editCase, editSeed, insertCase, localRowCase, mentionCase, nullTextEditCase,
   pollEditCase, pollForwardCase, recallCase, replayCase, reprojectCase, revisionDedupCase, sourceDeleteCase,
   sourceDeleteLimitCase, tailNoCheckpointCase, tailProvenanceMismatchCase, tailSeed, tailTamperCase, unchangedResendCase,
-  unreadCase,
+  unreadCase, EXPECTED_TIMESTAMP_PARSEABLE,
 } from '../fixtures/external-monitor-data.ts';
 
 function setup() {
@@ -130,7 +130,7 @@ describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
     expect(rawOf(message(db, EM_MESSAGE_1)).native).toEqual(c.observation.nativePayload);
 
     const revisions = db.prepare('SELECT text_content, content, raw, reason FROM message_revisions').all() as Row[];
-    expect(revisions).toEqual([{ ...c.revision, content: before?.content ?? null, raw: before?.raw }]);
+    expect(revisions).toEqual([{ ...c.revision, content: before?.content, raw: before?.raw }]);
     expect(rawOf(revisions[0]).native).toEqual(original.nativePayload);
   });
 
@@ -182,7 +182,7 @@ describe('stageAndProjectBatch：編輯、內容變動、收回', () => {
     const raw = rawOf(row);
     const recall = raw.recall as { original: unknown; recalledAt: string };
     expect(recall.original).toEqual(original.nativePayload);
-    expect(Number.isFinite(Date.parse(recall.recalledAt))).toBe(true);
+    expect(Number.isFinite(Date.parse(recall.recalledAt))).toBe(EXPECTED_TIMESTAMP_PARSEABLE);
     expect(raw.native).toEqual(c.recalled.observation.nativePayload);
     // 〔補強〕收回前的版本也寫入 revision，reason=recall。
     const recallRevision = db.prepare('SELECT text_content, raw, reason FROM message_revisions').all() as Row[];
@@ -310,7 +310,7 @@ describe('commitDirectPoll', () => {
     const deleted = poll(repo, c.batchIds[1], c.cursor, c.cursor, EM_NO_OBSERVATIONS,{ tailObservations: [b], tailWindow: c.deleteWindow });
     expect(deleted.changedMessages).toEqual(c.changedMessages);
     const marked = rawOf(message(db, EM_MESSAGE_1));
-    expect(Number.isFinite(Date.parse((marked.sourceDeleted as { detectedAt: string }).detectedAt))).toBe(true);
+    expect(Number.isFinite(Date.parse((marked.sourceDeleted as { detectedAt: string }).detectedAt))).toBe(EXPECTED_TIMESTAMP_PARSEABLE);
     // 刪除只做標記：原文與 raw.native 都還在。
     expect(message(db, EM_MESSAGE_1)?.text_content).toBe(c.keptText);
     expect(marked.native).toEqual(a.nativePayload);

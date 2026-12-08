@@ -27,7 +27,8 @@ import {
   FAKE_SWEEP_CANDIDATE_NUMBERS, FAKE_SWEEP_CURSOR_INDEX, FAKE_SWEEP_MESSAGE_NUMBERS, FAKE_SWEEP_PAGE_SIZE, FAKE_SWEEP_PAGE_SIZE_ALL,
   FAKE_TEMP_DIR_PREFIX, FAKE_UNKNOWN_SENDER, FAKE_UNSAFE_FILE_NAME, HOUR_MS, SQL_MARK_EXPIRED, SQL_MARK_FAILED, SQL_MARK_READY,
   fakeQueuedImage, fakeSavedImage, EXPECTED_NO_ATTACHMENT_IDS, FAKE_FIRST_PAGE_CURSOR, FAKE_NO_CHANGED_MESSAGES, FAKE_NO_CHECKPOINT,
-  FAKE_NO_CONTENT_INFO, FAKE_PORTABLE_STORE_OPTIONS,
+  FAKE_NO_CONTENT_INFO, FAKE_PORTABLE_STORE_OPTIONS, EXPECTED_IS_PRIMARY_ATTACHMENT_PATH, EXPECTED_RECOVERED_FROM_QUEUED,
+  EXPECTED_RECOVERED_WHEN_READY,
 } from '../fixtures/attachments-data.ts';
 import { FAKE_SOURCE_ID, fakeMessageId } from '../fixtures/external-monitor.ts';
 
@@ -77,7 +78,7 @@ describe('attachment-store 路徑規則（照搬 LINEJS）', () => {
     const location = buildAttachmentLocation({ root: tempDir(), identity: FAKE_DIRECT_IDENTITY,
       occurredAt: FAKE_OCCURRED_AT, originalFileName: FAKE_PHOTO_NAME });
     expect(location.managedRelativePath).toBe(EXPECTED_DIRECT_RELATIVE_PATH);
-    expect(isPrimaryAttachmentRelativePath(location.managedRelativePath)).toBe(true);
+    expect(isPrimaryAttachmentRelativePath(location.managedRelativePath)).toBe(EXPECTED_IS_PRIMARY_ATTACHMENT_PATH);
   });
 
   it('group：第五段是發言人名稱加 id 雜湊，第六段是本機時間加訊息 id', () => {
@@ -88,7 +89,7 @@ describe('attachment-store 路徑規則（照搬 LINEJS）', () => {
     expect(segments.slice(0, EXPECTED_GROUP_PREFIX_SEGMENTS.length)).toEqual(EXPECTED_GROUP_PREFIX_SEGMENTS);
     expect(segments[4]).toBe(EXPECTED_GROUP_SENDER_SEGMENT);
     expect(segments[5]).toMatch(EXPECTED_GROUP_TIME_SEGMENT_PATTERN);
-    expect(isPrimaryAttachmentRelativePath(location.managedRelativePath)).toBe(true);
+    expect(isPrimaryAttachmentRelativePath(location.managedRelativePath)).toBe(EXPECTED_IS_PRIMARY_ATTACHMENT_PATH);
   });
 
   it('檔名清理：保留字元換成底線，危險名稱拒絕', () => {
@@ -142,9 +143,9 @@ describe('AttachmentRepository：狀態寫入', () => {
     const { db, repo } = setup([fakeQueuedImage(Date.now())]);
     const id = attachmentId(db, FAKE_MESSAGE_NUMBER);
     const input = { attachmentId: id, relativePath: FAKE_RECOVERED_RELATIVE_PATH, sha256: FAKE_PNG_SHA256, sizeBytes: FAKE_RECOVERED_SIZE };
-    expect(repo.markAttachmentRecoveredFromLocal(input)).toBe(true);
+    expect(repo.markAttachmentRecoveredFromLocal(input)).toBe(EXPECTED_RECOVERED_FROM_QUEUED);
     expect(attachmentRow(db, id)).toEqual(EXPECTED_RECOVERED_ROW);
-    expect(repo.markAttachmentRecoveredFromLocal({ ...input, relativePath: FAKE_RECOVERED_OTHER_PATH })).toBe(false);
+    expect(repo.markAttachmentRecoveredFromLocal({ ...input, relativePath: FAKE_RECOVERED_OTHER_PATH })).toBe(EXPECTED_RECOVERED_WHEN_READY);
     expect(attachmentRow(db, id).relative_path).toBe(FAKE_RECOVERED_RELATIVE_PATH);
   });
 

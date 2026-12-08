@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createToolRegistry, McpDispatcher, mapErrorToJsonRpc, type McpDispatcherErrorCode, type McpTool,
   type McpToolCallGuard } from '../../src/main/mcp/index.ts';
 import { SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
-import { FAKE_DESCRIPTIONS_BY_CODE, FAKE_DOMAIN_ERROR_TOOL, FAKE_ECHO_TOOL, FAKE_ERROR_DESCRIPTION, FAKE_MCP_CONFIG, FAKE_REFUSING_TOOL,
+import { fakeDescribeError, FAKE_DOMAIN_ERROR_TOOL, FAKE_ECHO_TOOL, FAKE_ERROR_DESCRIPTION, FAKE_MCP_CONFIG, FAKE_REFUSING_TOOL,
   FAKE_SILENT_DESCRIBERS, FAKE_THROWING_TOOL, RPC_BAD_ENVELOPE, RPC_INITIALIZE, RPC_INITIALIZED, RPC_PING, RPC_TOOLS_LIST,
   RPC_UNKNOWN_METHOD, expectedDescribedInvalidInput, expectedInternalError, expectedUndescribedInvalidInput, fakeInvalidInputError,
   rpcToolsCall } from '../fixtures/mcp.ts';
@@ -169,7 +169,7 @@ describe('mapErrorToJsonRpc description (T8.1)', () => {
       config: FAKE_MCP_CONFIG,
       tools: createToolRegistry([FAKE_DOMAIN_ERROR_TOOL]),
       rateLimiter: new SlidingWindowRateLimiter(FAKE_DEFAULT_RATE_LIMIT),
-      describeError: (code) => FAKE_DESCRIPTIONS_BY_CODE[code] ?? null,
+      describeError: fakeDescribeError,
     });
     await d.handleExternalJsonRpc(RPC_INITIALIZE);
     expect(await d.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.domainError, FAKE_EMPTY_ARGS, FAKE_DESCRIBED_REQUEST_ID)))

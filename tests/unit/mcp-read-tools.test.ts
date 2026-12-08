@@ -101,7 +101,7 @@ describe('read tools', () => {
     const output = await call(tools, TOOL_QUERY_MESSAGES, GROUP_QUERY_ARGS);
     expect(McpReadToolOutputUnionSchema.parse(output)).toEqual(output);
     expect(ids(output)).toEqual(GROUP_MESSAGE_IDS_NEWEST_FIRST);
-    expect(output.hasMore).toBe(false);
+    expect(output.hasMore).toBe(EXPECTED_GROUP_PAGE.hasMore);
     expect(output.nextCursor).toBeNull();
     expect(output.page).toEqual(EXPECTED_GROUP_PAGE);
     expect(output.messages).toEqual(expectedMessages(GROUP_MESSAGE_IDS_NEWEST_FIRST));
@@ -122,12 +122,12 @@ describe('read tools', () => {
     const { tools } = setup();
     const first = await call(tools, TOOL_QUERY_MESSAGES, PAGING_CASE.args);
     expect(ids(first)).toEqual(PAGING_CASE.firstIds);
-    expect(first.hasMore).toBe(true);
+    expect(first.hasMore).toBe(PAGING_CASE.firstPageWithoutCursor.hasMore);
     expect(typeof first.nextCursor).toBe(EXPECTED_CURSOR_TYPE);
     expect(first.page).toEqual({ ...PAGING_CASE.firstPageWithoutCursor, nextCursor: first.nextCursor });
     const second = await call(tools, TOOL_QUERY_MESSAGES, { ...PAGING_CASE.args, cursor: first.nextCursor });
     expect(ids(second)).toEqual(PAGING_CASE.secondIds);
-    expect(second.hasMore).toBe(false);
+    expect(second.hasMore).toBe(PAGING_CASE.secondHasMore);
     const other = await errorOf(call(tools, TOOL_QUERY_MESSAGES, { ...PAGING_CASE.otherChatArgs, cursor: first.nextCursor }));
     expect(other).toEqual(EXPECTED_READ_ERRORS.cursorMismatch);
     expect(await errorOf(call(tools, TOOL_QUERY_MESSAGES, EMPTY_TOOL_ARGS))).toEqual(EXPECTED_READ_ERRORS.invalidInput);
@@ -138,7 +138,7 @@ describe('read tools', () => {
     const output = await call(tools, TOOL_QUERY_MESSAGES, CROSS_CHAT_CASE.bySenderArgs);
     expect(ids(output)).toEqual(CROSS_CHAT_CASE.bySenderIds);
     const byTitle = await call(tools, TOOL_QUERY_MESSAGES, CROSS_CHAT_CASE.byTitleArgs);
-    expect(ids(byTitle).some((id) => HIDDEN_MESSAGE_IDS.includes(id))).toBe(false);
+    expect(ids(byTitle).filter((id) => HIDDEN_MESSAGE_IDS.includes(id))).toEqual(CROSS_CHAT_CASE.expectedHiddenIdsByTitle);
     expect(await call(tools, TOOL_QUERY_MESSAGES, CROSS_CHAT_CASE.hiddenChatArgs)).toEqual(CROSS_CHAT_CASE.expectedHiddenChatOutput);
   });
 

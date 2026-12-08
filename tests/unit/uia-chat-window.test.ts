@@ -50,6 +50,7 @@ import {
   RAW_CANDIDATES_INPUT,
   RESPONSE_LINE_CASES,
   WINDOW_NAME,
+  EXPECTED_LINE_UIA_EXE_EXISTS,
   type ContentFinderCase,
   type WindowTable,
 } from '../fixtures/uia-chat-window-data.ts';
@@ -164,7 +165,7 @@ describe('createChatWindowFinder with message content (F3 同名聊天室)', () 
 
 describe('createUiaClient with LineUia.exe --pure', () => {
   it('sends one request line and returns the response', async () => {
-    expect(existsSync(LINE_UIA_EXE)).toBe(true);
+    expect(existsSync(LINE_UIA_EXE)).toBe(EXPECTED_LINE_UIA_EXE_EXISTS);
     const client = createUiaClient({ exePath: LINE_UIA_EXE, whitelistPath: REAL_WHITELIST, extraArgs: PURE_CLIENT_ARGS, timeoutMs: PURE_CLIENT_TIMEOUT_MS });
     for (const { params, expected } of PURE_CLIENT_CASES) {
       expect(await client.request(CHECK_VERSION_COMMAND, params, signal)).toEqual(expected);

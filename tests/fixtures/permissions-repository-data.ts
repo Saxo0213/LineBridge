@@ -37,3 +37,10 @@ export const EXPECTED_SEND_STOPPED_ON = { value: 'true' };
 export const EXPECTED_SEND_STOPPED_OFF = { value: 'false' };
 /** 寫入無法辨識的 send_stopped 值的 SQL。 */
 export const FAKE_GARBAGE_SEND_STOPPED_INSERT = "INSERT INTO settings(key, value) VALUES ('send_stopped', 'garbage')";
+/** isSendStopped 的預期回傳：沒存過時關閉；寫入開／關後讀回相同的值；無法辨識的值當作開啟。 */
+export const EXPECTED_SEND_STOPPED_DEFAULT = false;
+export const EXPECTED_SEND_STOPPED_AFTER_ON = true;
+export const EXPECTED_SEND_STOPPED_AFTER_OFF = false;
+export const EXPECTED_SEND_STOPPED_FOR_GARBAGE = true;
+/** 每一列的 updatedAt 都是正的安全整數。 */
+export const EXPECTED_UPDATED_AT_VALID = true;

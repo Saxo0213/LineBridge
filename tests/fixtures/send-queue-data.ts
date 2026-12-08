@@ -97,3 +97,5 @@ export const fakeSqliteError = () => Object.assign(new Error('SQLITE_FULL: datab
 export const EXPECTED_SQLITE_RESULT = { ok: false, code: 'send_log_write_failed', cause: 'ERR_SQLITE_ERROR' };
 export const fakeUncodedError = () => new Error('disk full');
 export const EXPECTED_UNCODED_RESULT = { ok: false, code: 'send_log_write_failed' };
+/** 寫入 queued 與 sent 兩列都成功（id 由資料庫給，不比對）。 */
+export const EXPECTED_RECORD_OK = true;

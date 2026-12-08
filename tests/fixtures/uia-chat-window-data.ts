@@ -177,3 +177,5 @@ export const MISSING_EXE_PARAMS = { version: MEASURED_VERSION };
 export const MISSING_EXE_EXPECTED = { ok: false, code: 'uia_client_spawn_failed', cause: 'ENOENT' };
 export const ABORTED_PARAMS = {};
 export const ABORTED_EXPECTED = { ok: false, code: 'uia_client_aborted' };
+/** 測試前提：建置好的 LineUia.exe 存在。 */
+export const EXPECTED_LINE_UIA_EXE_EXISTS = true;

@@ -29,6 +29,7 @@ import {
   UNKNOWN_EVENT_LOC_KEY, UNKNOWN_LOC_KEY, UNKNOWN_NATIVE_CONTENT_TYPE, UNSENT_CONTENT, UNSENT_CONTENT_TYPES, UNSENT_FALSE_METADATA,
   UNSENT_STRING_METADATA, UNSENT_TRUE_METADATA, EMPTY_NAME_LOOKUP_MIDS, EXPECTED_EMPTY_NAME_COUNT, EXPECTED_NO_EVENT_MIDS,
   EXPECTED_NO_STICON_RANGES, FAKE_ABSENT_FIELD, FAKE_NULL_CONTENT_TYPE, FAKE_NULL_ENVELOPE, NATIVE_BRIDGE_SOURCE,
+  EXPECTED_DPAPI_RECALLED, EXPECTED_UNSENT_FALSE_RECALLED, EXPECTED_UNSENT_STRING_RECALLED,
 } from '../fixtures/content-bridge-data.ts';
 
 const metadata = (value: Record<string, unknown>) => JSON.stringify(value);
@@ -80,10 +81,10 @@ describe('content bridge rules', () => {
     expect(native({ _contentType: CONTENT_TYPE.audio, _contentMetadata: metadata(UNSENT_STRING_METADATA) })?.content).toEqual(UNSENT_CONTENT);
     expect(live({ contentType: CONTENT_TYPE.audio, contentMetadata: UNSENT_TRUE_METADATA })?.content).toEqual(UNSENT_CONTENT);
     expect(isRecalledNativeEnvelope(plainEnvelope({ _id: FAKE_RECALL_ENVELOPE_ID, _contentMetadata: metadata(UNSENT_STRING_METADATA) })))
-      .toBe(true);
+      .toBe(EXPECTED_UNSENT_STRING_RECALLED);
     expect(isRecalledNativeEnvelope(plainEnvelope({ _id: FAKE_RECALL_ENVELOPE_ID, _contentMetadata: metadata(UNSENT_FALSE_METADATA) })))
-      .toBe(false);
-    expect(isRecalledNativeEnvelope(FAKE_DPAPI_ENVELOPE)).toBe(false);
+      .toBe(EXPECTED_UNSENT_FALSE_RECALLED);
+    expect(isRecalledNativeEnvelope(FAKE_DPAPI_ENVELOPE)).toBe(EXPECTED_DPAPI_RECALLED);
   });
 
   it('通話資訊經過驗證才投影', () => {

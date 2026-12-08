@@ -16,6 +16,7 @@ import {
   FAKE_ABSENT_CODEX_FILE_NAME, FAKE_ABSENT_DIR_NAME, FAKE_ALTERED_SERVER_NAME, FAKE_BRIDGE_PATH_CASES, FAKE_CHANGED_PORT, FAKE_CLAUDE_ENTRY,
   FAKE_CLAUDE_FILE_NAME, FAKE_CLAUDE_THEME_AFTER, FAKE_CLAUDE_THEME_BEFORE, FAKE_CODEX_DIR_NAME, FAKE_CODEX_FILE_NAME, FAKE_ELSEWHERE_FILE_NAME,
   FAKE_EMPTY_ENTRY, FAKE_OLD_PORT, FAKE_TEMP_DIR_PREFIX, INVALID_CODE, EXPECTED_EMPTY_DIR_SNAPSHOT, FAKE_STOPPED_PORT,
+  EXPECTED_BACKUP_FILE_EXISTS,
 } from '../fixtures/mcp-client-config-data.ts';
 
 const dirs: string[] = [];
@@ -149,7 +150,7 @@ describe('applyConnect', () => {
     await writeFile(s.claudePath, changed, 'utf8');
     expect(await s.clients.applyConnect(plan)).toEqual(EXPECTED_CHANGED_SINCE_PREVIEW_RESULT);
     expect(await readFile(s.claudePath, 'utf8')).toBe(changed);
-    expect(existsSync(`${s.claudePath}${CLIENT_CONFIG_BACKUP_SUFFIX}`)).toBe(false);
+    expect(existsSync(`${s.claudePath}${CLIENT_CONFIG_BACKUP_SUFFIX}`)).toBe(EXPECTED_BACKUP_FILE_EXISTS);
   });
 
   it('writes nothing when a missing file was created after the preview', async () => {

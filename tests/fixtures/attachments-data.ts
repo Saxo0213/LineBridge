@@ -135,3 +135,8 @@ export const FAKE_NO_CHANGED_MESSAGES: readonly { chatType: string; chatId: stri
 export const EXPECTED_NO_ATTACHMENT_IDS: readonly string[] = [];
 /** Vitest 在 Windows 上改用可攜路徑寫入（不經 native broker）。 */
 export const FAKE_PORTABLE_STORE_OPTIONS = { unsafeAllowPortableFilesystemOnWindowsForTests: true } as const;
+/** direct 與 group 的受管路徑都是主要附件路徑。 */
+export const EXPECTED_IS_PRIMARY_ATTACHMENT_PATH = true;
+/** markAttachmentRecoveredFromLocal：queued 時改成功，已 ready 時不再改。 */
+export const EXPECTED_RECOVERED_FROM_QUEUED = true;
+export const EXPECTED_RECOVERED_WHEN_READY = false;

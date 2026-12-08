@@ -104,3 +104,6 @@ export const LB_LOWER_CASE = {
   search: 'école',
   expectedHit: { hit: 1n },
 } as const;
+
+/** rollback 之後連線不再處於 transaction 中。 */
+export const EXPECTED_IN_TRANSACTION_AFTER_ROLLBACK = false;

@@ -323,7 +323,8 @@ export const SEND_CASES = {
   notSendable: {
     options: NO_OPTIONS, level: LEVEL.auto, expected: deniedResponse('permission_chat_type_not_sendable'), logRows: EXPECTED.notSendableLogRows,
   },
-  tooMany: { options: NO_OPTIONS, confirmLevel: LEVEL.confirm, autoLevel: LEVEL.auto, expected: invalidResponse('send_too_many_items') },
+  tooMany: { options: NO_OPTIONS, confirmLevel: LEVEL.confirm, autoLevel: LEVEL.auto, expected: invalidResponse('send_too_many_items'),
+    maxTextsIsError: false },
   invalidInput: { options: NO_OPTIONS, level: LEVEL.auto, expected: invalidResponse('send_invalid_input') },
   autoSent: { options: NO_OPTIONS, level: LEVEL.auto, expected: EXPECTED.autoSent, logRows: EXPECTED.autoSentLogRows },
   unknownSkip: { options: NO_OPTIONS, level: LEVEL.auto, expected: EXPECTED.unknownSkip, logRows: EXPECTED.unknownSkipLogRows },

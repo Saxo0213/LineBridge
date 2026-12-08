@@ -11,7 +11,8 @@ import {
   FAKE_LARGE_IMPORT_PAGE, FAKE_OVERSIZED_HEADER_BYTES, FAKE_QUEUED_FIRST, FAKE_QUEUED_SECOND, FAKE_SEQUENCE_CASES, FAKE_SEQUENCE_REQUEST_ID,
   FAKE_STREAM_ENCODE_LIMIT, FAKE_STREAM_WAIT_MS, FAKE_TRAILING_PARTIAL_BYTES, FAKE_UTF8_FRAME, FRAME_TOO_LARGE, READER_FRAME_QUEUE_FULL,
   READER_TRAILING_BYTES, READER_TRAILING_FRAME, fakeOverLimitHeader, fakeOversizedInitFrame, COALESCED_MODE, EXPECTED_NO_FRAMES,
-  FAKE_NO_ALLOWED_KEYS, FRAGMENTED_MODE, FRAME_HEADER_BYTES, FRAME_LENGTH_OFFSET,
+  FAKE_NO_ALLOWED_KEYS, FRAGMENTED_MODE, FRAME_HEADER_BYTES, FRAME_LENGTH_OFFSET, EXPECTED_EXTRA_ENVELOPE_VALID,
+  EXPECTED_HELLO_ENVELOPE_VALID,
 } from '../fixtures/bridge-protocol-data.ts';
 
 const deadline = () => Date.now() + FAKE_STREAM_WAIT_MS;
@@ -25,15 +26,15 @@ describe('JS external reader private protocol', () => {
     expect(decoder.push(bytes.subarray(first, second))).toEqual(EXPECTED_NO_FRAMES);
     const decoded = decoder.push(bytes.subarray(second));
     expect(decoded).toEqual([FAKE_HELLO_FRAME]);
-    expect(validateFrameEnvelope(decoded[0], FAKE_HELLO_ENVELOPE_OPTIONS)).toBe(true);
-    expect(validateFrameEnvelope(FAKE_HELLO_WITH_EXTRA, FAKE_HELLO_ENVELOPE_OPTIONS)).toBe(false);
+    expect(validateFrameEnvelope(decoded[0], FAKE_HELLO_ENVELOPE_OPTIONS)).toBe(EXPECTED_HELLO_ENVELOPE_VALID);
+    expect(validateFrameEnvelope(FAKE_HELLO_WITH_EXTRA, FAKE_HELLO_ENVELOPE_OPTIONS)).toBe(EXPECTED_EXTRA_ENVELOPE_VALID);
   });
 
   it('encodes a 4-byte big-endian length prefix followed by UTF-8 JSON', () => {
     const bytes = encodeFrame(FAKE_UTF8_FRAME, FRAME_LIMITS.controlBytes);
     const body = Buffer.from(JSON.stringify(FAKE_UTF8_FRAME), 'utf8');
     expect(bytes.readUInt32BE(FRAME_LENGTH_OFFSET)).toBe(body.byteLength);
-    expect(bytes.subarray(FRAME_HEADER_BYTES).equals(body)).toBe(true);
+    expect(bytes.subarray(FRAME_HEADER_BYTES)).toEqual(body);
   });
 
   it('refuses to encode a frame over its size limit', () => {

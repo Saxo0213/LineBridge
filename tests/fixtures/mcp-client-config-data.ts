@@ -39,6 +39,8 @@ export const CODEX_CLIENT = 'codex' as const;
 export const EXPECTED_CLAUDE_APPLY_OK = { ok: true, client: CLAUDE_CLIENT } as const;
 export const EXPECTED_CODEX_APPLY_OK = { ok: true, client: CODEX_CLIENT } as const;
 export const EXPECTED_NO_BACKUP = { backupPath: null } as const;
+/** 預覽後檔案被改過時不寫入，也不產生備份檔。 */
+export const EXPECTED_BACKUP_FILE_EXISTS = false;
 
 /** Claude 設定裡 linebridge 的項目。 */
 export const FAKE_CLAUDE_ENTRY = { command: FAKE_NODE_COMMAND, args: [FAKE_BRIDGE_PATH], env: { LINEBRIDGE_MCP_URL: FAKE_MCP_URL } };

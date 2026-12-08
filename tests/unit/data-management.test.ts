@@ -20,7 +20,8 @@ import { FAKE_INITIAL_SETTINGS, EXPECTED_LOCALE_INVALID, EXPECTED_LOCALE_OK, EXP
   FAKE_IPC_CLEAR_ITEMS, FAKE_LOCAL_APP_DATA, FAKE_MCP_APPLY_WRITE_FAILED, FAKE_MCP_PREVIEW_NOT_INSTALLED, FAKE_NEW_TOKEN,
   FAKE_OLD_RELAUNCH_ARGS, FAKE_OPEN_FOLDER_ERROR, FAKE_OPEN_FOLDER_OK, FAKE_OTHER_DIR_CLEAR_INPUT, FAKE_OTHER_TOKEN_ARGV,
   fakeInitialDisk, fakeMcpClients, type FakeDataDisk, EXPECTED_ELECTRON_DIR_AFTER_CLEAR, FAKE_CLEAR_REQUESTED, FAKE_NO_DEP_OVERRIDES,
-  FAKE_NO_MCP_CLIENTS_OVERRIDES, FAKE_TEMP_DIR_PREFIX, MCP_PREVIEW_KIND } from '../fixtures/data-management.ts';
+  FAKE_NO_MCP_CLIENTS_OVERRIDES, FAKE_TEMP_DIR_PREFIX, MCP_PREVIEW_KIND, EXPECTED_CLEAR_REQUEST_FILE_EXISTS,
+  EXPECTED_DB_FILE_KEPT } from '../fixtures/data-management.ts';
 import { fakeCodedError } from '../fixtures/errors.ts';
 
 let root: string | null = null;
@@ -48,7 +49,7 @@ describe('clear data request', () => {
     expect(consumeClearDataRequest(paths, argv)).toEqual(EXPECTED_CLEAR_CLEARED);
     expect(readdirSync(paths.dataDir)).toEqual(EXPECTED_DATA_DIR_AFTER_CLEAR);
     expect(readdirSync(paths.electronDir)).toEqual(EXPECTED_ELECTRON_DIR_AFTER_CLEAR);
-    expect(existsSync(paths.clearRequestFile)).toBe(false);
+    expect(existsSync(paths.clearRequestFile)).toBe(EXPECTED_CLEAR_REQUEST_FILE_EXISTS);
     expect(consumeClearDataRequest(paths, argv)).toEqual(EXPECTED_CLEAR_REQUEST_MISSING);
   });
 
@@ -57,21 +58,21 @@ describe('clear data request', () => {
     writeClearDataRequest(paths);
     expect(consumeClearDataRequest(paths, FAKE_OTHER_TOKEN_ARGV)).toEqual(EXPECTED_CLEAR_TOKEN_MISMATCH);
     expect(readFileSync(join(paths.dataDir, FAKE_DB_FILE_NAME), 'utf8')).toBe(FAKE_DATA_FILES[FAKE_DB_FILE_NAME]);
-    expect(existsSync(paths.clearRequestFile)).toBe(false);
+    expect(existsSync(paths.clearRequestFile)).toBe(EXPECTED_CLEAR_REQUEST_FILE_EXISTS);
   });
 
   it('does nothing without the argument, and keeps the data without a request file', () => {
     const paths = setupDataDir();
     expect(consumeClearDataRequest(paths, FAKE_ARGV_WITHOUT_CLEAR)).toEqual(EXPECTED_CLEAR_NONE);
     expect(consumeClearDataRequest(paths, FAKE_OTHER_TOKEN_ARGV)).toEqual(EXPECTED_CLEAR_REQUEST_MISSING);
-    expect(existsSync(join(paths.dataDir, FAKE_DB_FILE_NAME))).toBe(true);
+    expect(existsSync(join(paths.dataDir, FAKE_DB_FILE_NAME))).toBe(EXPECTED_DB_FILE_KEPT);
   });
 
   it('keeps the data and reports the lower code when the request file cannot be read', () => {
     const paths = setupDataDir();
     mkdirSync(paths.clearRequestFile);
     expect(consumeClearDataRequest(paths, FAKE_OTHER_TOKEN_ARGV)).toEqual(EXPECTED_CLEAR_REQUEST_UNREADABLE);
-    expect(existsSync(join(paths.dataDir, FAKE_DB_FILE_NAME))).toBe(true);
+    expect(existsSync(join(paths.dataDir, FAKE_DB_FILE_NAME))).toBe(EXPECTED_DB_FILE_KEPT);
   });
 
   it('replaces an old clear argument when relaunching again', () => {
