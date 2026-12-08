@@ -63,16 +63,12 @@ interface SetupOptions {
   levelDuringQueue?: 'read' | 'confirm' | 'auto';
   /** 參數檢查之後（等待核准期間）DB 的聊天室名稱變了：之後的預期內容查詢回 null。 */
   titleChangedAfterPrecheck?: boolean;
-  /** 送出後，DB 在第幾次查詢時才同步到 LINE 畫面（預設 1：第一次查就同步；Infinity：一直沒同步）。 */
-  syncAfterLookups?: number;
+  /** 有同名聊天室：找聊天室窗回 contentVerified = true（用訊息內容確認過）。 */
+  sameName?: boolean;
 }
 
-/**
- * 假的預期內容：DB 裡最新一則的文字。假的 LINE 畫面最新一則一開始和 DB 相同，送出後換成剛送出的文字；DB 在
- * syncAfterLookups 次查詢後才同步（T5.5 實機：同一批的第 2 則送出前，剛送出的那則還不在 DB）。找聊天室窗只在兩者相同時成功。
- */
-interface FakeExpectation { latest: string }
-const DB_LATEST = 'Fake DB latest';
+/** 假的預期內容（送出工具不看內容，原樣交給找聊天室窗）。 */
+interface FakeExpectation { title: string }
 const LOG_FAILURE = { ok: false, code: 'send_log_write_failed', cause: 'ERR_SQLITE_ERROR' };
 
 function setup(options: SetupOptions = {}) {
@@ -93,31 +89,17 @@ function setup(options: SetupOptions = {}) {
   };
   const broker = createApprovalBroker({ store: pending, config: { timeoutMs: 600_000 }, setTimer: () => 0, clearTimer: () => undefined });
   const matchTitle = options.matchTitle ?? TITLE;
-  let lineLatest = DB_LATEST;
-  let dbLatest = DB_LATEST;
   let lookups = 0;
-  let lookupsSinceSend = 0;
   const tool = createSendToTargetTool<FakeExpectation>({
     ...fakePorts,
-    checkResult: async (title, text, before, abort) => {
-      const checked = await fakePorts.checkResult(title, text, before, abort);
-      if (checked.ok && checked.result === 'sent') { lineLatest = text; lookupsSinceSend = 0; }
-      return checked;
-    },
     expectations: (title) => {
       lookups += 1;
-      lookupsSinceSend += 1;
       if (title !== matchTitle || (options.titleChangedAfterPrecheck && lookups > 1)) return null;
-      if (lookupsSinceSend >= (options.syncAfterLookups ?? 1)) dbLatest = lineLatest;
-      return { latest: dbLatest };
+      return { title };
     },
-    findWindow: (_title, _abort, expectation) => {
-      if (options.windowFailure) return Promise.resolve({ ok: false, ...options.windowFailure });
-      return Promise.resolve(expectation.latest === lineLatest ? { ok: true } : { ok: false, code: 'chat_window_content_mismatch' });
-    },
-    synced: (expectation, text) => expectation.latest === text,
-    syncWait: { timeoutMs: 2_000, pollMs: 500 },
-    delay: () => Promise.resolve(),
+    findWindow: () => Promise.resolve(options.windowFailure
+      ? { ok: false, ...options.windowFailure }
+      : { ok: true, contentVerified: options.sameName === true }),
     checkState: () => {
       if (options.levelDuringQueue) permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, options.levelDuringQueue);
       return Promise.resolve({ ok: true });
@@ -285,21 +267,33 @@ describe('send_to_target results and send_log', () => {
     expect(ctx.logRows()).toEqual([['Fake sent 1', 'queued', null]]);
   });
 
-  it('waits for the DB to have the item just sent before the next item of a batch (T5.5 實機 B)', async () => {
-    // 送出後第 3 次查詢 DB 才同步（上限 2 秒 / 0.5 秒 = 最多 5 次查詢）。
-    const ctx = setup({ syncAfterLookups: 3 });
+  it('sends one item only when the chat has same-name chats, and marks the rest send_same_name_single_item', async () => {
+    const ctx = setup({ sameName: true });
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
-    expect(output(await ctx.call(args(['Fake sent 1', 'Fake sent 2', 'Fake sent 1']))).structuredContent)
-      .toEqual({ results: [{ index: 0, state: 'sent' }, { index: 1, state: 'sent' }, { index: 2, state: 'sent' }] });
+    expect(output(await ctx.call(args(['Fake sent 1', 'Fake sent 2', 'Fake sent 1']))).structuredContent).toEqual({ error: {
+      code: 'send_incomplete', results: [
+        { index: 0, state: 'sent' },
+        { index: 1, state: 'skipped', code: 'send_same_name_single_item' },
+        { index: 2, state: 'skipped', code: 'send_same_name_single_item' },
+      ] } });
+    expect(ctx.logRows().slice(3)).toEqual([
+      ['Fake sent 1', 'sent', null], ['Fake sent 2', 'skipped', 'send_same_name_single_item'], ['Fake sent 1', 'skipped', 'send_same_name_single_item'],
+    ]);
   });
 
-  it('refuses the next item when the DB never gets the item just sent (no guessing on an old snapshot)', async () => {
-    const ctx = setup({ syncAfterLookups: Infinity });
+  it('uses the usual skip code when the same-name item itself was not sent', async () => {
+    const ctx = setup({ sameName: true });
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
-    expect(output(await ctx.call(args(['Fake sent 1', 'Fake sent 2']))).structuredContent).toEqual({ error: { code: 'send_incomplete', results: [
-      { index: 0, state: 'sent' },
-      { index: 1, state: 'failed', code: 'chat_window_content_mismatch' },
+    expect(output(await ctx.call(args(['Fake unknown', 'Fake sent 1']))).structuredContent).toEqual({ error: { code: 'send_incomplete', results: [
+      { index: 0, state: 'unknown', code: 'send_result_unknown' },
+      { index: 1, state: 'skipped', code: 'send_queue_skipped' },
     ] } });
+  });
+
+  it('sends one item normally when the chat has same-name chats', async () => {
+    const ctx = setup({ sameName: true });
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    expect(output(await ctx.call(args(['Fake sent 1']))).structuredContent).toEqual({ results: [{ index: 0, state: 'sent' }] });
   });
 
   it('logs each item as failed when the chat name changed while waiting, and reports a failed write', async () => {

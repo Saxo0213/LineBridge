@@ -21,10 +21,11 @@ import { McpDomainError, type McpTool } from '../contracts.js';
  * - `send_incomplete`：有項目不是 sent（回傳每一項的狀態與代碼）。
  * - 紀錄元件的 `send_log_write_failed` 原樣回傳：queued 寫不進去時一項都不送；結果寫不進去時附上每一項的實際結果。
  * 每一項的代碼：下層元件的代碼（permission_*、chat_window_*、state_check_*、send_action_*、result_check_*），或
- * `send_queue_skipped`（前一項不是 sent，或連線中斷）、`send_result_failed`、`send_result_unknown`（結果檢查的判斷）。
+ * `send_queue_skipped`（前一項不是 sent，或連線中斷）、`send_result_failed`、`send_result_unknown`（結果檢查的判斷）、
+ * `send_same_name_single_item`（有同名聊天室時一次只送一項：前面那一項已經送出，這一項沒有送，要再呼叫一次）。
  */
 export const SEND_TO_TARGET_ERROR_CODES = ['send_invalid_input', 'send_too_many_items', 'send_target_mismatch', 'send_incomplete'] as const;
-export const SEND_ITEM_CODES = ['send_queue_skipped', 'send_result_failed', 'send_result_unknown'] as const;
+export const SEND_ITEM_CODES = ['send_queue_skipped', 'send_result_failed', 'send_result_unknown', 'send_same_name_single_item'] as const;
 
 /** 一次最多 10 項（F4〈送出規則〉）。 */
 export const SEND_MAX_ITEMS = 10;
@@ -61,7 +62,7 @@ export function parseSendToTargetArgs(args: Record<string, unknown>): ParsedSend
 export const SEND_TO_TARGET_DEFINITION = {
   name: 'send_to_target',
   description:
-    'Sends text messages from the official LINE app on this computer to one chat, as the user. Give `title` (the exact chat name, `conversationTitle` from `list_targets`), and that row\'s `chatType` and `chatId`, and 1 to 10 `items` of `{ "type": "text", "text": "..." }` (one line each, no line breaks). The app checks the chat permission first: `read` chats are refused, `confirm` chats wait until the user approves on the LineBridge dashboard (up to 600 seconds), `auto` chats send at once. Items go out in order with a 1 to 5 second gap; the app opens the chat itself (as `find_chat_window` does) before each item. Each result is `sent`, `failed`, `unknown` or `skipped`; after a `failed` or `unknown` item the rest are `skipped`. Never resend an `unknown` item without asking the user: it may have gone out. LINE comes to the front while this runs.',
+    'Sends text messages from the official LINE app on this computer to one chat, as the user. Give `title` (the exact chat name, `conversationTitle` from `list_targets`), and that row\'s `chatType` and `chatId`, and 1 to 10 `items` of `{ "type": "text", "text": "..." }` (one line each, no line breaks). The app checks the chat permission first: `read` chats are refused, `confirm` chats wait until the user approves on the LineBridge dashboard (up to 600 seconds), `auto` chats send at once. Items go out in order with a 1 to 5 second gap; the app opens the chat itself (as `find_chat_window` does) before each item. Each result is `sent`, `failed`, `unknown` or `skipped`; after a `failed` or `unknown` item the rest are `skipped`. When other chats have the same name, only one item goes out per call: the rest are `skipped` with code `send_same_name_single_item`; call again for them. Never resend an `unknown` item without asking the user: it may have gone out. LINE comes to the front while this runs.',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -92,7 +93,8 @@ export interface SendTextPorts {
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
 }
 
-export type ItemResult = { state: 'sent' | 'failed' | 'unknown'; code?: string; cause?: string };
+/** sameName：開啟時用訊息內容確認過（有同名聊天室），同一批之後的項目不送。不會出現在回傳給 agent 的結果。 */
+export type ItemResult = { state: 'sent' | 'failed' | 'unknown'; code?: string; cause?: string; sameName?: boolean };
 
 function failureOf(state: 'failed' | 'unknown', result: Failure): ItemResult {
   return { state, code: result.code, ...(typeof result.cause === 'string' ? { cause: result.cause } : {}) };
@@ -141,16 +143,6 @@ export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts {
     record(entry: { chatType: string; chatId: string; text: string | null; requestedAt: number; state: SendLogState; error?: string | null }):
       { ok: boolean; code?: string; cause?: string };
   };
-  /**
-   * DB 的預期內容是否已經同步到同一批剛送出的那則（uia 的 hasSyncedSent；sinceIso＝那一項開始的時刻）。
-   * 同一批的下一項開啟聊天室前，要等它成立再重新取預期內容（T5.5 實機：第 2 則回 chat_window_content_mismatch；
-   * 第 3 輪審查 P1：不可以只在舊的快照上加入剛送出的文字，其他同名聊天室的資料也要是最新的）。
-   */
-  synced(expectation: Expectation, text: string, sinceIso: string): boolean;
-  /** 等同步的上限與間隔。等不到時用當時 DB 的資料，比對不到就拒絕（不猜）。 */
-  syncWait: { timeoutMs: number; pollMs: number };
-  delay?: (ms: number) => Promise<void>;
-  now?: () => number;
 }
 
 type LogFailure = { code: string; cause?: string };
@@ -186,7 +178,6 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       const { title, chatType, chatId, items } = parsed.value;
       const target = { chatType, chatId };
       const approved = context?.approved === true;
-      const now = deps.now ?? Date.now;
       const entries = items.map((item) => ({ text: item.text, requestedAt: deps.log.nextRequestedAt() }));
       // 第一個寫入失敗（紀錄元件的代碼與下層代碼，T5.5 第 2 輪審查 P2）。
       let logFailure: LogFailure | null = null;
@@ -223,25 +214,30 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       // 一項開始後用不會中止的 signal 跑完（見檔頭）；連線中斷只影響還沒開始的項目。
       const itemSignal = new AbortController().signal;
       const details: (ItemResult | null)[] = entries.map(() => null);
-      // 上一項送出的文字與開始時刻：下一項開始前，等 DB 同步到它再重新取預期內容。
-      let lastSent: { text: string; startedAt: string } | null = null;
+      // 同名聊天室一次只送一項（F3〈同名聊天室〉第 0 項，2026-12-08 使用者決定）：某一項開啟時用訊息內容確認過
+      // （有同名聊天室），同一批之後的項目都不送。DB 會比 LINE 畫面晚，剛送出的那則讓下一項的確認不可靠（T5.5 第 3、4 輪審查）。
+      // 用佇列的 signal 停下後面的項目；MCP 連線中斷也一樣停下。
+      const stop = new AbortController();
+      const onAbort = (): void => { stop.abort(); };
+      if (signal.aborted) stop.abort(); else signal.addEventListener('abort', onAbort, { once: true });
+      const sameName: { after: number | null } = { after: null };
       const states = await deps.queue.run(entries, async (entry, index) => {
-        if (lastSent) {
-          expectation = await waitForSynced(deps, title, target, lastSent);
-          lastSent = null;
-        }
-        const startedAt = new Date(now()).toISOString();
+        // 每一項都用當下 DB 的資料（佇列期間名稱可能變了）。
+        if (index > 0) expectation = deps.expectations(title, target);
         const result: ItemResult = expectation === null
           ? { state: 'failed', code: 'send_target_mismatch' }
           : await sendOne(deps, title, target, entry.text, expectation, approved, itemSignal);
         details[index] = result;
-        if (result.state === 'sent') lastSent = { text: entry.text, startedAt };
+        if (result.sameName) { sameName.after = index; stop.abort(); }
         return result.state;
-      }, signal);
+      }, stop.signal).finally(() => { signal.removeEventListener('abort', onAbort); });
 
       const results = states.map((state, index) => {
         const detail = details[index];
-        const code = state === 'skipped' ? 'send_queue_skipped' : detail?.code;
+        // 同名的那一項是 sent 才用這個代碼；它不是 sent 時，照一般規則（前一項不是 sent）記 send_queue_skipped。
+        const stoppedBySameName = sameName.after !== null && index > sameName.after && details[sameName.after]?.state === 'sent';
+        const skippedCode = stoppedBySameName ? 'send_same_name_single_item' : 'send_queue_skipped';
+        const code = state === 'skipped' ? skippedCode : detail?.code;
         const cause = state === 'skipped' ? undefined : detail?.cause;
         const entry = entries[index];
         if (entry) record(entry, state, logError(code, cause));
@@ -251,23 +247,6 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       return results.every((result) => result.state === 'sent') ? { results } : { error: { code: 'send_incomplete', results } };
     },
   };
-}
-
-/**
- * 重新取預期內容，直到 DB 同步到上一項送出的文字（最多 timeoutMs，每 pollMs 一次）。等不到時回最後一次取得的資料，
- * 比對不到時找聊天室窗會拒絕；名稱已經對不上時回 null。用次數而不是時鐘決定上限，等待本身由 delay 決定。
- */
-async function waitForSynced<Expectation>(deps: SendToTargetDeps<Expectation>, title: string, target: { chatType: string; chatId: string },
-  sent: { text: string; startedAt: string }): Promise<Expectation | null> {
-  const delay = deps.delay ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
-  const attempts = Math.max(1, Math.ceil(deps.syncWait.timeoutMs / Math.max(1, deps.syncWait.pollMs)) + 1);
-  let fresh: Expectation | null = null;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (attempt > 0) await delay(deps.syncWait.pollMs);
-    fresh = deps.expectations(title, target);
-    if (fresh === null || deps.synced(fresh, sent.text, sent.startedAt)) return fresh;
-  }
-  return fresh;
 }
 
 /** 核准元件、紀錄元件的介面（和 permissions 的 ApprovalBroker、system 的 approvalLogState 同形）。 */
@@ -319,7 +298,9 @@ async function sendOne<Expectation>(deps: SendToTargetDeps<Expectation>, title: 
   if (denied !== null) return { state: 'failed', code: denied };
   const opened = await deps.findWindow(title, signal, expectation);
   if (!opened.ok) return failureOf('failed', opened);
+  // 找聊天室窗用訊息內容確認過＝有同名聊天室（LINE 清單上有多個候選，或 DB 有其他同名聊天室）。
+  const sameName = opened.contentVerified === true;
   const state = await deps.checkState(title, signal);
-  if (!state.ok) return failureOf('failed', state);
-  return sendText(deps, title, text, signal);
+  if (!state.ok) return { ...failureOf('failed', state), sameName };
+  return { ...(await sendText(deps, title, text, signal)), sameName };
 }

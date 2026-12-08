@@ -10,7 +10,6 @@ import {
   previewExpectation,
   recentTextMessages,
   verifyMessages,
-  hasSyncedSent,
   type ChatContentExpectation,
   type PreviewExpectation,
   type StoredMessage,
@@ -99,29 +98,6 @@ describe('previewExpectation and recentTextMessages (DB rows, newest first)', ()
       { own: false, senderName: TITLE, text: 'c', occurredAt: localIso(7, 26) },
       { own: true, senderName: TITLE, text: 'b', occurredAt: localIso(7, 26) },
     ]);
-  });
-});
-
-describe('hasSyncedSent (the next item of a batch waits until the DB has the item just sent)', () => {
-  const own = (text: string, hour: number, minute: number) => ({ own: true, senderName: null, text, occurredAt: localIso(hour, minute) });
-  const withRecent = (recent: ChatContentExpectation['recent']): ChatContentExpectation => ({ ...expectation('fake hello'), recent });
-
-  it('is true once my text from the minute the item started (or later) is among the newest plain texts', () => {
-    // 這一項在 7:30:45 開始；LINE 的訊息時間只到分鐘（7:30:00）。
-    const startedAt = new Date(2026, 11, 8, 7, 30, 45).toISOString();
-    expect(hasSyncedSent(withRecent([own('fake sent', 7, 30)]), 'fake sent', startedAt)).toBe(true);
-    expect(hasSyncedSent(withRecent([own('fake sent', 7, 31)]), 'fake sent', startedAt)).toBe(true);
-    // 之後又有新訊息進來：比對用的是 DB 的最新資料，算已同步。
-    const incoming = { own: false, senderName: TITLE, text: 'fake new', occurredAt: localIso(7, 31) };
-    expect(hasSyncedSent(withRecent([incoming, own('fake sent', 7, 30)]), 'fake sent', localIso(7, 30))).toBe(true);
-  });
-
-  it('is false before the sync, for the same text sent earlier, or for the same text from someone else', () => {
-    expect(hasSyncedSent(withRecent([own('fake hello', 7, 26)]), 'fake sent', localIso(7, 30))).toBe(false);
-    expect(hasSyncedSent(withRecent([own('fake sent', 7, 29)]), 'fake sent', localIso(7, 30))).toBe(false);
-    const fromOther = { own: false, senderName: TITLE, text: 'fake sent', occurredAt: localIso(7, 30) };
-    expect(hasSyncedSent(withRecent([fromOther]), 'fake sent', localIso(7, 30))).toBe(false);
-    expect(hasSyncedSent(withRecent([]), 'fake sent', localIso(7, 30))).toBe(false);
   });
 });
 

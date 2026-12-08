@@ -6,7 +6,7 @@ export { CHAT_WINDOW_ERROR_CODES, createChatWindowFinder, decideCandidates, pars
 export type { CandidateDecision, ChatWindowCandidate, ChatWindowConfig, ChatWindowErrorCode, ChatWindowFinder,
   ChatWindowResult, ParsedCandidate } from './chat-window.js';
 export { collectPlainTexts, decideByContent, expectedMessageNames, formatDateLabel, formatTimeLabel, parsePreview, previewExpectation,
-  recentTextMessages, verifyMessages, hasSyncedSent } from './chat-content.js';
+  recentTextMessages, verifyMessages } from './chat-content.js';
 export type { ChatContentExpectation, ChatContentFormat, ContentDecision, ExpectedMessage, ParsedPreview, PreviewExpectation, SameNameChat,
   StoredMessage } from './chat-content.js';
 // T5.3：狀態檢查、文字輸入＋送出動作、結果檢查（F3〈元件拆分〉），由系統組合。

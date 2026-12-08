@@ -35,6 +35,7 @@ The description of each tool gives its purpose, fields, defaults and usage. This
 - When `read_message_attachment` returns `available: false`: the attachment exists but its file is not ready or does not match the record. Give the user the `reason` code. Do not guess the file content.
 - When `read_message_attachment` returns error `-32003` with `data.code: "SCOPE_DENIED"` and message `read_attachment_unavailable`: the `attachmentId` does not exist, or it belongs to a chat that you cannot use. The two cases give the same error. Tell the user that the attachment is not available. Do not try other ids.
 - Send at most 10 items in one `send_to_target` call. When an item fails or is `unknown`, the next items are `skipped`. Do not send `unknown` items again without the user's approval: the message can already be in LINE.
+- When an item is `skipped` with code `send_same_name_single_item`: other chats have the same name, so one call sends one item only. The earlier item went out. Call `send_to_target` again with the remaining items.
 - When `send_to_target` returns error `-32602` with message `send_target_mismatch`: the `title` is not the name of that chat. Get the title and the ids again from `list_targets`.
 
 ## 3. More than one target

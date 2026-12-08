@@ -19,7 +19,7 @@ import { approvalLogState, createSendLogger, createSendQueue, SlidingWindowRateL
 import { createApprovalBroker, createPermissionGuard, createSendRecheck, isVisible, targetFromArguments, type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
 import { collectPlainTexts, createChatWindowFinder, createResultChecker, createSendAction, createStateChecker, createUiaClient,
-  previewExpectation, recentTextMessages, hasSyncedSent, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
+  previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -109,8 +109,6 @@ const SEND_CONFIG = {
   approvalTimeoutMs: 600_000,
   sendAction: { fillTimeoutMs: 1_500, fillPollMs: 100 },
   resultCheck: { timeoutMs: 5_000, pollMs: 250, settleMs: 1_500 },
-  /** 同一批的下一項開始前，等 DB 同步到上一項送出的文字（F3〈同名聊天室〉第 0 項）。10 項最多多等 135 秒，仍在 600 秒內。 */
-  syncWait: { timeoutMs: 15_000, pollMs: 500 },
 } as const;
 
 /** T5.4 核准元件；儀表板（T4.5）的核准、拒絕卡片呼叫它的 approve、reject。DB 開啟失敗時為 null。 */
@@ -489,8 +487,6 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     pressEnter: (title, text, signal) => sendAction.pressEnter(title, text, signal),
     checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
     recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG),
-    synced: hasSyncedSent,
-    syncWait: SEND_CONFIG.syncWait,
     queue: createSendQueue(SEND_CONFIG.queue),
     log,
   });

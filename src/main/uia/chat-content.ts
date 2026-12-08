@@ -107,19 +107,6 @@ export function collectPlainTexts<K>(readPage: (after: K | undefined) => Readonl
   return { recent, recentComplete: false };
 }
 
-/**
- * DB 的預期值是否已經同步到同一批剛送出的那則（純函式；T5.5 實機與第 3 輪審查 P1）：目標最新的純文字訊息裡有自己傳的 `text`，
- * 而且時間不早於這一項開始那一分鐘（`sinceIso`），不會把以前傳過的同一段文字當成剛送出的。之後又有新訊息進來也算已同步
- * （比對用的是 DB 的最新資料）。
- * 同一批的下一項要等它成立，才用 DB 的最新資料比對（其他同名聊天室的資料也是同一次查詢取得的，不用舊的快照）。
- */
-export function hasSyncedSent(expectation: ChatContentExpectation, text: string, sinceIso: string): boolean {
-  const since = new Date(sinceIso);
-  since.setSeconds(0, 0);
-  return expectation.recent.some((message) => message.own && message.text === text
-    && new Date(message.occurredAt).getTime() >= since.getTime());
-}
-
 /** 本機時區的日期欄文字（YYYY年M月D日）。 */
 export function formatDateLabel(iso: string): string {
   const date = new Date(iso);
