@@ -8,11 +8,12 @@ const VERSION_PATTERN = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/
 /** 同一個資料夾裡的 Windows 合法 zip 檔名：不含路徑分隔字元與 Windows 不允許的字元，副檔名 .zip（不分大小寫），主檔名至少一個字元。 */
 // eslint-disable-next-line no-control-regex
 const FILE_PATTERN = /^[^\\/:*?"<>|\u0000-\u001f]{1,251}\.zip$/i;
-/** Windows 保留裝置名稱（CON.zip 這類檔名無法建立）。 */
-const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+/** Windows 保留裝置名稱（含上標數字 ¹²³ 與 0）：比對第一個點之前、去掉結尾空白的部分（`NUL .zip`、`COM¹.zip` 也算）。 */
+const RESERVED_NAME = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 
 function isZipFileName(value: string): boolean {
-  return FILE_PATTERN.test(value) && !RESERVED_NAME.test(value) && value !== '.zip';
+  const base = (value.split('.')[0] ?? '').trimEnd();
+  return FILE_PATTERN.test(value) && !RESERVED_NAME.test(base);
 }
 
 function parseVersion(value: string): [number, number, number] | null {

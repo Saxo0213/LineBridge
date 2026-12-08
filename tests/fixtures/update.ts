@@ -48,11 +48,18 @@ export const FAKE_INVALID_MANIFESTS: readonly string[] = [
   '{"version":"0.2.0","file":"C:LineBridge.zip"}',
   '{"version":"0.2.0","file":"Line?Bridge.zip"}',
   '{"version":"0.2.0","file":"CON.zip"}',
+  '{"version":"0.2.0","file":"NUL .zip"}',
+  '{"version":"0.2.0","file":"aux.tar.zip"}',
+  '{"version":"0.2.0","file":"COM¹.zip"}',
+  '{"version":"0.2.0","file":"LPT².zip"}',
+  '{"version":"0.2.0","file":"COM0.zip"}',
+  '{"version":"0.2.0","file":"CONIN$.zip"}',
   '{"version":"0.2.0","file":"Line\\u0001Bridge.zip"}',
   '{"version":2,"file":"LineBridge-0.2.0-win.zip"}',
 ];
 /** 其他合法的 zip 檔名（空白、中文、大寫副檔名、點開頭）：比目前版本新時回 available，file 原樣保留。 */
-export const FAKE_OTHER_VALID_FILES: readonly string[] = ['LineBridge 0.2.0.zip', '新版.zip', 'LineBridge-0.2.0-win.ZIP', '.hidden.zip'];
+export const FAKE_OTHER_VALID_FILES: readonly string[] = ['LineBridge 0.2.0.zip', '新版.zip', 'LineBridge-0.2.0-win.ZIP', '.hidden.zip', 'CONSOLE.zip',
+  'COM10.zip'];
 export const fakeManifestWithFile = (file: string): string => JSON.stringify({ version: '0.2.0', file });
 export const expectedNewerWithFile = (file: string): UpdateCheckResult => ({ ...EXPECTED_NEWER_RESULT, file } as UpdateCheckResult);
 
