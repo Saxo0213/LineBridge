@@ -17,6 +17,9 @@ export type ExternalMonitorStore = Pick<ExternalMonitorRepository, 'commitDirect
   | 'storeNativeDirectoryPage'>;
 export { MetaRepository } from './repositories/meta.js';
 export type { ExternalSourceRecord } from './repositories/meta.js';
+export { PermissionRepository, PERMISSION_LEVELS, isPermissionLevel } from './repositories/permissions.js';
+export type { PermissionLevel, PermissionRecord } from './repositories/permissions.js';
+export { SettingsRepository, SETTINGS_KEYS } from './repositories/settings.js';
 export { AttachmentRepository } from './repositories/attachments.js';
 export type { AttachmentRecord, ChangedMessageKey, ExternalAttachmentSource, ExternalAttachmentSourceKind,
   ExternalAttachmentSourceStatus } from './repositories/attachments.js';

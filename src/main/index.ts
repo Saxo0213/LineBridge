@@ -5,13 +5,15 @@ import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
-import { AttachmentRepository, ExternalMonitorRepository, MetaRepository, migrate, openDatabase, type DatabaseSync } from './db/index.js';
+import { AttachmentRepository, ExternalMonitorRepository, MetaRepository, migrate, openDatabase, PermissionRepository,
+  SettingsRepository, type DatabaseSync } from './db/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
 import { createToolRegistry, McpDispatcher, McpHttpServer } from './mcp/index.js';
 import { SlidingWindowRateLimiter } from './system/index.js';
+import { createPermissionGuard, type PermissionGuardConfig, type PermissionStore } from './permissions/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -44,6 +46,16 @@ const MCP_CONFIG = {
   /** 使用送出 timeout（605 秒）的工具；其他 request 5 秒（F4〈Transport〉）。 */
   sendToolNames: ['send_to_target'],
 } as const;
+
+/** T3.2 權限判斷的設定（F5、F4〈送出規則〉）。工具 → 動作；沒列出的工具一律拒絕。 */
+const PERMISSION_CONFIG: PermissionGuardConfig = {
+  unsendableChatTypes: ['community', 'thread'],
+  toolActions: {
+    list_targets: 'read', query_target_messages: 'read', query_target_messages_by_time: 'read',
+    list_active_chats: 'read', read_message_attachment: 'read',
+    find_chat_window: 'find_window', send_to_target: 'send',
+  },
+};
 
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -340,6 +352,19 @@ function startThumbKeyProbe(db: DatabaseSync, meta: MetaRepository, buildTrust: 
 }
 
 /**
+ * T3.2：權限判斷讀取的資料。DB 開啟失敗時 fail-closed：所有聊天室當成 hidden、停送開關當成打開。
+ */
+function createPermissionStore(db: DatabaseSync | null): PermissionStore {
+  if (!db) return { getLevel: () => 'hidden', isSendStopped: () => true };
+  const permissions = new PermissionRepository(db);
+  const settingsStore = new SettingsRepository(db);
+  return {
+    getLevel: (chatType, chatId) => permissions.getLevel(chatType, chatId),
+    isSendStopped: () => settingsStore.isSendStopped(),
+  };
+}
+
+/**
  * T3.1：組裝 MCP（F4〈Transport〉〈系統元件〉）。傳輸只綁 127.0.0.1；dispatcher、速率限制、工具清單在這裡建立後傳入。
  * T3.1 還沒有工具（T3.3 加入讀取工具），權限判斷在 T3.2 接上。log 只記代碼與 port，不記 request 內容。
  */
@@ -348,6 +373,7 @@ async function startMcpServer(): Promise<void> {
     config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
     tools: createToolRegistry([]),
     rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),
+    guard: createPermissionGuard({ store: createPermissionStore(database), config: PERMISSION_CONFIG }),
     onDiagnostic: (code) => logger.warn('mcp', 'failed', { code }),
   });
   // settings 是預設 port 時不指定 port，讓照搬的 start() 在 EADDRINUSE 時改用隨機 port（F4〈Transport〉、LINEJS mcpHttpPort 未設定的行為）。
