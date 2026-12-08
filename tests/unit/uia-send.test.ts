@@ -51,6 +51,18 @@ describe('state check', () => {
     }
   });
 
+  it('keeps the whole code chain when LineUia cannot start', async () => {
+    const spawnFailed: UiaResponse = { ok: false, code: 'uia_client_spawn_failed', cause: 'ENOENT' };
+    expect(await createStateChecker(tableClient({ check_state: spawnFailed })).check(NAME, signal))
+      .toEqual({ ok: false, code: 'state_check_failed', cause: 'uia_client_spawn_failed:ENOENT' });
+    expect(await createResultChecker(tableClient({ check_result: spawnFailed }), { timeoutMs: 5000, pollMs: 250, settleMs: 1500 })
+      .check(NAME, TEXT, { count: 1, last: null }, signal))
+      .toMatchObject({ ok: false, code: 'result_check_failed', cause: 'uia_client_spawn_failed:ENOENT' });
+    const action = createSendAction(tableClient({ set_text: spawnFailed, send_enter: spawnFailed }), { fillTimeoutMs: 1500, fillPollMs: 100 });
+    expect(await action.fillText(NAME, TEXT, signal)).toMatchObject({ ok: false, cause: 'uia_client_spawn_failed:ENOENT' });
+    expect(await action.pressEnter(NAME, TEXT, signal)).toMatchObject({ ok: false, cause: 'uia_client_spawn_failed:ENOENT' });
+  });
+
   it('rejects a success response without the window or focus fields', async () => {
     const client = tableClient({ check_state: { ok: true, window: 'main' } });
     expect(await createStateChecker(client).check(NAME, signal)).toEqual({ ok: false, code: 'state_check_bad_response' });

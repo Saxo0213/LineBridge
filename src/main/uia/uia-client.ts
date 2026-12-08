@@ -21,6 +21,14 @@ export type UiaResponse =
   | ({ ok: true } & Record<string, unknown>)
   | ({ ok: false; code: string; cause?: string } & Record<string, unknown>);
 
+/**
+ * 包裝元件把失敗回應當成下層代碼時用：保留整條代碼鏈「代碼:下層代碼」（例如 uia_client_spawn_failed:ENOENT），
+ * 不丟掉回應自己的 cause（ARCHITECTURE〈錯誤代碼〉，M5 里程碑審查第 3 輪 P2）。
+ */
+export function uiaCauseOf(response: { code: string; cause?: unknown }): string {
+  return typeof response.cause === 'string' && response.cause !== '' ? `${response.code}:${response.cause}` : response.code;
+}
+
 export interface UiaClientConfig {
   /** LineUia.exe 的完整路徑。 */
   exePath: string;

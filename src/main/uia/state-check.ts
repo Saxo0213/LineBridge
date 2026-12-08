@@ -1,7 +1,7 @@
 // F3 T5.3「狀態檢查」元件（F3〈元件拆分〉、〈送出流程〉第 3 步前）。LineBridge 新寫。
 // 呼叫 LineUia check_state：標題相符的已開聊天室剛好一個、在主視窗時在「聊天」分頁、輸入框剛好一個而且是空的。
 // 只讀，不改變畫面；輸入框有草稿時拒絕，不讀出、不清除草稿。只依賴 uia-client 的介面，不碰 db。
-import type { UiaClient, UiaResponse } from './uia-client.js';
+import { uiaCauseOf, type UiaClient, type UiaResponse } from './uia-client.js';
 
 /**
  * 狀態檢查的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。
@@ -50,7 +50,7 @@ export function createStateChecker(client: UiaClient): StateChecker {
       const response = await client.request('check_state', { title }, signal);
       const lineVersion = versionOf(response);
       if (!response.ok) {
-        return { ok: false, code: stateCheckCode(response.code), cause: response.code, ...(lineVersion ? { lineVersion } : {}) };
+        return { ok: false, code: stateCheckCode(response.code), cause: uiaCauseOf(response), ...(lineVersion ? { lineVersion } : {}) };
       }
       if ((response.window !== 'main' && response.window !== 'separate') || typeof response.inputFocused !== 'boolean') {
         return { ok: false, code: 'state_check_bad_response', ...(lineVersion ? { lineVersion } : {}) };

@@ -15,7 +15,7 @@
 // - 用訊息內容確認：DB 有其他同名聊天室時，即使清單只列出一個候選也要比對（清單可能少列，例如從聊天列表刪除的聊天室）。
 // 回傳的 candidates 不含清單項目原始 Name（含預覽，可能屬於 hidden 聊天室；F3〈同名聊天室〉第 4 項）。
 import { decideByContent, verifyMessages, type ChatContentExpectation, type ChatContentFormat } from './chat-content.js';
-import type { UiaClient, UiaResponse } from './uia-client.js';
+import { uiaCauseOf, type UiaClient, type UiaResponse } from './uia-client.js';
 
 /**
  * 找聊天室窗的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。
@@ -149,7 +149,7 @@ function versionOf(response: UiaResponse): string | undefined {
 }
 
 function failed(code: ChatWindowErrorCode, response: UiaResponse | null, extra: { candidates?: ChatWindowCandidate[] } = {}): ChatWindowResult {
-  const cause = response && response.ok === false ? response.code : undefined;
+  const cause = response && response.ok === false ? uiaCauseOf(response) : undefined;
   const lineVersion = response ? versionOf(response) : undefined;
   return { ok: false, code, ...(cause ? { cause } : {}), ...extra, ...(lineVersion ? { lineVersion } : {}) };
 }
