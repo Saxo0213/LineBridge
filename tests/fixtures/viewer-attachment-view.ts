@@ -1,5 +1,5 @@
 // T7.3 檢視器附件顯示的輸入與預期結果（純函式與 viewer:retryAttachment）。全部是假資料。
-import type { ViewerAttachment, ViewerRetryResult } from '../../src/shared/ipc-contract.ts';
+import type { ViewerAttachment, ViewerMessage, ViewerRetryResult } from '../../src/shared/ipc-contract.ts';
 import { ATT_QUEUED, ATT_READY } from './mcp-read.ts';
 
 export { ATT_QUEUED, ATT_READY };
@@ -50,6 +50,30 @@ export const FAKE_JUMP_DIRECTION_CASES: Array<{ name: string; result: { occurred
   { name: 'same time, larger id', result: { occurredAt: NEWEST.occurredAt, messageId: 'm-6' }, newest: NEWEST, expected: true },
   { name: 'same time, smaller id', result: { occurredAt: NEWEST.occurredAt, messageId: 'm-4' }, newest: NEWEST, expected: false },
   { name: 'earlier time', result: { occurredAt: '2026-01-01T00:04:00.000Z', messageId: 'm-9' }, newest: NEWEST, expected: false },
+];
+
+/** 搜尋跳轉併入時間軸：已載入的訊息、跳轉讀到的頁面（DB 分頁順序）、方向 → 併入後的 messageId（由舊到新）。 */
+function fakeMessage(index: number): ViewerMessage {
+  return {
+    chatType: 'group', chatId: 'cfake-jump', messageId: `j-${String(index).padStart(3, '0')}`, senderId: 'ufake-a', senderName: 'ufake-a',
+    text: `fake ${index}`, occurredAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(), direction: 'inbound', mentionRanges: [],
+    kind: 'text', content: null, postNotificationType: null, sticker: null, replyToMessageId: null, replyTo: null, deleted: false,
+    deletedAtSource: false, recalledContent: null, recalledKind: null, edited: null, attachments: [],
+  };
+}
+const range = (from: number, to: number): ViewerMessage[] => Array.from({ length: to - from + 1 }, (_, offset) => fakeMessage(from + offset));
+const ids = (from: number, to: number): string[] => range(from, to).map((item) => item.messageId);
+/** 每頁由舊到新，頁面從最新往回。 */
+const pages = (...spans: Array<[number, number]>): ViewerMessage[] => spans.flatMap(([from, to]) => range(from, to));
+export const FAKE_JUMP_MERGE_CASES: Array<{ name: string; current: ViewerMessage[]; pages: ViewerMessage[]; newer: boolean; expected: string[] }> = [
+  // 已載入 1～75，DB 增加到 300，目標 250：讀到 101～300 就找到。不和 1～75 拼接，結果是 101～300（cursor 接在 101 之前）。
+  { name: 'newer target, gap to loaded range', current: range(1, 75), pages: pages([101, 300]), newer: true, expected: ids(101, 300) },
+  // 原本沒有訊息（或定期重讀已載入 226～300），目標 100：讀到 1～300，結果就是這一段。
+  { name: 'newer target, empty timeline', current: [], pages: pages([101, 300], [1, 100]), newer: true, expected: ids(1, 300) },
+  { name: 'newer target, refresh loaded the newest page meanwhile', current: range(226, 300), pages: pages([101, 300], [1, 100]), newer: true, expected: ids(1, 300) },
+  // 從 cursor 往前：接在已載入最舊那一則之前，不重複。
+  { name: 'older target', current: range(151, 225), pages: pages([76, 150], [1, 75]), newer: false, expected: ids(1, 225) },
+  { name: 'older target, overlap', current: range(151, 225), pages: pages([140, 160]), newer: false, expected: ids(140, 225) },
 ];
 
 /** viewer:retryAttachment：collector 回傳的結果 → IPC 結果。 */

@@ -22,7 +22,7 @@ import { ChatSearch } from './ChatSearch.js';
 import { FileAttachmentCard } from './FileAttachmentCard.js';
 import { ImageLightbox } from './ImageLightbox.js';
 import { LineMediaImage } from './LineMediaImage.js';
-import { isNewerThanLoaded } from './search-jump.js';
+import { isNewerThanLoaded, mergeJumpPages } from './search-jump.js';
 import { MessageReactions } from './MessageReactions.js';
 import { renderMessageText } from './MessageText.js';
 import {
@@ -119,6 +119,8 @@ export function Conversations() {
   const timelineContent = useRef<HTMLDivElement>(null);
   const requestGeneration = useRef(0);
   const olderRequest = useRef<number | null>(null);
+  // 搜尋跳轉改寫時間軸（訊息範圍與 cursor）時加 1；開始前讀到舊版本的定期重讀與「載入較舊」不再寫入（審查 T7.3 第 2 輪 P2）。
+  const timelineVersion = useRef(0);
   const anchor = useRef<{ elementId: string; offset: number } | { height: number } | null>(null);
   const jumpToBottom = useRef(false);
   const nearBottom = useRef(true);
@@ -172,8 +174,9 @@ export function Conversations() {
     let running = false;
     const refresh = async (): Promise<void> => {
       const target = conversationsRef.current.find((item) => conversationKey(item) === selected);
-      if (!target || running) return;
+      if (!target || running || jumping.current) return;
       const generation = requestGeneration.current;
+      const version = timelineVersion.current;
       if (!initialLoaded.current) { if (!initialPending.current) loadInitial(target, generation); return; }
       running = true;
       try {
@@ -187,7 +190,7 @@ export function Conversations() {
         for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
           const limit = oldestId ? VIEWER_PAGE_LIMIT_MAX : PAGE_SIZE;
           const page = await api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: pageCursor, limit });
-          if (!alive || generation !== requestGeneration.current) return;
+          if (!alive || generation !== requestGeneration.current || version !== timelineVersion.current || jumping.current) return;
           if (pageIndex === 0) olderCursorWhenEmpty = page.olderCursor;
           // 頁內由舊到新：讀到已載入最舊的那一則時，只取它之後的部分，不把更舊的歷史帶進來。
           const boundary = oldestId ? page.messages.findIndex((item) => item.messageId === oldestId) : -1;
@@ -212,13 +215,14 @@ export function Conversations() {
 
   function loadInitial(target: ViewerConversation, generation: number): void {
     initialPending.current = true;
+    const version = timelineVersion.current;
     api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: null, limit: PAGE_SIZE }).then((page) => {
-      if (generation !== requestGeneration.current) return;
+      if (generation !== requestGeneration.current || version !== timelineVersion.current) return;
       const initial = chronological(page.messages);
       jumpToBottom.current = initial.length > 0;
       initialLoaded.current = true;
       setLoadFailed(false); setMessages(initial); setCursor(page.olderCursor);
-    }).catch(() => { if (generation === requestGeneration.current) setLoadFailed(true); })
+    }).catch(() => { if (generation === requestGeneration.current && version === timelineVersion.current) setLoadFailed(true); })
       .finally(() => { if (generation === requestGeneration.current) initialPending.current = false; });
   }
 
@@ -285,9 +289,11 @@ export function Conversations() {
 
   /**
    * 搜尋結果：已載入就直接捲過去。否則依結果的時間決定方向（審查 T7.3 第 1 輪 P2）：
-   * - 比已載入最新的一則還新（定期重讀還沒讀到）：從最新一頁往回讀，讀到目標或已載入最新的那一則為止，用 mergeRefreshed 併入。
-   * - 其他：從 cursor 往前分頁載入。
+   * - 比已載入最新的一則還新（定期重讀還沒讀到）：從最新一頁往回讀到目標為止，找到時用這段連續範圍取代時間軸，
+   *   cursor 接在最後一頁之後（mergeJumpPages；第 2 輪 P2：不和舊的範圍拼接，避免中間留下缺口）。找不到時不改時間軸。
+   * - 其他：從 cursor 往前分頁載入，接在已載入的最舊一則之前。
    * 最多 JUMP_MAX_PAGES 頁；每讀完一頁都重新確認目標是不是已經被定期重讀載入。
+   * 跳轉期間定期重讀與「載入較舊」不寫入；寫入時 timelineVersion 加 1，開始得比較早的請求結果就不再寫入（第 2 輪 P2）。
    */
   async function jumpToMessage(result: ViewerSearchResult): Promise<void> {
     const target = conversation;
@@ -313,20 +319,18 @@ export function Conversations() {
         collected.push(...page.messages);
         pageCursor = page.olderCursor;
         found = page.messages.some((item) => item.messageId === messageId);
-        // 往回讀到已載入最新的那一則：再往前的已經在畫面上。
-        if (newer && (!pageCursor || (newest && page.messages.some((item) => item.messageId === newest.messageId)))) break;
+        if (newer && !pageCursor) break;
       }
       if (alreadyLoaded) { revealMessage(messageId); return; }
-      if (collected.length > 0) {
+      // newer 而沒找到：讀到的範圍和已載入的不一定相連，不寫入。
+      if (collected.length > 0 && (found || !newer)) {
         if (found) jumpTarget.current = messageId;
-        if (newer) {
-          // 原本沒有訊息：讀到的就是最新的幾頁，cursor 從最後一頁接下去。
-          if (!newest) setCursor(pageCursor);
-          setMessages((current) => mergeRefreshed(current, collected));
-        } else {
-          setMessages((current) => chronological([...collected.filter((item) => !current.some((existing) => existing.messageId === item.messageId)), ...current]));
-          setCursor(pageCursor);
-        }
+        anchor.current = null; jumpToBottom.current = false;
+        timelineVersion.current += 1;
+        // 第一頁還在讀（或讀失敗）時跳轉：這次寫入就是初次載入，之後由定期重讀接手。
+        initialLoaded.current = true; setLoadFailed(false);
+        setMessages((current) => mergeJumpPages(current, collected, newer));
+        setCursor(pageCursor);
       }
       if (!found) setNotice(text('viewer.searchMessageNotLoaded'));
     } catch {
@@ -376,10 +380,11 @@ export function Conversations() {
     const generation = requestGeneration.current;
     if (!conversation || !cursor || !timeline.current || olderRequest.current === generation || jumping.current) return;
     olderRequest.current = generation;
+    const version = timelineVersion.current;
     setLoadingOlder(true);
     try {
       const page = await api.listMessages({ chatType: conversation.chatType, chatId: conversation.chatId, cursor, limit: PAGE_SIZE });
-      if (generation !== requestGeneration.current) return;
+      if (generation !== requestGeneration.current || version !== timelineVersion.current) return;
       captureAnchor();
       setMessages((current) => chronological([...page.messages.filter((item) => !current.some((existing) => existing.messageId === item.messageId)), ...current]));
       setCursor(page.olderCursor);
