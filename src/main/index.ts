@@ -1,7 +1,8 @@
-import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, shell } from 'electron';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureAppDirs, resolveAppPaths } from './paths.js';
+import { clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest, writeClearDataRequest } from './data-reset.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
@@ -9,8 +10,8 @@ import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-s
 import type { DashboardSyncSnapshot } from '../shared/ipc-contract.js';
 import { AttachmentRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
   PermissionRepository, SendLogRepository, SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
-import { createDashboardIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerViewerIpc,
-  type DashboardStore } from './ipc/index.js';
+import { createDashboardIpcHandlers, createDataIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc,
+  registerDataIpc, registerViewerIpc, type DashboardStore } from './ipc/index.js';
 import { createEventBus, type EventBus } from './events/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
@@ -131,9 +132,13 @@ const outDir = fileURLToPath(new URL('..', import.meta.url));
 
 // 所有資料都放在 %LOCALAPPDATA%\LineBridge，程式資料夾不寫入任何東西（SPEC §4）。
 const paths = resolveAppPaths(process.env['LOCALAPPDATA']);
+// T4.4「清除所有資料」的第 2 段：上一次結束前已停止 MCP 與 bridge、關閉 DB；在建立資料目錄、log、Electron userData 之前刪除。
+const clearOutcome = consumeClearDataRequest(paths, process.argv);
 ensureAppDirs(paths);
 app.setPath('userData', paths.electronDir);
 const logger = createLogger(paths.logsDir);
+if (clearOutcome.kind === 'cleared') logger.info('data', 'cleared');
+else if (clearOutcome.kind === 'failed') logger.warn('data', 'clear failed', { code: clearOutcome.code, cause: clearOutcome.cause });
 let settings: AppSettings = readSettings(paths.settingsFile);
 
 let database: DatabaseSync | null = null;
@@ -154,7 +159,7 @@ let mcpServer: McpHttpServer | null = null;
  * T3.4：寫入 Claude（stdio bridge，用 node 執行）與 Codex（HTTP）的 MCP 設定。
  * 設定檔路徑：Claude Code 的使用者設定 %USERPROFILE%\.claude.json；Codex 的 %CODEX_HOME%\config.toml（沒有設定時 %USERPROFILE%\.codex，同 LINEJS）。
  * port 取自執行中 server 的 status()（預設 port 被占用時是隨機 port），不寫死。
- * F6〈變更確認〉：M4 的儀表板先呼叫 previewConnect 顯示確認視窗，使用者確認後才呼叫 applyConnect。IPC channel 在 M4 加入。
+ * F6〈變更確認〉：儀表板先呼叫 previewConnect 顯示確認視窗，使用者確認後才呼叫 applyConnect（T4.4 的 mcpClient:* IPC）。
  */
 const userProfile = process.env['USERPROFILE'] ?? homedir();
 export const mcpLocalClients = new McpLocalClients({
@@ -487,6 +492,21 @@ function createDashboardStore(db: DatabaseSync): DashboardStore {
 }
 
 /**
+ * T4.4「清除所有資料」的第 1 段（使用者確認後）：寫入一次性 token，安排帶 token 重新啟動，再結束程式。
+ * 結束流程（will-quit）先停止 MCP 與 bridge、再關閉 DB；重新啟動後由 consumeClearDataRequest 刪除資料目錄（data-reset.ts）。
+ * 結束延到下一輪事件，讓 IPC 的回覆先送出。
+ */
+function requestClear(): void {
+  const token = writeClearDataRequest(paths);
+  app.relaunch({ args: clearDataRelaunchArgs(process.argv.slice(1), token) });
+  logger.info('data', 'clear requested');
+  setImmediate(() => {
+    quitting = true;
+    app.quit();
+  });
+}
+
+/**
  * T3.2：權限判斷讀取的資料。DB 開啟失敗時 fail-closed：所有聊天室當成 hidden、停送開關當成打開。
  */
 function createPermissionStore(db: DatabaseSync | null): PermissionStore {
@@ -708,6 +728,21 @@ if (!app.requestSingleInstanceLock()) {
       // 只記聊天室類型與等級，不記聊天室 id 或名稱。
       onPermissionChanged: ({ chatType, from, to }) => logger.info('dashboard', 'permission', { chatType, from, to }),
       onSendStoppedChanged: (stopped) => logger.info('dashboard', 'send stopped', { stopped }),
+    }));
+    // T4.4 資料管理與 MCP client 設定。
+    registerDataIpc(ipcMain, createDataIpcHandlers({
+      dataDir: paths.dataDir,
+      clearItems: clearDataItems(paths),
+      openFolder: () => shell.openPath(paths.dataDir),
+      requestClear,
+      mcpClients: {
+        status: () => mcpLocalClients.status(),
+        preview: (client) => mcpLocalClients.previewConnect(client),
+        apply: (plan) => mcpLocalClients.applyConnect(plan),
+      },
+    }, {
+      onError: (code, cause) => logger.warn('data', 'failed', { code, cause }),
+      onMcpConfigWritten: (client) => logger.info('mcp', 'client config written', { client }),
     }));
     // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。
     startMcpServer().catch((err: unknown) => {

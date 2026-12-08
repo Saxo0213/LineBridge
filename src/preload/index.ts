@@ -22,6 +22,16 @@ const api: LineBridgeApi = {
     getSendStopped: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardGetSendStopped),
     setSendStopped: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardSetSendStopped, input),
   },
+  data: {
+    openFolder: () => ipcRenderer.invoke(IPC_CHANNELS.dataOpenFolder),
+    previewClear: () => ipcRenderer.invoke(IPC_CHANNELS.dataPreviewClear),
+    applyClear: (input) => ipcRenderer.invoke(IPC_CHANNELS.dataApplyClear, input),
+  },
+  mcpClient: {
+    status: () => ipcRenderer.invoke(IPC_CHANNELS.mcpClientStatus),
+    preview: (client) => ipcRenderer.invoke(IPC_CHANNELS.mcpClientPreview, client),
+    apply: (plan) => ipcRenderer.invoke(IPC_CHANNELS.mcpClientApply, plan),
+  },
 };
 
 contextBridge.exposeInMainWorld('lineBridge', api);

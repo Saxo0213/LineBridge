@@ -1,7 +1,7 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
 import type { DashboardChat, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionLevel,
-  DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
-  ViewerMessagePage } from '../../shared/ipc-contract.js';
+  DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
+  McpClientKind, McpClientStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage } from '../../shared/ipc-contract.js';
 import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
 
 export { VIEWER_IPC_ERROR_CODES, type ViewerIpcErrorCode, type ViewerIpcResult } from '../../shared/ipc-contract.js';
@@ -73,3 +73,41 @@ export interface DashboardIpcHandlers {
 
 export { createDashboardIpcHandlers, dashboardEventForRenderer, forwardDashboardEvents, registerDashboardIpc,
   toDashboardChat, toDashboardSendLogEntry } from './dashboard-ipc.js';
+
+/** T4.4：MCP client 設定（src/main/index.ts 把 McpLocalClients 包成這個介面；ipc 不 import mcp）。 */
+export interface DataIpcMcpClients {
+  status(): Promise<McpClientStatus[]>;
+  preview(client: McpClientKind): Promise<{ ok: true; plan: McpClientConfigPlan } | { ok: false; code: string; cause?: string }>;
+  apply(plan: McpClientConfigPlan): Promise<{ ok: true; client: McpClientKind; filePath: string; backupPath: string | null }
+    | { ok: false; code: string; cause?: string }>;
+}
+
+export interface DataIpcDeps {
+  /** %LOCALAPPDATA%\LineBridge */
+  dataDir: string;
+  /** 清除時刪除的項目名稱（確認視窗顯示）。 */
+  clearItems: readonly string[];
+  /** 用檔案總管開啟資料資料夾；成功回空字串（shell.openPath）。 */
+  openFolder(): Promise<string>;
+  /** 寫入清除請求並安排重新啟動（回傳後才結束程式，IPC 的回覆才送得出去）。 */
+  requestClear(): void;
+  /** MCP server 的 client 設定；沒有時（建立失敗）為 null。 */
+  mcpClients: DataIpcMcpClients | null;
+}
+
+export interface DataIpcOptions {
+  onError?: (code: DashboardIpcErrorCode, cause: string | null) => void;
+  /** MCP 設定已寫入時通知組裝點記 log（只記 client 種類）。 */
+  onMcpConfigWritten?: (client: McpClientKind) => void;
+}
+
+export interface DataIpcHandlers {
+  openFolder(): Promise<DashboardIpcResult<null>>;
+  previewClear(): DashboardIpcResult<DataClearPreview>;
+  applyClear(input: unknown): DashboardIpcResult<null>;
+  mcpStatus(): Promise<DashboardIpcResult<McpClientStatus[]>>;
+  mcpPreview(input: unknown): Promise<DashboardIpcResult<McpClientConfigPlan>>;
+  mcpApply(input: unknown): Promise<DashboardIpcResult<McpClientConfigResult>>;
+}
+
+export { createDataIpcHandlers, registerDataIpc } from './data-ipc.js';

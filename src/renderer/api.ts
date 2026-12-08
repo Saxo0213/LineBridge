@@ -1,6 +1,7 @@
 // renderer 取得 preload 暴露的白名單 API（T4.1）。
 import type { DashboardApplyPermissionInput, DashboardChat, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
-  DashboardPermissionChange, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, LineBridgeApi, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
+  DashboardPermissionChange, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
+  LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, McpClientStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
   ViewerListMessagesInput, ViewerMessagePage } from '../shared/ipc-contract.js';
 
 declare global {
@@ -68,6 +69,28 @@ export function dashboardClient(): DashboardClient {
     listSendLog: () => unwrapDashboard(dashboard.listSendLog()),
     getSendStopped: () => unwrapDashboard(dashboard.getSendStopped()),
     setSendStopped: (stopped) => unwrapDashboard(dashboard.setSendStopped({ stopped })),
+  };
+}
+
+/** T4.4 資料管理與 MCP client 設定。 */
+export interface DataClient {
+  openFolder(): Promise<null>;
+  previewClear(): Promise<DataClearPreview>;
+  applyClear(input: DataClearInput): Promise<null>;
+  mcpStatus(): Promise<McpClientStatus[]>;
+  mcpPreview(client: McpClientKind): Promise<McpClientConfigPlan>;
+  mcpApply(plan: McpClientConfigPlan): Promise<McpClientConfigResult>;
+}
+
+export function dataClient(): DataClient {
+  const { data, mcpClient } = lineBridge();
+  return {
+    openFolder: () => unwrapDashboard(data.openFolder()),
+    previewClear: () => unwrapDashboard(data.previewClear()),
+    applyClear: (input) => unwrapDashboard(data.applyClear(input)),
+    mcpStatus: () => unwrapDashboard(mcpClient.status()),
+    mcpPreview: (client) => unwrapDashboard(mcpClient.preview(client)),
+    mcpApply: (plan) => unwrapDashboard(mcpClient.apply(plan)),
   };
 }
 

@@ -9,6 +9,7 @@ import { useText } from '../../shared/i18n/useText.js';
 import { dashboardClient } from '../api.js';
 import { useDashboardEvents } from '../hooks/useDashboardEvents.js';
 import { ChatList } from './ChatList.js';
+import { DataManagement } from './DataManagement.js';
 import { replaceChat, totalUnread } from './dashboard-model.js';
 import { Overview } from './Overview.js';
 import { SendLog } from './SendLog.js';
@@ -55,5 +56,6 @@ export function Dashboard() {
     <ChatList chats={chats} client={client} onChanged={(updated) => { setError(null); setChats((current) => replaceChat(current, updated)); }}
       onFailed={onFailed} />
     <SendLog entries={sendLog} />
+    <DataManagement />
   </section>;
 }

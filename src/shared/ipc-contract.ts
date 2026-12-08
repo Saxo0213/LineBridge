@@ -19,7 +19,63 @@ export const IPC_CHANNELS = {
   dashboardListSendLog: 'dashboard:listSendLog',
   dashboardGetSendStopped: 'dashboard:getSendStopped',
   dashboardSetSendStopped: 'dashboard:setSendStopped',
+  dataOpenFolder: 'data:openFolder',
+  dataPreviewClear: 'data:previewClear',
+  dataApplyClear: 'data:applyClear',
+  mcpClientStatus: 'mcpClient:status',
+  mcpClientPreview: 'mcpClient:preview',
+  mcpClientApply: 'mcpClient:apply',
 } as const;
+
+/** T4.4「清除所有資料」的預覽（F6〈變更確認〉：確認視窗列出要刪除什麼）。 */
+export interface DataClearPreview {
+  /** 要刪除的資料夾（%LOCALAPPDATA%\LineBridge）。 */
+  dataDir: string;
+  /** 資料夾裡會刪除的項目名稱（DB、附件、log、設定、Electron 快取）。 */
+  items: string[];
+}
+
+/** 執行清除：dataDir 要和預覽相同。成功後程式會結束並重新啟動。 */
+export interface DataClearInput {
+  dataDir: string;
+}
+
+/** MCP client 種類（和 src/main/mcp/client-config.ts 的 LocalClientKind 相同）。 */
+export const MCP_CLIENT_KINDS = ['claude', 'codex'] as const;
+export type McpClientKind = (typeof MCP_CLIENT_KINDS)[number];
+
+export interface McpClientStatus {
+  client: McpClientKind;
+  /** client 的設定資料夾存在。 */
+  installed: boolean;
+  /** 設定檔已有指向目前 MCP server 的項目，而且連得上。 */
+  connected: boolean;
+}
+
+/** 要寫入 client 設定的項目（和 client-config.ts 的 ClientConfigEntry 相同）。 */
+export type McpClientConfigEntry =
+  | { client: 'claude'; serverName: string; transport: 'stdio'; command: string; args: string[]; env: Record<string, string> }
+  | { client: 'codex'; serverName: string; transport: 'http'; url: string };
+
+/** 寫入 MCP 設定的預覽（和 client-config.ts 的 ClientConfigPlan 相同）；執行時原樣傳回，main 重新建立計畫並核對。 */
+export interface McpClientConfigPlan {
+  client: McpClientKind;
+  filePath: string;
+  fileExists: boolean;
+  /** add：設定檔還沒有 linebridge 項目；replace：取代本程式之前寫入的項目。 */
+  action: 'add' | 'replace';
+  entry: McpClientConfigEntry;
+  /** 寫入前備份到這裡；設定檔不存在時不備份（null）。 */
+  backupPath: string | null;
+  port: number;
+  contentSha256: string;
+}
+
+export interface McpClientConfigResult {
+  client: McpClientKind;
+  filePath: string;
+  backupPath: string | null;
+}
 
 /** 送出紀錄顯示的筆數（F6〈畫面區塊〉：最近 50 筆 send_log）。 */
 export const DASHBOARD_SEND_LOG_LIMIT = 50;
@@ -93,9 +149,14 @@ export interface DashboardApplyPermissionInput {
  * - dashboard_permission_changed：預覽之後權限已經被改過，沒有寫入（畫面重新讀取後再改）。
  * - dashboard_read_failed、dashboard_write_failed：讀寫 DB 失敗；`cause` 保留下層代碼（沒有時為 null）。
  * - dashboard_unavailable：DB 沒有開啟，無法變更權限或讀寫停送開關（停送開關無法讀取時，MCP 端一律當成打開）。
+ * - dashboard_open_folder_failed：無法開啟資料資料夾（T4.4）。
+ * - dashboard_clear_mismatch：執行清除時的資料夾和預覽不同，沒有清除（T4.4）。
+ * - dashboard_mcp_config_failed：讀取或寫入 MCP client 設定失敗（T4.4）；`cause` 是 client_config_* 代碼，
+ *   有下層代碼時接在冒號後面（例如 client_config_write_failed:EACCES）。
  */
 export const DASHBOARD_IPC_ERROR_CODES = ['dashboard_invalid_input', 'dashboard_chat_not_found', 'dashboard_permission_changed',
-  'dashboard_read_failed', 'dashboard_write_failed', 'dashboard_unavailable'] as const;
+  'dashboard_read_failed', 'dashboard_write_failed', 'dashboard_unavailable', 'dashboard_open_folder_failed', 'dashboard_clear_mismatch',
+  'dashboard_mcp_config_failed'] as const;
 export type DashboardIpcErrorCode = (typeof DASHBOARD_IPC_ERROR_CODES)[number];
 
 export type DashboardIpcResult<T> = { ok: true; value: T } | { ok: false; code: DashboardIpcErrorCode; cause: string | null };
@@ -268,5 +329,22 @@ export interface LineBridgeApi {
     getSendStopped(): Promise<DashboardIpcResult<boolean>>;
     /** 打開或關閉全域停送開關（立即生效，不跳確認視窗）；回傳寫入後讀回的值。 */
     setSendStopped(input: DashboardSendStoppedInput): Promise<DashboardIpcResult<boolean>>;
+  };
+  /** T4.4 資料管理（F6、SPEC §4）。 */
+  data: {
+    /** 用檔案總管開啟資料資料夾（不改變任何東西，不需確認）。 */
+    openFolder(): Promise<DashboardIpcResult<null>>;
+    /** 預覽「清除所有資料」（不刪除）。 */
+    previewClear(): Promise<DashboardIpcResult<DataClearPreview>>;
+    /** 執行清除（使用者確認後才呼叫）：程式先停止同步與 MCP、關閉 DB 並結束，重新啟動時刪除資料資料夾，再重新做初次匯入。 */
+    applyClear(input: DataClearInput): Promise<DashboardIpcResult<null>>;
+  };
+  /** T4.4 MCP client 設定（F4、F6〈變更確認〉）。 */
+  mcpClient: {
+    status(): Promise<DashboardIpcResult<McpClientStatus[]>>;
+    /** 預覽要寫入的設定（不寫入）。 */
+    preview(client: McpClientKind): Promise<DashboardIpcResult<McpClientConfigPlan>>;
+    /** 寫入設定（使用者確認後才呼叫；先備份原本的設定檔）。 */
+    apply(plan: McpClientConfigPlan): Promise<DashboardIpcResult<McpClientConfigResult>>;
   };
 }
