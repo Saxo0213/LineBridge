@@ -35,7 +35,10 @@ const CONVERSATION_REFRESH_MS = 5_000;
 function mergeRefreshed(current: ViewerMessage[], fresh: ViewerMessage[]): ViewerMessage[] {
   const oldest = current[0];
   const known = new Set(current.map((item) => item.messageId));
-  const inRange = oldest ? fresh.filter((item) => known.has(item.messageId) || item.occurredAt > oldest.occurredAt) : fresh;
+  // 範圍判斷和 DB 分頁的 cursor 一樣用 (occurredAt, messageId) 排序：同時間、ID 較大的也在已載入範圍內。
+  const newerThanOldest = (item: ViewerMessage): boolean => !!oldest && (item.occurredAt > oldest.occurredAt
+    || (item.occurredAt === oldest.occurredAt && item.messageId > oldest.messageId));
+  const inRange = oldest ? fresh.filter((item) => known.has(item.messageId) || newerThanOldest(item)) : fresh;
   const byId = new Map(inRange.map((item) => [item.messageId, item]));
   let changed = false;
   const kept = current.map((item) => {
