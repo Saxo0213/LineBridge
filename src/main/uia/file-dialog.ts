@@ -11,9 +11,11 @@ const UNCERTAIN_CLIENT_CODES: ReadonlySet<string> = new Set(['uia_client_timeout
  * 送檔案的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。
  * - `file_dialog_draft_present`：輸入框已有文字（cause：uia_state_draft_present）。
  * - `file_dialog_button_not_found`：找不到剛好一個「傳送檔案」鈕（cause：uia_file_button_not_found）。
- * - `file_dialog_not_verified`：選檔視窗沒有出現、不只一個、已經開著，或標題、按鈕、檔名欄核對不符、切換資料夾失敗，
- *   或最後一次按「開啟」後選檔視窗跳出訊息框（open_failed）；選檔視窗與訊息框都已確認關閉，沒有送出
- *   （cause：uia_file_dialog_*，stuck、close_failed 除外）。
+ * - `file_dialog_not_verified`：都沒有送出（cause：uia_file_dialog_*，stuck、close_failed 除外）。
+ *   - Invoke 前已經有選檔視窗開著（preexisting）：不 Invoke，也不碰那個視窗，它留著。
+ *   - Invoke 後選檔視窗沒有出現（not_found）。
+ *   - 本次開啟的選檔視窗不只一個、標題、按鈕、檔名欄核對不符、切換資料夾失敗，或最後一次按「開啟」後跳出訊息框（open_failed）：
+ *     選檔視窗與訊息框都已確認關閉。
  * - `file_dialog_left_open`：最後一次按「開啟」之前的核對失敗，但選檔視窗關不掉，留著要使用者處理；沒有送出
  *   （cause：uia_file_dialog_close_failed）。
  * - `file_dialog_stuck`：最後一次按「開啟」後選檔視窗沒有關閉，或跳出訊息框但關不掉（cause：uia_file_dialog_stuck）；可能已送出。
