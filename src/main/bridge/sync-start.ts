@@ -2,9 +2,9 @@
 // 改寫自 D:\LINEJS\apps\desktop\src\main\connected-facade.ts readBindableOfficialIdentity（約第 3743–3792 行）與
 // resumeExternalMonitorOnStartup 的入口：LINEJS 的 ownMid 來自 admin binding（已切除，F1〈從 LINEJS 切除〉），
 // LineBridge 一台機器只有一個帳號，直接用官方 LINE 回報的 MID。beginExternalImport 會自己判斷：初次匯入已完成就直接進入監控。
+// 依賴（匯入流程、來源保存、期限）全部由呼叫端（src/main/index.ts）傳入（ARCHITECTURE〈模組化介面〉）。
 import { ExternalMonitorDiagnosticFailure } from './external-monitor-diagnostics.js';
-import type { ExternalImportStart } from './initial-import.js';
-import { beginExternalImport } from './initial-import.js';
+import type { beginExternalImport, ExternalImportStart } from './initial-import.js';
 import type { ExternalMonitorRuntime, ExternalSourceSelection } from './monitor.js';
 
 /** 選定來源的保存位置（LineBridge 實作在 db/repositories/meta.ts）。 */
@@ -13,19 +13,27 @@ export interface ExternalSourceStore {
   bindVerifiedExternalSource(input: { ownMid: string; sourceIdentityDigest: string }): { sourceId: string; generation: number };
 }
 
+export interface OfficialLineSyncDeps {
+  runtime: ExternalMonitorRuntime;
+  store: ExternalSourceStore;
+  /** 初次匯入／進入監控的實作（LineBridge 傳入 initial-import.ts 的 beginExternalImport）。 */
+  beginImport: typeof beginExternalImport;
+  /** 讀取官方 LINE 帳號的期限（毫秒），由設定傳入。 */
+  identityTimeoutMs: number;
+}
+
+/** 錯誤代碼清單（ARCHITECTURE〈錯誤代碼〉）：本元件自己的代碼，加上 beginExternalImport 的代碼。 */
 export type OfficialSyncStart =
   | ExternalImportStart
   | { ok: false; code: 'OFFICIAL_IDENTITY_UNAVAILABLE'; message: string; retryable: boolean };
 
-const IDENTITY_TIMEOUT_MS = 60_000;
-
-export async function startOfficialLineSync(runtime: ExternalMonitorRuntime, store: ExternalSourceStore): Promise<OfficialSyncStart> {
-  const importer = await runtime.ensureOfficialSnapshotImporter();
+export async function startOfficialLineSync(deps: OfficialLineSyncDeps): Promise<OfficialSyncStart> {
+  const importer = await deps.runtime.ensureOfficialSnapshotImporter();
   if (!importer?.readOfficialIdentity) {
     return { ok: false, code: 'EXTERNAL_IMPORT_UNAVAILABLE', message: 'LINE history import is not available in this build.', retryable: false };
   }
   let failureCode = 'reader_identity_failed';
-  const identity = await importer.readOfficialIdentity({ signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS) }).catch((error: unknown) => {
+  const identity = await importer.readOfficialIdentity({ signal: AbortSignal.timeout(deps.identityTimeoutMs) }).catch((error: unknown) => {
     // 只保留 reader 的原因碼（例如 reader_inventory_failed），不保留其他文字。
     const message = error instanceof Error ? error.message : '';
     if (/^[a-z][a-z0-9_]{0,63}$/.test(message)) failureCode = message;
@@ -38,12 +46,12 @@ export async function startOfficialLineSync(runtime: ExternalMonitorRuntime, sto
   if (!identity || identity.status !== 'supported') {
     return { ok: false, code: 'OFFICIAL_IDENTITY_UNAVAILABLE', message: identity?.status === 'unsupported' ? identity.errorCode : failureCode, retryable: true };
   }
-  const selected = store.getSelectedExternalSource();
+  const selected = deps.store.getSelectedExternalSource();
   // 換了帳號時不沿用舊來源；bindVerifiedExternalSource 會建立新的 generation。
   const selectedSource = selected && selected.ownMid === identity.mid ? selected : null;
-  return beginExternalImport(runtime, {
+  return deps.beginImport(deps.runtime, {
     ownMid: identity.mid,
     selectedSource,
-    bindVerifiedExternalSource: (input) => store.bindVerifiedExternalSource(input),
+    bindVerifiedExternalSource: (input) => deps.store.bindVerifiedExternalSource(input),
   });
 }

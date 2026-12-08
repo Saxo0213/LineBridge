@@ -2,7 +2,7 @@
 // mentions 來源：D:\LINEJS\packages\line-worker\src\normalizer.ts mentions（約第 90–110 行，照搬；刪除：無）
 //   說明：官方 DB 路徑的 MENTIONEES 由 native bridge 解析後放進 ImportRow.mentionRanges（LINEJS 相同），
 //   toExternalObservation 只驗證 mentionRanges，不呼叫 mentions。mentions 依 docs/todo/M2.md T2.3 照搬，給讀取 _contentMetadata.MENTION 的地方用。
-import type { ExternalObservation } from '../db/repositories/external-monitor.js';
+import type { ExternalObservation } from '../db/index.js';
 import { NativeAttachmentDescriptorSchema, NativeStickerMetadataSchema } from '../../shared/contracts/native-source.js';
 import type { ImportRow } from './protocol.js';
 

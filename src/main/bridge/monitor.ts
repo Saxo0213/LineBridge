@@ -9,7 +9,7 @@
 // ensureOfficialSnapshotImporter 來源：同檔約第 621–642 行（照搬；options.audit 改為 logger 只記原因碼）
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- 照搬 LINEJS 原文，保留其非空斷言 */
 import { randomUUID } from 'node:crypto';
-import type { ExternalChangedMessage, ExternalDirectPollInput, ExternalDirectPollResult, ExternalMonitorRepository } from '../db/repositories/external-monitor.js';
+import type { ExternalChangedMessage, ExternalDirectPollInput, ExternalDirectPollResult, ExternalMonitorStore } from '../db/index.js';
 import type { Logger } from '../logger.js';
 import { classifyExternalMonitorFailure, clearExternalMonitorDiagnostic, ExternalMonitorDiagnosticFailure, externalMonitorBootstrapReason, externalMonitorDatabaseFailure,
   externalMonitorFailureDetail, externalMonitorProgressMessage, recordExternalMonitorDiagnostic as persistExternalMonitorDiagnostic,
@@ -56,7 +56,8 @@ export interface ExternalAttachmentHooks {
 }
 
 export interface ExternalMonitorRuntimeOptions {
-  externalMonitor: ExternalMonitorRepository;
+  /** LineBridge：只依賴 db 模組的契約（ExternalMonitorStore），由 src/main/index.ts 傳入實作。 */
+  externalMonitor: ExternalMonitorStore;
   /** LINEJS ConnectedFacadeOptions.officialSnapshotImporter：啟動時建立成功的 importer。 */
   officialSnapshotImporter?: OfficialSnapshotImporter;
   /** Reason code of a failed reader bootstrap. Used only when `officialSnapshotImporter` is missing. */
@@ -113,9 +114,13 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
     state.externalImportProgress = progress;
     options.onProgress?.(progress);
   }
-  async function recordExternalMonitorDiagnostic(_errorCode: string | undefined,
+  async function recordExternalMonitorDiagnostic(errorCode: string | undefined,
     ...args: Parameters<typeof persistExternalMonitorDiagnostic>): Promise<void> {
-    // LineBridge：LINEJS 先寫 options.audit（切除），再寫本機診斷檔；errorCode 只進 audit，所以這裡不使用。
+    // LineBridge：LINEJS 先寫 options.audit（切除），再寫本機診斷檔。audit 改成 logger，只記錄代碼
+    // （ARCHITECTURE〈錯誤代碼〉：保留元件代碼與下層原因碼）。
+    const [, stage, code, detail, phase, producer] = args;
+    options.logger?.warn('external-monitor', 'diagnostic', { stage, code, detail: detail ?? null, phase: phase ?? null,
+      producer: producer ?? null, errorCode: errorCode ?? null });
     await persistExternalMonitorDiagnostic(args[0], args[1], args[2], args[3], args[4], args[5]);
   }
 
@@ -136,7 +141,7 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
     };
     if (!importer) throw new ExternalMonitorDiagnosticFailure('external_monitor_reader_startup_failed', 'startup',
       officialImporterFailure, 'reader_resource_verification');
-    const committer: Pick<ExternalMonitorRepository, 'commitDirectPoll'> = externalMonitor;
+    const committer: Pick<ExternalMonitorStore, 'commitDirectPoll'> = externalMonitor;
     let checkpoint = input.checkpoint;
     // The first complete native polling round establishes the monitor high-water mark.
     // Pages within that round remain archive-only, even when the reader paginates.
@@ -247,7 +252,7 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
     const candidate = selected;
     const generation = Number(candidate.generation);
     if (!Number.isSafeInteger(generation) || generation < 1) return;
-    let initialState: ReturnType<ExternalMonitorRepository['getInitialImportState']>;
+    let initialState: ReturnType<ExternalMonitorStore['getInitialImportState']>;
     try {
       initialState = externalMonitor.getInitialImportState({ sourceId: candidate.sourceId, generation });
     } catch (error) {
@@ -272,7 +277,7 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
       committedRows: resumedState.committedCount, eligibleRows: resumedState.eligibleCount, message: null });
     const task = (async () => {
       try {
-        let fence: ReturnType<ExternalMonitorRepository['readBatchFence']>;
+        let fence: ReturnType<ExternalMonitorStore['readBatchFence']>;
         try {
           fence = externalMonitor.readBatchFence({ sourceId: candidate.sourceId,
             generation, signal: abort.signal });

@@ -6,8 +6,17 @@ import { createLogger } from './logger.js';
 import { isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { ExternalMonitorRepository, MetaRepository, migrate, openDatabase, type DatabaseSync } from './db/index.js';
-import { createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason, mainExternalSourceProbeAdmission,
-  OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime, type OfficialSnapshotImporter } from './bridge/index.js';
+import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
+  mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
+  type OfficialSnapshotImporter } from './bridge/index.js';
+
+/** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
+const SYNC_CONFIG = {
+  /** 讀取官方 LINE 目前登入帳號的期限。 */
+  identityTimeoutMs: 60_000,
+  /** 同步失敗時的本機診斷檔名（只含代碼，LINEJS 放在 userData）。 */
+  diagnosticFile: 'external-monitor-failure.json',
+} as const;
 
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -176,14 +185,18 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     ...(importer ? { officialSnapshotImporter: importer } : {}),
     ...(importerFailure ? { officialSnapshotImporterFailure: importerFailure } : {}),
     createOfficialSnapshotImporter: createImporter,
+    externalMonitorDiagnosticPath: join(paths.logsDir, SYNC_CONFIG.diagnosticFile),
     onProgress: (progress) => {
       if (progress.stage === lastStage) return;
       lastStage = progress.stage;
-      logger.info('sync', 'stage', { stage: progress.stage, committedRows: progress.committedRows, eligibleRows: progress.eligibleRows });
+      // 失敗階段的 message 是原因碼（externalMonitorProgressMessage），不含訊息內容。
+      logger.info('sync', 'stage', { stage: progress.stage, committedRows: progress.committedRows, eligibleRows: progress.eligibleRows,
+        ...(progress.stage === 'failed' ? { code: progress.message?.slice(0, 160) ?? null } : {}) });
     },
     logger,
   });
-  const started = await startOfficialLineSync(officialSync, meta);
+  const started = await startOfficialLineSync({ runtime: officialSync, store: meta, beginImport: beginExternalImport,
+    identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs });
   // 失敗時 message 是 reader 的原因碼（不含訊息內容）。
   logger.info('sync', 'start', started.ok ? { ok: true }
     : { ok: false, code: started.code, reason: started.message.slice(0, 160), retryable: started.retryable });

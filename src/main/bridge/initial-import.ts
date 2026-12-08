@@ -7,7 +7,7 @@
 //   LineBridge：externalMonitor.bindVerifiedExternalSource 拆成呼叫端的 bindVerifiedExternalSource（決定 sourceId／generation）
 //   加上 externalMonitor.beginInitialImport（建立 checkpoint），見「LineBridge：」註解）
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- 照搬 LINEJS 原文，保留其非空斷言 */
-import type { ExternalInitialImportState, ExternalMonitorRepository } from '../db/repositories/external-monitor.js';
+import type { ExternalInitialImportState, ExternalMonitorStore } from '../db/index.js';
 import { ExternalMonitorDiagnosticFailure, externalMonitorDatabaseFailure, externalMonitorFailureDetail,
   externalMonitorProgressMessage } from './external-monitor-diagnostics.js';
 import type { ExternalImportProgress, ExternalMonitorRuntime, ExternalSourceSelection } from './monitor.js';
@@ -40,7 +40,7 @@ export async function beginExternalImport(runtime: ExternalMonitorRuntime, input
   bindVerifiedExternalSource: BindVerifiedExternalSource;
 }): Promise<ExternalImportStart> {
   const options = runtime.options;
-  const externalMonitor: ExternalMonitorRepository = options.externalMonitor;
+  const externalMonitor: ExternalMonitorStore = options.externalMonitor;
   if (runtime.state.closing) return failure('SERVICE_CLOSING', 'Service is closing.');
   if (!await runtime.ensureOfficialSnapshotImporter()) return failure('EXTERNAL_IMPORT_UNAVAILABLE', 'LINE history import is not available in this build.');
   return runtime.runLifecycle(async () => {
@@ -76,7 +76,7 @@ export async function beginExternalImport(runtime: ExternalMonitorRuntime, input
         // LineBridge：checkpoint 沒有 sourceIdentityDigest；綁定時的值記在這裡，取代 LINEJS state.sourceIdentityDigest。
         let boundSourceIdentityDigest: string | null = null;
         if (previousState?.initialImportComplete && expectedSource && input.selectedSource) {
-          let fence: ReturnType<ExternalMonitorRepository['readBatchFence']>;
+          let fence: ReturnType<ExternalMonitorStore['readBatchFence']>;
           try {
             fence = externalMonitor.readBatchFence({ sourceId: expectedSource.sourceId,
               generation: expectedSource.generation, signal: abort.signal });

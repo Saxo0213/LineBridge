@@ -5,7 +5,9 @@ export { createExternalMonitorRuntime } from './monitor.js';
 export type { ExternalMonitorRuntime, ExternalMonitorRuntimeOptions, ExternalImportProgress, ExternalSourceSelection,
   ExternalAttachmentHooks, ExternalMonitorRetryHooks } from './monitor.js';
 export { startOfficialLineSync } from './sync-start.js';
-export type { ExternalSourceStore, OfficialSyncStart } from './sync-start.js';
+export type { ExternalSourceStore, OfficialLineSyncDeps, OfficialSyncStart } from './sync-start.js';
+export { beginExternalImport } from './initial-import.js';
+export type { ExternalImportStart } from './initial-import.js';
 export { mainExternalSourceProbeAdmission } from './external-source-probe-admission.js';
 export { OfficialBuildTrustService } from './official-build-trust.js';
 export type { OfficialBuildTrustStore } from './official-build-trust.js';

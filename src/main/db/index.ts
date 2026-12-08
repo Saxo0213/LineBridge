@@ -3,5 +3,15 @@ export { openDatabase, transaction } from './connection.js';
 export { migrate } from './migrate.js';
 export type { DatabaseSync } from './sqlite.js';
 export { ExternalMonitorRepository } from './repositories/external-monitor.js';
+export type { ExternalChangedMessage, ExternalDirectPollInput, ExternalDirectPollResult, ExternalInitialImportState,
+  ExternalObservation } from './repositories/external-monitor.js';
+import type { ExternalMonitorRepository } from './repositories/external-monitor.js';
+/**
+ * F1 同步需要的寫入契約（只有公開方法，沒有私有成員）。任何符合這個型別的實作都能傳給 bridge，
+ * 不必是 ExternalMonitorRepository 本身（ARCHITECTURE〈模組化介面〉）。
+ */
+export type ExternalMonitorStore = Pick<ExternalMonitorRepository, 'commitDirectPoll' | 'beginInitialImport' | 'completeInitialImport'
+  | 'getInitialImportState' | 'readBatchFence' | 'resetUnfinishedInitialImport' | 'stageAndProjectBatch' | 'storeNativeCatalogPage'
+  | 'storeNativeDirectoryPage'>;
 export { MetaRepository } from './repositories/meta.js';
 export type { ExternalSourceRecord } from './repositories/meta.js';
