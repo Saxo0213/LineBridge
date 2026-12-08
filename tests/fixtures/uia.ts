@@ -29,6 +29,7 @@ export const UIA_ERROR_CODES = [
   'uia_filter_switch_failed',
   'uia_chat_not_found',
   'uia_candidate_changed',
+  'uia_candidate_name_mismatch',
   'uia_invoke_unavailable',
   'uia_invoke_failed',
   'uia_open_title_mismatch',
@@ -42,55 +43,84 @@ export const UIA_ERROR_CODES = [
 
 const NO_INFO = { exactName: false, isGroup: false, memberCount: null, unreadCount: null, dateLabel: null };
 
-/** 聊天清單項目 Name（uia-components.md §4 的格式）與預期的解析結果。 */
+/**
+ * 聊天清單項目 Name（uia-components.md §4 的格式；群組格式依 T5.1 同名實測：具名群組＝「名稱, N人, …」，
+ * 未命名群組＝「成員1, 成員2, …, N人, …」）與預期的解析結果。chatName = 「N人」欄之前的全部欄位，沒有「N人」欄時是 title。
+ */
 export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expected: Record<string, unknown> }[] = [
   {
     label: 'name only (no messages yet)',
     title: 'Fake Person A',
     name: 'Fake Person A',
-    expected: { candidate: true, ...NO_INFO, exactName: true },
+    expected: { candidate: true, ...NO_INFO, exactName: true, chatName: 'Fake Person A' },
   },
   {
     label: '1:1 without unread',
     title: 'Fake Person A',
     name: 'Fake Person A, fake preview text, 2026年12月8日',
-    expected: { candidate: true, ...NO_INFO, dateLabel: '2026年12月8日' },
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', dateLabel: '2026年12月8日' },
   },
   {
     label: '1:1 with unread count',
     title: 'Fake Person A',
     name: 'Fake Person A, 2, fake preview text, 上午 9:41',
-    expected: { candidate: true, ...NO_INFO, unreadCount: 2, dateLabel: '上午 9:41' },
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', unreadCount: 2, dateLabel: '上午 9:41' },
   },
   {
     label: 'preview made of digits is not an unread count when only two fields follow',
     title: 'Fake Person A',
     name: 'Fake Person A, 123, 昨天',
-    expected: { candidate: true, ...NO_INFO, dateLabel: '昨天' },
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', dateLabel: '昨天' },
   },
   {
     label: 'digit-only preview after an unread count is parsed by field position',
     title: 'Fake Person A',
     name: 'Fake Person A, 2, 987654, 2026年12月8日',
-    expected: { candidate: true, ...NO_INFO, unreadCount: 2, dateLabel: '2026年12月8日' },
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', unreadCount: 2, dateLabel: '2026年12月8日' },
   },
   {
-    label: 'group with members and N人',
+    label: 'named group: N人 right after the name',
     title: 'Fake Group B',
-    name: 'Fake Group B, Fake Member 1, Fake Member 2, 3人, fake preview, 2026年12月7日',
-    expected: { candidate: true, ...NO_INFO, isGroup: true, memberCount: 3, dateLabel: '2026年12月7日' },
+    name: 'Fake Group B, 3人, fake preview, 2026年12月7日',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, dateLabel: '2026年12月7日' },
   },
   {
-    label: 'group without messages ends with N人',
+    label: 'named group without messages ends with N人',
     title: 'Fake Group B',
-    name: 'Fake Group B, Fake Member 1, 12人',
-    expected: { candidate: true, ...NO_INFO, isGroup: true, memberCount: 12 },
+    name: 'Fake Group B, 12人',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 12 },
+  },
+  {
+    label: 'unnamed group searched by its full member list',
+    title: 'Fake Member 1, Fake Member 2, Fake Member 3',
+    name: 'Fake Member 1, Fake Member 2, Fake Member 3, 3人, fake preview, 2026年12月7日',
+    expected: {
+      candidate: true,
+      ...NO_INFO,
+      chatName: 'Fake Member 1, Fake Member 2, Fake Member 3',
+      isGroup: true,
+      memberCount: 3,
+      dateLabel: '2026年12月7日',
+    },
+  },
+  {
+    label: 'unnamed group whose first member has the title is a candidate with a longer chatName',
+    title: 'Fake Person A',
+    name: 'Fake Person A, Fake Person A, Fake Member 2, 3人, fake preview, 2026年12月7日',
+    expected: {
+      candidate: true,
+      ...NO_INFO,
+      chatName: 'Fake Person A, Fake Person A, Fake Member 2',
+      isGroup: true,
+      memberCount: 3,
+      dateLabel: '2026年12月7日',
+    },
   },
   {
     label: 'title that itself contains the separator',
     title: 'Fake, Comma Room',
     name: 'Fake, Comma Room, fake preview, 2026年12月6日',
-    expected: { candidate: true, ...NO_INFO, dateLabel: '2026年12月6日' },
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake, Comma Room', dateLabel: '2026年12月6日' },
   },
   {
     label: 'longer name with the same prefix is not a candidate',

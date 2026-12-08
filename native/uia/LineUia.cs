@@ -53,6 +53,7 @@ internal static class LineUia {
     "uia_filter_switch_failed",     // 無法確認焦點在「全部」鈕上（LINE 不在前景或焦點被移走），篩選沒有切回「全部」
     "uia_chat_not_found",           // 聊天清單沒有同名候選
     "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
+    "uia_candidate_name_mismatch",  // open_chat：候選的聊天室名稱（chatName）不等於 title，不 Invoke（回應帶 chatName）
     "uia_invoke_unavailable",       // 清單項目沒有 InvokePattern
     "uia_invoke_failed",            // Invoke 丟出例外
     "uia_open_title_mismatch",      // Invoke 後，時限內目前聊天室標題沒有變成預期的聊天室
@@ -270,6 +271,7 @@ internal static class LineUia {
 
   internal sealed class ChatItemInfo {
     public bool ExactName;
+    public string ChatName;   // 推測的聊天室名稱（群組：「N人」欄之前的所有欄位）；open_chat 只接受 ChatName == title 的候選
     public int? UnreadCount;
     public int? MemberCount;
     public string DateLabel;
@@ -283,7 +285,7 @@ internal static class LineUia {
   internal static ChatItemInfo ParseChatItem(string name, string title, NameFormat f) {
     if (name == null || title == null) return null;
     var info = new ChatItemInfo();
-    if (name == title) { info.ExactName = true; return info; }
+    if (name == title) { info.ExactName = true; info.ChatName = title; return info; }
     string prefix = title + f.Separator;
     if (!name.StartsWith(prefix, StringComparison.Ordinal)) return null;
     string[] fields = name.Substring(prefix.Length).Split(new string[] { f.Separator }, StringSplitOptions.None);
@@ -299,6 +301,9 @@ internal static class LineUia {
     }
     int last = fields.Length - 1;
     if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];
+    // 群組的聊天室名稱是「N人」欄之前的全部欄位（未命名群組＝成員名稱逐欄列出；T5.1 同名實測：第一個成員和 title 同名的
+    // 未命名群組也會以 title 開頭）。沒有「N人」欄時名稱就是 title。
+    info.ChatName = memberAt > start ? title + f.Separator + String.Join(f.Separator, fields, start, memberAt - start) : title;
     return info;
   }
 
@@ -346,6 +351,7 @@ internal static class LineUia {
 
   static Dictionary<string, object> InfoFields(Dictionary<string, object> r, ChatItemInfo info) {
     r["exactName"] = info.ExactName;
+    r["chatName"] = info.ChatName;
     r["isGroup"] = info.MemberCount.HasValue;
     r["memberCount"] = info.MemberCount;
     r["unreadCount"] = info.UnreadCount;
@@ -856,7 +862,11 @@ internal static class LineUia {
     List<Node> items = ChatListItems(profile, scene);
     if (index >= items.Count) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
     Node item = items[index];
-    if (ParseChatItem(LiveName(item), title, profile.Format) == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
+    ChatItemInfo candidate = ParseChatItem(LiveName(item), title, profile.Format);
+    if (candidate == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
+    // 候選的聊天室名稱比 title 長（例如第一個成員同名的未命名群組）：開啟後標題不會相符，所以 Invoke 前就拒絕，
+    // 不切換畫面。要開這個候選，用 find_chat 回傳的 chatName 當 title。
+    if (candidate.ChatName != title) throw new UiaFailure("uia_candidate_name_mismatch").With("chatName", candidate.ChatName);
     object pattern;
     if (!item.HasInvoke || !item.Element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) throw new UiaFailure("uia_invoke_unavailable");
     // Invoke 前最後再讀一次 Name：同一列可能已經換成別的聊天室。
