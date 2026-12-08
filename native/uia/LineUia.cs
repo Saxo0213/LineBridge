@@ -1,0 +1,798 @@
+// F3 T5.1：LineUia.exe，用 UI Automation 在官方 LINE 的聊天清單找聊天室、開啟聊天室、讀目前聊天室標題。
+// 新寫，不是照搬。參考（唯讀）：
+//   D:\LINEJS-research\line-pc-accessibility\tools\uia-write-test.ps1（select 步驟：清單項目 Invoke、確認標題）
+//   X:\0000_ArchApp\LineBridge-S\uia-survey\tools\check.ps1（ClassName 鏈的寫法與檢查點比對方式）
+//
+// 協定：stdin 每行一個 JSON 請求，stdout 每行一個 JSON 回應；stdin 結束時程式結束。
+//   請求：{"id"?: 字串或整數, "command": "...", ...參數}
+//   回應：{"ok":true, ...} 或 {"ok":false, "code":"uia_<原因>", ...}。不回傳自由文字。
+//   不寫 log、不寫 stderr、不寫檔案；聊天室名稱只出現在回給呼叫者的 stdout。
+// 指令：
+//   version                                      環境檢查：LINE 版本白名單 + 結構檢查點
+//   find_chat {title}                            聊天清單中第一欄等於 title 的所有候選
+//   open_chat {index, title, timeoutMs?, pollMs?} 重新列舉、核對候選後 Invoke，再確認目前聊天室標題
+//   current_title                                目前開著的聊天室標題（主視窗與個別視窗 ChatWindow）
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、error_codes
+// 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
+//
+// T5.1 限制：不送出、不碰輸入框、不開選單、不切分頁。唯一的 Invoke 對象是聊天清單項目
+// （白名單 chatListItem 選到的 Button），屬於 uia-capabilities.md §0 的 U 類操作。
+// 定位只用 ClassName 鏈與樹狀位置（F3〈元素路徑〉）；Name 只用來比對聊天室名稱，不用來定位。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Automation;
+
+internal static class LineUia {
+  // 錯誤代碼清單（ARCHITECTURE〈錯誤代碼〉）。新增代碼時同時加在這裡與 docs/review/evidence/T5.1.md。
+  internal static readonly string[] ErrorCodes = new string[] {
+    "uia_request_invalid",          // 請求不是 JSON 物件、缺 command、id 型別不對、超過長度上限
+    "uia_command_unknown",          // 不認得的指令；--pure 模式下呼叫 UIA 指令，或一般模式下呼叫純函式指令
+    "uia_argument_invalid",         // 參數缺少、型別或範圍不對（回應帶 argument）；啟動引數不對
+    "uia_whitelist_unreadable",     // 白名單檔讀不到
+    "uia_whitelist_invalid",        // 白名單格式不對
+    "uia_line_not_running",         // 找不到 LINE 程序
+    "uia_line_version_unreadable",  // 讀不到 LINE.exe 的檔案版本
+    "uia_line_version_ambiguous",   // 多個 LINE 程序的版本不同（回應帶 versions）
+    "uia_version_unsupported",      // 版本不在白名單（回應帶 version、supportedVersions）
+    "uia_main_window_not_found",    // 找不到主視窗（例如縮到系統匣）
+    "uia_main_window_ambiguous",    // 同時有多個主視窗
+    "uia_structure_mismatch",       // 白名單檢查點失敗（回應帶 failed、checkpoints）
+    "uia_chat_tab_not_active",      // 不在「聊天」分頁（主視窗沒有 MainChatPanel）
+    "uia_chat_not_found",           // 聊天清單沒有同名候選
+    "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
+    "uia_invoke_unavailable",       // 清單項目沒有 InvokePattern
+    "uia_invoke_failed",            // Invoke 丟出例外
+    "uia_open_title_mismatch",      // Invoke 後，時限內目前聊天室標題沒有變成預期的聊天室
+    "uia_chat_not_open",            // 主視窗與個別視窗都沒有開著的聊天室
+    "uia_title_not_found",          // 有聊天室，但標題列沒有 Name 非空的按鈕
+    "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
+    "uia_internal"                  // 未預期的例外
+  };
+
+  const int MaxRequestChars = 65536;
+  const int MaxIdChars = 200;
+  const int MaxNameChars = 1000;
+  const int MaxListIndex = 100000;
+  static readonly string[] SupportedPatterns = new string[] { "InvokePattern", "WindowPattern", "SelectionPattern" };
+  static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+
+  internal sealed class UiaFailure : Exception {
+    public readonly string Code;
+    public readonly Dictionary<string, object> Extra = new Dictionary<string, object>();
+    public UiaFailure(string code) : base(code) { Code = code; }
+    public UiaFailure With(string key, object value) { Extra[key] = value; return this; }
+  }
+
+  // ---------------- 白名單 ----------------
+
+  internal sealed class Selector {
+    public Regex Chain;
+    public string ControlType;
+    public int SameClassIndex = -1;
+    public Regex PathRegex;
+  }
+
+  internal sealed class Checkpoint {
+    public string Id;
+    public string Window;        // "main" 或 "chat"
+    public Regex AppliesIf;      // null = 一律檢查；否則視窗裡有節點的鏈符合才檢查
+    public Selector Select;
+    public int Count = -1;
+    public int MinCount = -1;
+    public string ControlType;
+    public string[] Patterns = new string[0];
+    public bool NameNonEmpty;
+  }
+
+  internal sealed class NameFormat {
+    public string Separator;
+    public Regex UnreadCount;    // 第 1 組是數字
+    public Regex MemberCount;    // 第 1 組是數字，例如 ^(\d+)人$
+  }
+
+  internal sealed class Profile {
+    public string Version;
+    public string MainWindowClass;
+    public string ChatWindowClass;
+    public Regex ChatsTab;
+    public Selector ChatListItem;
+    public Selector ChatTitleBar;
+    public string ChatTitleButtonClass;
+    public NameFormat Format;
+    public List<Checkpoint> Checkpoints = new List<Checkpoint>();
+  }
+
+  internal sealed class Whitelist {
+    public string ProcessName;
+    public SortedDictionary<string, Profile> Versions = new SortedDictionary<string, Profile>(StringComparer.Ordinal);
+
+    public static Whitelist Load(string path) {
+      string text;
+      try { text = File.ReadAllText(path, Encoding.UTF8); }
+      catch (Exception) { throw new UiaFailure("uia_whitelist_unreadable"); }
+      try { return Parse(text); }
+      catch (UiaFailure) { throw; }
+      catch (Exception) { throw new UiaFailure("uia_whitelist_invalid"); }
+    }
+
+    static Whitelist Parse(string text) {
+      Dictionary<string, object> root = Json.DeserializeObject(text) as Dictionary<string, object>;
+      if (root == null) throw Invalid();
+      object schema;
+      if (!root.TryGetValue("schema", out schema) || !(schema is int) || (int)schema != 1) throw Invalid();
+      var list = new Whitelist();
+      list.ProcessName = Str(root, "processName");
+      Dictionary<string, object> versions = Obj(root, "versions");
+      if (versions.Count == 0) throw Invalid();
+      foreach (KeyValuePair<string, object> entry in versions) {
+        Dictionary<string, object> v = entry.Value as Dictionary<string, object>;
+        if (v == null || entry.Key.Trim().Length == 0) throw Invalid();
+        var p = new Profile();
+        p.Version = entry.Key;
+        p.MainWindowClass = Str(v, "mainWindowClass");
+        p.ChatWindowClass = Str(v, "chatWindowClass");
+        p.ChatsTab = Rx(Str(v, "chatsTab"));
+        p.ChatListItem = Sel(Obj(v, "chatListItem"));
+        p.ChatTitleBar = Sel(Obj(v, "chatTitleBar"));
+        p.ChatTitleButtonClass = Str(v, "chatTitleButtonClass");
+        Dictionary<string, object> f = Obj(v, "nameFormat");
+        p.Format = new NameFormat();
+        p.Format.Separator = Str(f, "separator");
+        p.Format.UnreadCount = CountRx(Str(f, "unreadCount"));
+        p.Format.MemberCount = CountRx(Str(f, "memberCount"));
+        object[] checkpoints = Arr(v, "checkpoints");
+        if (checkpoints.Length == 0) throw Invalid();
+        foreach (object item in checkpoints) {
+          Dictionary<string, object> c = item as Dictionary<string, object>;
+          if (c == null) throw Invalid();
+          var cp = new Checkpoint();
+          cp.Id = Str(c, "id");
+          cp.Window = Str(c, "window");
+          if (cp.Window != "main" && cp.Window != "chat") throw Invalid();
+          object applies;
+          if (c.TryGetValue("appliesIf", out applies) && applies != null) {
+            string s = applies as string;
+            if (String.IsNullOrEmpty(s)) throw Invalid();
+            cp.AppliesIf = Rx(s);
+          }
+          cp.Select = Sel(Obj(c, "select"));
+          Dictionary<string, object> e = Obj(c, "expect");
+          cp.Count = OptInt(e, "count");
+          cp.MinCount = OptInt(e, "minCount");
+          if (cp.Count < 0 && cp.MinCount < 0) throw Invalid();
+          cp.ControlType = OptStr(e, "controlType");
+          object patterns;
+          if (e.TryGetValue("patternsInclude", out patterns)) {
+            object[] arr = patterns as object[];
+            if (arr == null) throw Invalid();
+            cp.Patterns = new string[arr.Length];
+            for (int i = 0; i < arr.Length; i++) {
+              string name = arr[i] as string;
+              if (name == null || Array.IndexOf(SupportedPatterns, name) < 0) throw Invalid();
+              cp.Patterns[i] = name;
+            }
+          }
+          object nameNonEmpty;
+          if (e.TryGetValue("nameNonEmpty", out nameNonEmpty)) {
+            if (!(nameNonEmpty is bool)) throw Invalid();
+            cp.NameNonEmpty = (bool)nameNonEmpty;
+          }
+          p.Checkpoints.Add(cp);
+        }
+        list.Versions[p.Version] = p;
+      }
+      return list;
+    }
+
+    static UiaFailure Invalid() { return new UiaFailure("uia_whitelist_invalid"); }
+    static string Str(Dictionary<string, object> d, string key) {
+      object v; string s;
+      if (!d.TryGetValue(key, out v) || (s = v as string) == null || s.Length == 0) throw Invalid();
+      return s;
+    }
+    static string OptStr(Dictionary<string, object> d, string key) {
+      object v;
+      if (!d.TryGetValue(key, out v) || v == null) return null;
+      string s = v as string;
+      if (String.IsNullOrEmpty(s)) throw Invalid();
+      return s;
+    }
+    static int OptInt(Dictionary<string, object> d, string key) {
+      object v;
+      if (!d.TryGetValue(key, out v) || v == null) return -1;
+      if (!(v is int) || (int)v < 0) throw Invalid();
+      return (int)v;
+    }
+    static Dictionary<string, object> Obj(Dictionary<string, object> d, string key) {
+      object v; Dictionary<string, object> o;
+      if (!d.TryGetValue(key, out v) || (o = v as Dictionary<string, object>) == null) throw Invalid();
+      return o;
+    }
+    static object[] Arr(Dictionary<string, object> d, string key) {
+      object v; object[] a;
+      if (!d.TryGetValue(key, out v) || (a = v as object[]) == null) throw Invalid();
+      return a;
+    }
+    static Regex Rx(string pattern) {
+      return new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    }
+    static Regex CountRx(string pattern) {
+      Regex r = Rx(pattern);
+      if (r.GetGroupNumbers().Length < 2) throw Invalid();
+      return r;
+    }
+    static Selector Sel(Dictionary<string, object> d) {
+      var s = new Selector();
+      s.Chain = Rx(Str(d, "chain"));
+      s.ControlType = OptStr(d, "controlType");
+      s.SameClassIndex = OptInt(d, "sameClassIndex");
+      string path = OptStr(d, "pathRegex");
+      if (path != null) s.PathRegex = Rx(path);
+      return s;
+    }
+  }
+
+  // ---------------- 純函式（--pure 模式與 UIA 指令共用） ----------------
+
+  /// <summary>版本白名單判斷：版本不在白名單就丟 uia_version_unsupported，並帶版本資訊。</summary>
+  internal static Profile RequireProfile(Whitelist list, string version) {
+    Profile p;
+    if (version != null && list.Versions.TryGetValue(version, out p)) return p;
+    throw new UiaFailure("uia_version_unsupported").With("version", version).With("supportedVersions", new List<string>(list.Versions.Keys));
+  }
+
+  internal sealed class ChatItemInfo {
+    public bool ExactName;
+    public int? UnreadCount;
+    public int? MemberCount;
+    public string DateLabel;
+  }
+
+  /// <summary>
+  /// 聊天清單項目 Name（「名稱, 預覽, 日期」；有未讀時「名稱, 未讀數, 預覽, 日期」；群組多「N人」欄）
+  /// 第一欄等於 title 時回傳解析結果，否則回 null。title 本身可以含分隔字串。
+  /// 預覽內容不回傳（F3：UIA 不讀訊息內容）。
+  /// </summary>
+  internal static ChatItemInfo ParseChatItem(string name, string title, NameFormat f) {
+    if (name == null || title == null) return null;
+    var info = new ChatItemInfo();
+    if (name == title) { info.ExactName = true; return info; }
+    string prefix = title + f.Separator;
+    if (!name.StartsWith(prefix, StringComparison.Ordinal)) return null;
+    string[] fields = name.Substring(prefix.Length).Split(new string[] { f.Separator }, StringSplitOptions.None);
+    int start = 0;
+    if (fields.Length >= 3) {
+      int? unread = CountOf(f.UnreadCount, fields[0]);
+      if (unread.HasValue) { info.UnreadCount = unread; start = 1; }
+    }
+    int memberAt = -1;
+    for (int i = start; i < fields.Length; i++) {
+      int? members = CountOf(f.MemberCount, fields[i]);
+      if (members.HasValue) { info.MemberCount = members; memberAt = i; break; }
+    }
+    int last = fields.Length - 1;
+    if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];
+    return info;
+  }
+
+  /// <summary>目前聊天室標題和預期名稱的比對：exact（相同）、group_suffix（預期名稱後面只多一欄「N人」）、none。</summary>
+  internal static string MatchTitle(string current, string expected, NameFormat f) {
+    if (current == null || expected == null) return "none";
+    if (current == expected) return "exact";
+    string prefix = expected + f.Separator;
+    if (!current.StartsWith(prefix, StringComparison.Ordinal)) return "none";
+    string rest = current.Substring(prefix.Length);
+    if (rest.IndexOf(f.Separator, StringComparison.Ordinal) >= 0) return "none";
+    return CountOf(f.MemberCount, rest).HasValue ? "group_suffix" : "none";
+  }
+
+  static int? CountOf(Regex pattern, string field) {
+    Match m = pattern.Match(field);
+    int value;
+    if (!m.Success || !Int32.TryParse(m.Groups[1].Value, out value)) return null;
+    return value;
+  }
+
+  static Dictionary<string, object> InfoFields(Dictionary<string, object> r, ChatItemInfo info) {
+    r["exactName"] = info.ExactName;
+    r["isGroup"] = info.MemberCount.HasValue;
+    r["memberCount"] = info.MemberCount;
+    r["unreadCount"] = info.UnreadCount;
+    r["dateLabel"] = info.DateLabel;
+    return r;
+  }
+
+  // ---------------- 請求與回應 ----------------
+
+  static int Main(string[] args) {
+    var writer = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+    writer.AutoFlush = true;
+    writer.NewLine = "\n";
+    bool pure = false;
+    string whitelistPath = null;
+    for (int i = 0; i < args.Length; i++) {
+      if (args[i] == "--pure") pure = true;
+      else if (args[i] == "--whitelist" && i + 1 < args.Length && whitelistPath == null) whitelistPath = args[++i];
+      else {
+        writer.WriteLine(Json.Serialize(Fail("uia_argument_invalid")));
+        return 2;
+      }
+    }
+    if (whitelistPath == null) whitelistPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "uia-whitelist.json");
+    Whitelist whitelist = null;
+    string whitelistError = null;
+    try { whitelist = Whitelist.Load(whitelistPath); } catch (UiaFailure f) { whitelistError = f.Code; }
+
+    var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+    string line;
+    while ((line = reader.ReadLine()) != null) {
+      if (line.Trim().Length == 0) continue;
+      writer.WriteLine(Json.Serialize(Handle(line, pure, whitelist, whitelistError)));
+    }
+    return 0;
+  }
+
+  internal static Dictionary<string, object> Handle(string line, bool pure, Whitelist whitelist, string whitelistError) {
+    object id = null;
+    try {
+      if (line.Length > MaxRequestChars) throw new UiaFailure("uia_request_invalid");
+      Dictionary<string, object> request;
+      try { request = Json.DeserializeObject(line) as Dictionary<string, object>; } catch (Exception) { request = null; }
+      if (request == null) throw new UiaFailure("uia_request_invalid");
+      object rawId;
+      if (request.TryGetValue("id", out rawId)) {
+        string s = rawId as string;
+        if ((s != null && s.Length <= MaxIdChars) || rawId is int || rawId is long) id = rawId;
+        else throw new UiaFailure("uia_request_invalid");
+      }
+      object rawCommand;
+      string command = request.TryGetValue("command", out rawCommand) ? rawCommand as string : null;
+      if (String.IsNullOrEmpty(command)) throw new UiaFailure("uia_request_invalid");
+      Dictionary<string, object> result = pure
+        ? RunPure(command, request, whitelist, whitelistError)
+        : RunLine(command, request, whitelist, whitelistError);
+      return WithId(result, id);
+    } catch (UiaFailure f) {
+      Dictionary<string, object> r = Fail(f.Code);
+      foreach (KeyValuePair<string, object> e in f.Extra) r[e.Key] = e.Value;
+      return WithId(r, id);
+    } catch (ElementNotAvailableException) {
+      return WithId(Fail("uia_element_unavailable"), id);
+    } catch (Exception) {
+      return WithId(Fail("uia_internal"), id);
+    }
+  }
+
+  static Dictionary<string, object> RunPure(string command, Dictionary<string, object> request, Whitelist whitelist, string whitelistError) {
+    if (command == "error_codes") {
+      Dictionary<string, object> codes = Ok();
+      codes["codes"] = ErrorCodes;
+      return codes;
+    }
+    if (command != "check_version" && command != "parse_chat_item" && command != "match_title") throw new UiaFailure("uia_command_unknown");
+    RequireWhitelist(whitelist, whitelistError);
+    string version = RequireString(request, "version", 64);
+    if (command == "parse_chat_item") {
+      string name = RequireString(request, "name", MaxNameChars);
+      string title = RequireString(request, "title", MaxNameChars);
+      Profile p = RequireProfile(whitelist, version);
+      ChatItemInfo info = ParseChatItem(name, title, p.Format);
+      Dictionary<string, object> r = Ok();
+      r["candidate"] = info != null;
+      if (info != null) InfoFields(r, info);
+      return r;
+    }
+    if (command == "match_title") {
+      string current = RequireString(request, "current", MaxNameChars);
+      string expected = RequireString(request, "expected", MaxNameChars);
+      Profile p = RequireProfile(whitelist, version);
+      Dictionary<string, object> r = Ok();
+      r["match"] = MatchTitle(current, expected, p.Format);
+      return r;
+    }
+    RequireProfile(whitelist, version);
+    Dictionary<string, object> ok = Ok();
+    ok["version"] = version;
+    ok["supported"] = true;
+    return ok;
+  }
+
+  static Dictionary<string, object> RunLine(string command, Dictionary<string, object> request, Whitelist whitelist, string whitelistError) {
+    if (command != "version" && command != "find_chat" && command != "open_chat" && command != "current_title") throw new UiaFailure("uia_command_unknown");
+    // 先檢查參數，參數不對就不碰 LINE。
+    string title = null;
+    int index = 0, timeoutMs = 0, pollMs = 0;
+    if (command == "find_chat" || command == "open_chat") title = RequireString(request, "title", MaxNameChars);
+    if (command == "open_chat") {
+      index = RequireInt(request, "index", 0, MaxListIndex);
+      timeoutMs = OptionalInt(request, "timeoutMs", 500, 15000, 5000);
+      pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
+    }
+    RequireWhitelist(whitelist, whitelistError);
+    LineProcess line = DetectLine(whitelist.ProcessName);
+    try {
+      Profile profile = RequireProfile(whitelist, line.Version);
+      Scene scene = Observe(line, profile);
+      List<object> checkpoints = CheckStructure(profile, scene);
+      if (command == "version") {
+        Dictionary<string, object> r = Ok();
+        r["version"] = line.Version;
+        r["supported"] = true;
+        r["checkpoints"] = checkpoints;
+        return r;
+      }
+      if (command == "find_chat") return FindChat(profile, scene, title, line.Version);
+      if (command == "open_chat") return OpenChat(profile, scene, line, index, title, timeoutMs, pollMs);
+      return CurrentTitle(profile, scene, line.Version);
+    } catch (UiaFailure f) {
+      if (!f.Extra.ContainsKey("version")) f.Extra["version"] = line.Version;
+      throw;
+    } catch (ElementNotAvailableException) {
+      throw new UiaFailure("uia_element_unavailable").With("version", line.Version);
+    }
+  }
+
+  static void RequireWhitelist(Whitelist whitelist, string whitelistError) {
+    if (whitelist == null) throw new UiaFailure(whitelistError ?? "uia_whitelist_unreadable");
+  }
+
+  static string RequireString(Dictionary<string, object> request, string key, int maxLength) {
+    object v;
+    string s = request.TryGetValue(key, out v) ? v as string : null;
+    if (s == null || s.Trim().Length == 0 || s.Length > maxLength) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    return s;
+  }
+
+  static int RequireInt(Dictionary<string, object> request, string key, int min, int max) {
+    object v;
+    if (!request.TryGetValue(key, out v) || !(v is int) || (int)v < min || (int)v > max) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    return (int)v;
+  }
+
+  static int OptionalInt(Dictionary<string, object> request, string key, int min, int max, int fallback) {
+    object v;
+    if (!request.TryGetValue(key, out v) || v == null) return fallback;
+    return RequireInt(request, key, min, max);
+  }
+
+  static Dictionary<string, object> Ok() {
+    var r = new Dictionary<string, object>();
+    r["ok"] = true;
+    return r;
+  }
+
+  static Dictionary<string, object> Fail(string code) {
+    var r = new Dictionary<string, object>();
+    r["ok"] = false;
+    r["code"] = code;
+    return r;
+  }
+
+  static Dictionary<string, object> WithId(Dictionary<string, object> result, object id) {
+    if (id == null) return result;
+    var r = new Dictionary<string, object>();
+    r["id"] = id;
+    foreach (KeyValuePair<string, object> e in result) r[e.Key] = e.Value;
+    return r;
+  }
+
+  // ---------------- LINE 程序與版本 ----------------
+
+  const uint ProcessQueryLimitedInformation = 0x1000;
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+  sealed class LineProcess {
+    public readonly HashSet<int> ProcessIds = new HashSet<int>();
+    public string Version;
+  }
+
+  static LineProcess DetectLine(string processName) {
+    Process[] processes = Process.GetProcessesByName(processName);
+    if (processes.Length == 0) throw new UiaFailure("uia_line_not_running");
+    var line = new LineProcess();
+    var versions = new SortedSet<string>(StringComparer.Ordinal);
+    foreach (Process p in processes) {
+      using (p) {
+        line.ProcessIds.Add(p.Id);
+        string v = ReadFileVersion(p.Id);
+        if (v != null) versions.Add(v);
+      }
+    }
+    if (versions.Count == 0) throw new UiaFailure("uia_line_version_unreadable");
+    if (versions.Count > 1) throw new UiaFailure("uia_line_version_ambiguous").With("versions", new List<string>(versions));
+    line.Version = versions.Min;
+    return line;
+  }
+
+  // LINE.exe 的檔案版本（和 check.ps1 的 VersionInfo.FileVersion 相同，例如 26.6.0.4004）。不回傳路徑（含使用者名稱）。
+  static string ReadFileVersion(int processId) {
+    IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+    if (handle == IntPtr.Zero) return null;
+    try {
+      var buffer = new StringBuilder(1024);
+      int size = buffer.Capacity;
+      if (!QueryFullProcessImageNameW(handle, 0, buffer, ref size)) return null;
+      FileVersionInfo info = FileVersionInfo.GetVersionInfo(buffer.ToString(0, size));
+      if (info.FileMajorPart == 0 && info.FileMinorPart == 0 && info.FileBuildPart == 0 && info.FilePrivatePart == 0) return null;
+      return String.Format("{0}.{1}.{2}.{3}", info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
+    } catch (Exception) {
+      return null;
+    } finally {
+      CloseHandle(handle);
+    }
+  }
+
+  // ---------------- UIA 樹快照 ----------------
+
+  sealed class Node {
+    public AutomationElement Element;
+    public string ClassName;
+    public string ControlType;
+    public string Chain;          // ClassName 鏈，空 ClassName 寫成 _
+    public string Path;           // ClassName[兄弟 index] 鏈，和 survey dump 的 path 相同
+    public int SameClassIndex;
+    public bool HasInvoke, HasWindow, HasSelection;
+    public readonly List<Node> Children = new List<Node>();
+  }
+
+  sealed class WindowTree {
+    public string Kind;           // "main" 或 "separate"
+    public readonly List<Node> Nodes = new List<Node>();
+  }
+
+  sealed class Scene {
+    public WindowTree Main;
+    public readonly List<WindowTree> ChatWindows = new List<WindowTree>();
+  }
+
+  static List<AutomationElement> TopWindows(LineProcess line, string className) {
+    var result = new List<AutomationElement>();
+    AutomationElementCollection found = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, className));
+    foreach (AutomationElement e in found) {
+      int pid;
+      try { pid = e.Current.ProcessId; } catch (ElementNotAvailableException) { continue; }
+      if (line.ProcessIds.Contains(pid)) result.Add(e);
+    }
+    return result;
+  }
+
+  static Scene Observe(LineProcess line, Profile profile) {
+    List<AutomationElement> mains = TopWindows(line, profile.MainWindowClass);
+    if (mains.Count == 0) throw new UiaFailure("uia_main_window_not_found");
+    if (mains.Count > 1) throw new UiaFailure("uia_main_window_ambiguous");
+    var scene = new Scene();
+    scene.Main = Snapshot(mains[0], "main");
+    foreach (AutomationElement w in TopWindows(line, profile.ChatWindowClass)) scene.ChatWindows.Add(Snapshot(w, "separate"));
+    return scene;
+  }
+
+  // 一次取回整個視窗子樹（Raw view）的 ClassName、ControlType 與三個 pattern 是否可用；不取 Name。
+  static WindowTree Snapshot(AutomationElement top, string kind) {
+    var request = new CacheRequest();
+    request.TreeFilter = Automation.RawViewCondition;
+    request.TreeScope = TreeScope.Subtree;
+    request.AutomationElementMode = AutomationElementMode.Full;
+    request.Add(AutomationElement.ClassNameProperty);
+    request.Add(AutomationElement.ControlTypeProperty);
+    request.Add(AutomationElement.IsInvokePatternAvailableProperty);
+    request.Add(AutomationElement.IsWindowPatternAvailableProperty);
+    request.Add(AutomationElement.IsSelectionPatternAvailableProperty);
+    AutomationElement cached;
+    using (request.Activate()) { cached = top.GetUpdatedCache(request); }
+    var tree = new WindowTree();
+    tree.Kind = kind;
+    Build(cached, null, 0, 0, tree.Nodes);
+    return tree;
+  }
+
+  static Node Build(AutomationElement e, Node parent, int index, int sameClassIndex, List<Node> all) {
+    var n = new Node();
+    n.Element = e;
+    n.ClassName = e.Cached.ClassName ?? "";
+    ControlType type = e.Cached.ControlType;
+    n.ControlType = type == null ? "" : type.ProgrammaticName.Replace("ControlType.", "");
+    n.HasInvoke = CachedTrue(e, AutomationElement.IsInvokePatternAvailableProperty);
+    n.HasWindow = CachedTrue(e, AutomationElement.IsWindowPatternAvailableProperty);
+    n.HasSelection = CachedTrue(e, AutomationElement.IsSelectionPatternAvailableProperty);
+    string segment = n.ClassName.Length == 0 ? "_" : n.ClassName;
+    n.Chain = parent == null ? segment : parent.Chain + "/" + segment;
+    n.Path = (parent == null ? "" : parent.Path + "/") + n.ClassName + "[" + index + "]";
+    n.SameClassIndex = sameClassIndex;
+    all.Add(n);
+    AutomationElementCollection children = e.CachedChildren;
+    if (children != null) {
+      var sameClass = new Dictionary<string, int>(StringComparer.Ordinal);
+      int i = 0;
+      foreach (AutomationElement child in children) {
+        string cls = child.Cached.ClassName ?? "";
+        int seen;
+        sameClass.TryGetValue(cls, out seen);
+        sameClass[cls] = seen + 1;
+        n.Children.Add(Build(child, n, i, seen, all));
+        i++;
+      }
+    }
+    return n;
+  }
+
+  static bool CachedTrue(AutomationElement e, AutomationProperty property) {
+    object v = e.GetCachedPropertyValue(property, true);
+    return v is bool && (bool)v;
+  }
+
+  static string LiveName(Node n) {
+    return n.Element.Current.Name ?? "";
+  }
+
+  static bool Matches(Selector s, Node n) {
+    return s.Chain.IsMatch(n.Chain)
+      && (s.ControlType == null || n.ControlType == s.ControlType)
+      && (s.SameClassIndex < 0 || n.SameClassIndex == s.SameClassIndex)
+      && (s.PathRegex == null || s.PathRegex.IsMatch(n.Path));
+  }
+
+  // ---------------- 環境檢查（白名單檢查點） ----------------
+
+  static List<object> CheckStructure(Profile profile, Scene scene) {
+    var results = new List<object>();
+    var failed = new List<string>();
+    foreach (Checkpoint c in profile.Checkpoints) {
+      if (c.Window == "main") {
+        results.Add(Evaluate(c, scene.Main, failed));
+      } else {
+        foreach (WindowTree t in scene.ChatWindows) results.Add(Evaluate(c, t, failed));
+      }
+    }
+    if (failed.Count > 0) throw new UiaFailure("uia_structure_mismatch").With("failed", failed).With("checkpoints", results);
+    return results;
+  }
+
+  static Dictionary<string, object> Evaluate(Checkpoint c, WindowTree tree, List<string> failed) {
+    var r = new Dictionary<string, object>();
+    r["id"] = c.Id;
+    r["window"] = tree.Kind;
+    if (c.AppliesIf != null && !tree.Nodes.Exists(delegate (Node n) { return c.AppliesIf.IsMatch(n.Chain); })) {
+      r["status"] = "not_applicable";
+      return r;
+    }
+    List<Node> selected = tree.Nodes.FindAll(delegate (Node n) { return Matches(c.Select, n); });
+    string reason = null;
+    if ((c.Count >= 0 && selected.Count != c.Count) || (c.MinCount >= 0 && selected.Count < c.MinCount)) reason = "count";
+    foreach (Node n in selected) {
+      if (reason != null) break;
+      if (c.ControlType != null && n.ControlType != c.ControlType) { reason = "control_type"; break; }
+      foreach (string pattern in c.Patterns) {
+        bool has = pattern == "InvokePattern" ? n.HasInvoke : pattern == "WindowPattern" ? n.HasWindow : n.HasSelection;
+        if (!has) { reason = "pattern"; break; }
+      }
+      if (reason == null && c.NameNonEmpty && LiveName(n).Length == 0) reason = "name_empty";
+    }
+    r["status"] = reason == null ? "pass" : "fail";
+    r["matched"] = selected.Count;
+    if (reason != null) {
+      r["reason"] = reason;
+      if (!failed.Contains(c.Id)) failed.Add(c.Id);
+    }
+    return r;
+  }
+
+  // ---------------- 指令 ----------------
+
+  static List<Node> ChatListItems(Profile profile, Scene scene) {
+    if (!scene.Main.Nodes.Exists(delegate (Node n) { return profile.ChatsTab.IsMatch(n.Chain); })) throw new UiaFailure("uia_chat_tab_not_active");
+    return scene.Main.Nodes.FindAll(delegate (Node n) { return Matches(profile.ChatListItem, n); });
+  }
+
+  static Dictionary<string, object> FindChat(Profile profile, Scene scene, string title, string version) {
+    List<Node> items = ChatListItems(profile, scene);
+    var candidates = new List<object>();
+    for (int i = 0; i < items.Count; i++) {
+      ChatItemInfo info = ParseChatItem(LiveName(items[i]), title, profile.Format);
+      if (info == null) continue;
+      var c = new Dictionary<string, object>();
+      c["index"] = i;
+      candidates.Add(InfoFields(c, info));
+    }
+    if (candidates.Count == 0) throw new UiaFailure("uia_chat_not_found").With("itemCount", items.Count);
+    Dictionary<string, object> r = Ok();
+    r["version"] = version;
+    r["itemCount"] = items.Count;
+    r["candidates"] = candidates;
+    return r;
+  }
+
+  static Dictionary<string, object> OpenChat(Profile profile, Scene scene, LineProcess line, int index, string title, int timeoutMs, int pollMs) {
+    // 清單是虛擬化的（uia-capabilities §4、§12.6）：用這次重新列舉的結果核對，不沿用 find_chat 時的元素。
+    List<Node> items = ChatListItems(profile, scene);
+    if (index >= items.Count) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
+    Node item = items[index];
+    if (ParseChatItem(LiveName(item), title, profile.Format) == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
+    object pattern;
+    if (!item.HasInvoke || !item.Element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) throw new UiaFailure("uia_invoke_unavailable");
+    // Invoke 前最後再讀一次 Name：同一列可能已經換成別的聊天室。
+    if (ParseChatItem(LiveName(item), title, profile.Format) == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
+    try {
+      ((InvokePattern)pattern).Invoke();
+    } catch (ElementNotAvailableException) {
+      throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
+    } catch (Exception) {
+      throw new UiaFailure("uia_invoke_failed");
+    }
+    Stopwatch watch = Stopwatch.StartNew();
+    while (true) {
+      Thread.Sleep(pollMs);
+      try {
+        bool panelSeen;
+        foreach (OpenTitle t in ReadTitles(profile, Observe(line, profile), out panelSeen)) {
+          string match = MatchTitle(t.Title, title, profile.Format);
+          if (match == "none") continue;
+          Dictionary<string, object> r = Ok();
+          r["version"] = line.Version;
+          r["index"] = index;
+          r["window"] = t.Window;
+          r["titleMatch"] = match;
+          return r;
+        }
+      } catch (ElementNotAvailableException) {
+        // 畫面正在切換，下一輪再讀。
+      }
+      if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_open_title_mismatch");
+    }
+  }
+
+  sealed class OpenTitle {
+    public string Window;
+    public string Title;
+  }
+
+  // 目前聊天室標題 = ChatMessagePanel 標題列（第一個 LcWidget）中第一個 Name 非空的 LcButton（F3〈實測〉第 4 項：Keep筆記的第一個按鈕沒有 Name）。
+  static List<OpenTitle> ReadTitles(Profile profile, Scene scene, out bool panelSeen) {
+    panelSeen = false;
+    var titles = new List<OpenTitle>();
+    var trees = new List<WindowTree>();
+    trees.Add(scene.Main);
+    trees.AddRange(scene.ChatWindows);
+    foreach (WindowTree tree in trees) {
+      foreach (Node bar in tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.ChatTitleBar, n); })) {
+        panelSeen = true;
+        foreach (Node child in bar.Children) {
+          if (child.ClassName != profile.ChatTitleButtonClass) continue;
+          string name = LiveName(child);
+          if (name.Length == 0) continue;
+          var t = new OpenTitle();
+          t.Window = tree.Kind;
+          t.Title = name;
+          titles.Add(t);
+          break;
+        }
+      }
+    }
+    return titles;
+  }
+
+  static Dictionary<string, object> CurrentTitle(Profile profile, Scene scene, string version) {
+    bool panelSeen;
+    List<OpenTitle> titles = ReadTitles(profile, scene, out panelSeen);
+    if (titles.Count == 0) throw new UiaFailure(panelSeen ? "uia_title_not_found" : "uia_chat_not_open");
+    var chats = new List<object>();
+    foreach (OpenTitle t in titles) {
+      var c = new Dictionary<string, object>();
+      c["window"] = t.Window;
+      c["title"] = t.Title;
+      chats.Add(c);
+    }
+    Dictionary<string, object> r = Ok();
+    r["version"] = version;
+    r["chats"] = chats;
+    return r;
+  }
+}

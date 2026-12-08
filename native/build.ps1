@@ -64,7 +64,25 @@ $brokerArguments = @(
 & $compiler @brokerArguments
 if ($LASTEXITCODE -ne 0) { throw "csc failed for AttachmentBroker (exit $LASTEXITCODE)" }
 
-foreach ($file in @($bridgeOutput, (Join-Path $outputRoot 'sqlite3mc_x64.dll'), $brokerOutput)) {
+# T5.1: F3 UIA helper (LineUia.exe) and its per-LINE-version structure whitelist (read at startup from the exe folder).
+$uiaRoot = Join-Path $nativeRoot 'uia'
+$wpfRoot = Join-Path $frameworkRoot 'WPF'
+$uiaOutput = Join-Path $binRoot 'LineUia.exe'
+$uiaArguments = @(
+  '/nologo', '/target:exe', '/platform:x64', '/optimize+',
+  "/out:$uiaOutput",
+  "/reference:$(Join-Path $frameworkRoot 'System.Web.Extensions.dll')",
+  "/reference:$(Join-Path $wpfRoot 'UIAutomationClient.dll')",
+  "/reference:$(Join-Path $wpfRoot 'UIAutomationTypes.dll')",
+  "/reference:$(Join-Path $wpfRoot 'WindowsBase.dll')",
+  (Join-Path $uiaRoot 'LineUia.cs')
+)
+& $compiler @uiaArguments
+if ($LASTEXITCODE -ne 0) { throw "csc failed for LineUia (exit $LASTEXITCODE)" }
+$uiaWhitelist = Join-Path $binRoot 'uia-whitelist.json'
+Copy-Item -LiteralPath (Join-Path $uiaRoot 'uia-whitelist.json') -Destination $uiaWhitelist -Force
+
+foreach ($file in @($bridgeOutput, (Join-Path $outputRoot 'sqlite3mc_x64.dll'), $brokerOutput, $uiaOutput, $uiaWhitelist)) {
   $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
   Write-Output ("{0}  {1} bytes  sha256={2}" -f (Split-Path $file -Leaf), (Get-Item -LiteralPath $file).Length, $hash)
 }

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "notes": "T5.1 test fixture: a whitelist that does not list the measured LINE version (26.6.0.4004). Used by tests/unit/uia-line-uia.test.ts and by the test-computer step for the 'unknown version is refused' acceptance item.",
+  "processName": "LINE",
+  "versions": {
+    "99.0.0.1": {
+      "measured": "fake version for tests",
+      "mainWindowClass": "AllInOneWindow",
+      "chatWindowClass": "ChatWindow",
+      "chatsTab": "^AllInOneWindow/.*/MainChatPanel$",
+      "chatListItem": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcListView/_$", "controlType": "Button" },
+      "chatTitleBar": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/LcWidget$", "pathRegex": "/ChatMessagePanel\\[\\d+\\]/LcWidget\\[0\\]$" },
+      "chatTitleButtonClass": "LcButton",
+      "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$" },
+      "checkpoints": [
+        {
+          "id": "CH-01", "window": "main", "appliesIf": null,
+          "select": { "chain": "^AllInOneWindow$" },
+          "expect": { "count": 1, "controlType": "Window", "patternsInclude": ["WindowPattern"] }
+        }
+      ]
+    }
+  }
+}

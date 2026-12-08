@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "notes": "F3 version whitelist for LineUia.exe. chain = ClassNames from the top-level window joined by '/', empty ClassName written as '_' (same rule as uia-survey/tools/check.ps1). path = ClassName[sibling index] joined by '/'. Checkpoints are the T5.1 subset of uia-survey/tools/checkpoints.json critical items (CH-01..CH-04, SP-03, SP-04).",
+  "processName": "LINE",
+  "versions": {
+    "26.6.0.4004": {
+      "measured": "2026-12-08 test computer, X:/0000_ArchApp/LineBridge-S/uia-survey/26.6.0.4004",
+      "mainWindowClass": "AllInOneWindow",
+      "chatWindowClass": "ChatWindow",
+      "chatsTab": "^AllInOneWindow/.*/MainChatPanel$",
+      "chatListItem": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcListView/_$", "controlType": "Button" },
+      "chatTitleBar": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/LcWidget$", "pathRegex": "/ChatMessagePanel\\[\\d+\\]/LcWidget\\[0\\]$" },
+      "chatTitleButtonClass": "LcButton",
+      "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$" },
+      "checkpoints": [
+        {
+          "id": "CH-01", "window": "main", "appliesIf": null,
+          "select": { "chain": "^AllInOneWindow$" },
+          "expect": { "count": 1, "controlType": "Window", "patternsInclude": ["WindowPattern"] }
+        },
+        {
+          "id": "CH-02", "window": "main", "appliesIf": "^AllInOneWindow/.*/MainChatPanel$",
+          "select": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcListView$" },
+          "expect": { "count": 1, "controlType": "List", "patternsInclude": ["SelectionPattern"] }
+        },
+        {
+          "id": "CH-03", "window": "main", "appliesIf": "^AllInOneWindow/.*/MainChatPanel$",
+          "select": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcListView/_$" },
+          "expect": { "minCount": 1, "controlType": "Button", "patternsInclude": ["InvokePattern"], "nameNonEmpty": true }
+        },
+        {
+          "id": "CH-04", "window": "main", "appliesIf": "^AllInOneWindow/.*/ChatMessagePanel$",
+          "select": { "chain": "^AllInOneWindow/.*/ChatMessagePanel/LcWidget/LcButton$", "sameClassIndex": 0, "pathRegex": "/ChatMessagePanel\\[\\d+\\]/LcWidget\\[0\\]/LcButton\\[\\d+\\]$" },
+          "expect": { "count": 1, "controlType": "Button" }
+        },
+        {
+          "id": "SP-03", "window": "chat", "appliesIf": null,
+          "select": { "chain": "^ChatWindow$" },
+          "expect": { "count": 1, "controlType": "Window", "patternsInclude": ["WindowPattern"] }
+        },
+        {
+          "id": "SP-04", "window": "chat", "appliesIf": "^ChatWindow/.*/ChatMessagePanel$",
+          "select": { "chain": "^ChatWindow/.*/ChatMessagePanel/LcWidget/LcButton$", "sameClassIndex": 0, "pathRegex": "/ChatMessagePanel\\[\\d+\\]/LcWidget\\[0\\]/LcButton\\[\\d+\\]$" },
+          "expect": { "count": 1, "controlType": "Button" }
+        }
+      ]
+    }
+  }
+}
