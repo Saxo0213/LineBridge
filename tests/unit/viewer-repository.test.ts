@@ -5,11 +5,12 @@ import { migrate, openDatabase, ViewerRepository, type DatabaseSync } from '../.
 import { conversationPreview } from '../../src/main/db/repositories/viewer.ts';
 import { createViewerIpcHandlers } from '../../src/main/ipc/index.ts';
 import { seedReadFixture, seedUnicodeChat } from '../fixtures/mcp-read.ts';
-import { FAKE_CONVERSATIONS_EXPECTED, FAKE_DIRECT_LIST_INPUT, FAKE_DIRECT_MESSAGES_EXPECTED, FAKE_GROUP_LIST_INPUT,
-  FAKE_GROUP_MESSAGES_EXPECTED, FAKE_GROUP_PAGES, FAKE_INVALID_LIST_INPUTS, FAKE_ONE_MESSAGE_IDS, FAKE_ONE_MESSAGE_INPUT,
-  FAKE_PREVIEW_CASES, FAKE_READ_FAILED_NO_CAUSE, FAKE_READ_FAILED_WITH_CAUSE, FAKE_SQLITE_ERROR_CODE, FAKE_VIEWER_INVALID_INPUT,
-  fakeReadErrors, seedEditAndReply } from '../fixtures/viewer-repository.ts';
-import { FAKE_INVALID_SEARCH_INPUTS, FAKE_SEARCH_CASES, FAKE_SEARCH_IPC_CASE } from '../fixtures/viewer-search.ts';
+import { FAKE_CONVERSATIONS_EXPECTED, FAKE_DIRECT_LIST_INPUT, FAKE_DIRECT_MESSAGES_EXPECTED, FAKE_EDITED_EXPECTED, FAKE_EDITED_MESSAGE_ID,
+  FAKE_EMPTY_CONVERSATIONS, FAKE_EMPTY_PAGE, FAKE_EMPTY_SEARCH, FAKE_GROUP_ATTACHMENTS_EXPECTED, FAKE_GROUP_ATTACHMENTS_MESSAGE_ID,
+  FAKE_GROUP_LIST_INPUT, FAKE_GROUP_MESSAGES_EXPECTED, FAKE_GROUP_PAGES, FAKE_INVALID_LIST_INPUTS, FAKE_ON_ERROR_EXPECTED,
+  FAKE_ONE_MESSAGE_IDS, FAKE_ONE_MESSAGE_INPUT, FAKE_PREVIEW_CASES, FAKE_READ_FAILED_NO_CAUSE, FAKE_READ_FAILED_WITH_CAUSE,
+  FAKE_VIEWER_INVALID_INPUT, fakeReadErrors, seedEditAndReply } from '../fixtures/viewer-repository.ts';
+import { FAKE_INVALID_SEARCH_INPUTS, FAKE_SEARCH_CASES, FAKE_SEARCH_IPC_CASE, FAKE_SEARCH_IPC_RESULT } from '../fixtures/viewer-search.ts';
 
 let db: DatabaseSync | null = null;
 afterEach(() => {
@@ -52,6 +53,7 @@ describe('ViewerRepository.listMessages', () => {
     const { viewer } = setup();
     const byId = Object.fromEntries(viewer.listMessages(FAKE_GROUP_LIST_INPUT).messages.map((m) => [m.messageId, m]));
     expect(byId).toMatchObject(FAKE_GROUP_MESSAGES_EXPECTED);
+    expect(byId[FAKE_GROUP_ATTACHMENTS_MESSAGE_ID]?.attachments).toEqual(FAKE_GROUP_ATTACHMENTS_EXPECTED);
   });
 
   it('marks source-deleted rows, lists earlier edited versions, and summarizes the replied message', () => {
@@ -59,6 +61,7 @@ describe('ViewerRepository.listMessages', () => {
     seedEditAndReply(opened);
     const byId = Object.fromEntries(viewer.listMessages(FAKE_DIRECT_LIST_INPUT).messages.map((m) => [m.messageId, m]));
     expect(byId).toMatchObject(FAKE_DIRECT_MESSAGES_EXPECTED);
+    expect(byId[FAKE_EDITED_MESSAGE_ID]?.edited).toEqual(FAKE_EDITED_EXPECTED);
   });
 });
 
@@ -77,8 +80,8 @@ describe('viewer search IPC handler', () => {
     for (const input of FAKE_INVALID_SEARCH_INPUTS) {
       expect(handlers.search(input)).toEqual(FAKE_VIEWER_INVALID_INPUT);
     }
-    expect(handlers.search(FAKE_SEARCH_IPC_CASE.input)).toEqual({ ok: true, value: FAKE_SEARCH_IPC_CASE.expected });
-    expect(createViewerIpcHandlers(null).search(FAKE_SEARCH_IPC_CASE.input)).toEqual({ ok: true, value: [] });
+    expect(handlers.search(FAKE_SEARCH_IPC_CASE.input)).toEqual(FAKE_SEARCH_IPC_RESULT);
+    expect(createViewerIpcHandlers(null).search(FAKE_SEARCH_IPC_CASE.input)).toEqual(FAKE_EMPTY_SEARCH);
   });
 });
 
@@ -100,11 +103,10 @@ describe('viewer IPC handlers', () => {
     }, { onError: (code, cause) => errors.push([code, cause]) });
     expect(failing.listConversations()).toEqual(FAKE_READ_FAILED_WITH_CAUSE);
     expect(failing.listMessages(FAKE_ONE_MESSAGE_INPUT)).toEqual(FAKE_READ_FAILED_NO_CAUSE);
-    expect(errors).toEqual([...FAKE_INVALID_LIST_INPUTS.map(() => ['viewer_invalid_input', null]),
-      ['viewer_read_failed', FAKE_SQLITE_ERROR_CODE], ['viewer_read_failed', null]]);
+    expect(errors).toEqual(FAKE_ON_ERROR_EXPECTED);
 
     const empty = createViewerIpcHandlers(null);
-    expect(empty.listConversations()).toEqual({ ok: true, value: [] });
-    expect(empty.listMessages(FAKE_ONE_MESSAGE_INPUT)).toEqual({ ok: true, value: { messages: [], olderCursor: null } });
+    expect(empty.listConversations()).toEqual(FAKE_EMPTY_CONVERSATIONS);
+    expect(empty.listMessages(FAKE_ONE_MESSAGE_INPUT)).toEqual(FAKE_EMPTY_PAGE);
   });
 });

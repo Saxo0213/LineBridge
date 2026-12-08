@@ -42,13 +42,17 @@ export const FAKE_GROUP_MESSAGES_EXPECTED: Record<string, object> = {
     deleted: false, deletedAtSource: false, edited: null, replyTo: null, attachments: [], occurredAt: isoAt(1) },
   'm-g2': { direction: 'outbound' },
   'm-g3': { deleted: true, deletedAtSource: false, text: 'fake recalled original', content: { format: 1, type: 'unsent' } },
-  'm-g4': { senderId: FAKE_OTHER_SENDER, attachments: [
-    { id: ATT_READY, kind: 'image', name: 'fake-image.png', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length, status: 'ready' },
-    { id: ATT_QUEUED, kind: 'file', name: '', mimeType: 'application/octet-stream', sizeBytes: 0, status: 'queued' },
-  ] },
+  'm-g4': { senderId: FAKE_OTHER_SENDER },
   'm-g5': { direction: 'outbound', senderName: 'Fake Other Member' },
   'm-g6': { kind: 'event', content: { format: 1, type: 'event', nativeContentType: 18, text: 'Fake Sender joined' } },
 };
+
+/** m-g4 的附件清單（toEqual：欄位完全相同，renderer 拿不到路徑等額外欄位）。 */
+export const FAKE_GROUP_ATTACHMENTS_MESSAGE_ID = 'm-g4';
+export const FAKE_GROUP_ATTACHMENTS_EXPECTED = [
+  { id: ATT_READY, kind: 'image', name: 'fake-image.png', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length, status: 'ready' },
+  { id: ATT_QUEUED, kind: 'file', name: '', mimeType: 'application/octet-stream', sizeBytes: 0, status: 'queued' },
+];
 
 /** 一對一聊天：m-d1 有一個編輯前的版本，m-d3 回覆 m-d1。 */
 const EDIT_REVISED_AT = 5.5;
@@ -62,11 +66,14 @@ export function seedEditAndReply(db: DatabaseSync): void {
 
 /** seedEditAndReply 後一對一時間軸各則的欄位（toMatchObject）：來源已刪除、編輯前的版本、回覆摘要。 */
 export const FAKE_DIRECT_MESSAGES_EXPECTED: Record<string, object> = {
-  'm-d1': { edited: { editedAt: isoAt(EDIT_REVISED_AT), versions: [{ text: 'fake direct hello v1', until: isoAt(EDIT_REVISED_AT) }] } },
   'm-d2': { deleted: true, deletedAtSource: true, text: 'fake source deleted' },
   'm-d3': { senderName: 'Fake Buddy', replyToMessageId: 'm-d1',
     replyTo: { messageId: 'm-d1', senderId: FAKE_DIRECT_CHAT, senderName: 'Fake Buddy', direction: 'inbound', preview: 'fake direct hello' } },
 };
+
+/** m-d1 的 edited（toEqual）：編輯時間與編輯前的版本。 */
+export const FAKE_EDITED_MESSAGE_ID = 'm-d1';
+export const FAKE_EDITED_EXPECTED = { editedAt: isoAt(EDIT_REVISED_AT), versions: [{ text: 'fake direct hello v1', until: isoAt(EDIT_REVISED_AT) }] };
 
 export const FAKE_GROUP_LIST_INPUT = { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 50 } as const;
 export const FAKE_DIRECT_LIST_INPUT = { chatType: 'direct', chatId: FAKE_DIRECT_CHAT, cursor: null, limit: 50 } as const;
@@ -86,3 +93,11 @@ export const fakeReadErrors = { withCode: (): Error => fakeCodedError(FAKE_SQLIT
 export const FAKE_READ_FAILED_WITH_CAUSE = { ok: false, code: 'viewer_read_failed', cause: FAKE_SQLITE_ERROR_CODE } as const;
 export const FAKE_READ_FAILED_NO_CAUSE = { ok: false, code: 'viewer_read_failed', cause: null } as const;
 export const FAKE_VIEWER_INVALID_INPUT = { ok: false, code: 'viewer_invalid_input', cause: null } as const;
+/** onError 收到的 [代碼, cause]：FAKE_INVALID_LIST_INPUTS 每一筆、讀取失敗（有 code）、讀取失敗（沒有 code）。 */
+export const FAKE_ON_ERROR_EXPECTED: Array<[string, string | null]> = [
+  ...FAKE_INVALID_LIST_INPUTS.map((): [string, string | null] => ['viewer_invalid_input', null]),
+  ['viewer_read_failed', FAKE_SQLITE_ERROR_CODE], ['viewer_read_failed', null]];
+/** 沒有 DB 時的結果。 */
+export const FAKE_EMPTY_CONVERSATIONS = { ok: true, value: [] } as const;
+export const FAKE_EMPTY_PAGE = { ok: true, value: { messages: [], olderCursor: null } } as const;
+export const FAKE_EMPTY_SEARCH = { ok: true, value: [] } as const;

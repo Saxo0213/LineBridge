@@ -54,3 +54,5 @@ export const FAKE_INVALID_SEARCH_INPUTS: unknown[] = [
 
 /** 透過 IPC 的一次成功搜尋與預期結果。 */
 export const FAKE_SEARCH_IPC_CASE: FakeSearchCase = { name: 'ipc', input: { ...group, text: 'hello', limit: 10 }, expected: [G1] };
+/** viewer:search IPC 對 FAKE_SEARCH_IPC_CASE 的結果。 */
+export const FAKE_SEARCH_IPC_RESULT = { ok: true, value: [G1] } as const;
