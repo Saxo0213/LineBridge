@@ -25,7 +25,6 @@ const fakePorts: SendTextPorts = {
   fillText: (_title, text) => Promise.resolve(textPortResponses(text).fill),
   pressEnter: (_title, text) => Promise.resolve(textPortResponses(text).enter),
   checkResult: (_title, text) => Promise.resolve(textPortResponses(text).check),
-  restoreForeground: () => Promise.resolve(),
 };
 
 /** 假的檔案（T6.3）：路徑決定檔案檢查與各元件的結果（tests/fixtures/send-file.ts）。 */
@@ -49,7 +48,6 @@ function createFakeMediaPorts(): SendMediaPorts {
       return Promise.resolve(mediaPortResponses(current).dialog);
     },
     checkMedia: () => Promise.resolve(mediaPortResponses(current).check),
-    restoreForeground: () => Promise.resolve(),
   };
 }
 
@@ -81,6 +79,9 @@ function setup(options: SendSetupOptions) {
   const tool = createSendToTargetTool<FakeExpectation>({
     ...fakePorts,
     ...createFakeMediaPorts(),
+    // 前景讀取失敗、還原失敗都不影響結果（送出結果和 send_log 照常）。
+    captureForeground: () => Promise.reject(new Error('fake_foreground_unavailable')),
+    restoreForeground: () => Promise.reject(new Error('fake_restore_failed')),
     expectations: (title) => (title === matchTitle ? { title } : FAKE_NO_EXPECTATION),
     findWindow: () => Promise.resolve(options.window ?? FAKE_WINDOW_FOUND),
     checkState: () => Promise.resolve(FAKE_UIA_OK),

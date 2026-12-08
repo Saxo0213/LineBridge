@@ -9,8 +9,9 @@
 .panel label.permissions-default-label { display: flex; flex-direction: row; align-items: center; gap: 12px; margin: 0; }
 .panel label.permissions-default-label select { width: auto; }
 /* 權限頁名稱篩選（2026-12-09）：和預設權限同一個固定區塊。 */
-.panel.permissions-filter { margin-top: 12px; }
-.panel.permissions-filter input { flex: 1 1 auto; max-width: 360px; }
+.permissions-default-row { flex-wrap: wrap; }
+.panel label.permissions-filter { flex: 1 1 260px; justify-content: flex-end; }
+.panel label.permissions-filter input { flex: 1 1 auto; max-width: 320px; margin: 0; }
 /* 紀錄頁篩選欄（2026-12-09）：欄位橫排，窄視窗自動換行。 */
 .panel.records-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .panel.records-filter label { margin: 0; min-width: 130px; }

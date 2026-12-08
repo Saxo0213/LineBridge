@@ -437,10 +437,27 @@ internal static partial class LineUia {
   }
 
   // 基準之後有新輸入：只清掉自己填的字（ClearOwnText），回 uia_user_input，不送鍵。
+  // 清字用 SetValue，會把 LINE 拉回前景，蓋掉使用者剛切過去的視窗（2026-12-09 測試電腦 Alt+Tab 實測）：
+  // 清字前記下使用者當下的前景視窗，清完前景變了就還給它。
   static void AbortIfInput(InputTarget t, string text, uint baseline) {
-    if (DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) == "abort") {
-      throw new UiaFailure("uia_user_input").With("cleared", ClearOwnText(t, text));
+    if (DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) != "abort") return;
+    IntPtr userWindow = GetForegroundWindow();
+    bool cleared = ClearOwnText(t, text);
+    string returned = ReturnForeground(userWindow);
+    throw new UiaFailure("uia_user_input").With("cleared", cleared).With("foreground", returned);
+  }
+
+  // 前景不是 window 時把它還給 window：先 SetForegroundWindow，被前景鎖擋下時改用 UIA SetFocus。回傳 unchanged／set_foreground／uia_focus／failed。
+  static string ReturnForeground(IntPtr window) {
+    if (window == IntPtr.Zero || !IsWindow(window) || GetForegroundWindow() == window) return "unchanged";
+    if (SetForegroundWindow(window) && GetForegroundWindow() == window) return "set_foreground";
+    try {
+      AutomationElement.FromHandle(window).SetFocus();
+      if (GetForegroundWindow() == window) return "uia_focus";
+    } catch (Exception) {
+      return "failed";
     }
+    return "failed";
   }
 
   // 純函式：prev 不存在 → skip_invalid；prev 本來就是 LINE → skip_was_line；目前前景不是 LINE（使用者已自己切走）→ skip_user_moved；否則 restore。
@@ -462,16 +479,8 @@ internal static partial class LineUia {
     string decision = DecideRestore(prevValid, prevValid && IsLineWindow(prev, line), IsLineWindow(GetForegroundWindow(), line));
     string method = null;
     if (decision == "restore") {
-      if (SetForegroundWindow(prev) && GetForegroundWindow() == prev) {
-        method = "set_foreground";
-      } else {
-        try {
-          AutomationElement.FromHandle(prev).SetFocus();
-          if (GetForegroundWindow() == prev) method = "uia_focus";
-        } catch (Exception) {
-          method = null;
-        }
-      }
+      string returned = ReturnForeground(prev);
+      method = returned == "set_foreground" || returned == "uia_focus" ? returned : null;
     }
     Dictionary<string, object> r = Ok();
     r["version"] = line.Version;

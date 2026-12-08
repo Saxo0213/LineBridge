@@ -60,8 +60,8 @@ export const STATE_BAD_EXPECTED = { ok: false, code: 'state_check_bad_response' 
 // ── 文字輸入 ──
 export const FILL_OK_ENTRY: SendTableEntry = (p) => (p.title === SEND_NAME && p.text === SEND_TEXT && p.timeoutMs === 1500 && p.pollMs === 100
   && p.idleMs === 1500 && p.idleWaitMs === 10000
-  ? { ok: true, version: MEASURED_VERSION, window: 'main', inputTick: 4294966000, prevForeground: 0x30a12 } : uiaFail('uia_argument_invalid'));
-export const FILL_OK_EXPECTED = { ok: true, window: 'main', lineVersion: MEASURED_VERSION, gate: { inputTick: 4294966000, prevForeground: 0x30a12 } };
+  ? { ok: true, version: MEASURED_VERSION, window: 'main', inputTick: 4294966000 } : uiaFail('uia_argument_invalid'));
+export const FILL_OK_EXPECTED = { ok: true, window: 'main', lineVersion: MEASURED_VERSION, gate: { inputTick: 4294966000 } };
 
 export const FILL_FAILURE_CASES: SendCase[] = [
   // 不打擾使用者：一直在操作、途中有輸入（2026-12-09）。
@@ -145,10 +145,19 @@ export const MEDIA_RESULT_CASES: { entry: SendTableEntry; media: 'image' | 'file
 // ── 貼上圖片 ──
 export const PASTE_OK_ENTRY: SendTableEntry = (p) => (p.title === SEND_NAME && p.path === SEND_IMAGE_PATH && p.timeoutMs === 3000 && p.pollMs === 100
   && p.idleMs === 1500 && p.idleWaitMs === 10000
-  ? { ok: true, version: MEASURED_VERSION, window: 'separate', restored: true, droppedFormats: 1, inputTick: 120, prevForeground: 0 }
+  ? { ok: true, version: MEASURED_VERSION, window: 'separate', restored: true, droppedFormats: 1, inputTick: 120 }
   : uiaFail('uia_argument_invalid'));
 export const PASTE_OK_EXPECTED = { ok: true, window: 'separate', restored: true, droppedFormats: 1, lineVersion: MEASURED_VERSION,
-  gate: { inputTick: 120, prevForeground: 0 } };
+  gate: { inputTick: 120 } };
+
+// ── 前景（開聊天室前記下、結果確定後還原）──
+export const RESTORE_RESULT_CASES: { response: UiaResponse; expected: Record<string, unknown> }[] = [
+  { response: { ok: true, decision: 'restore', restored: true, method: 'uia_focus' }, expected: { decision: 'restore', restored: true, method: 'uia_focus' } },
+  { response: { ok: true, decision: 'skip_user_moved', restored: false, method: null },
+    expected: { decision: 'skip_user_moved', restored: false, method: null } },
+  { response: uiaFail('uia_line_not_running'), expected: { decision: 'uia_line_not_running', restored: false, method: null } },
+  { response: { ok: true, decision: 'restore' }, expected: { decision: 'restore_bad_response', restored: false, method: null } },
+];
 
 export const PASTE_FAILURE_CASES: SendCase[] = [
   failCase(uiaFail('uia_user_active'), { code: 'clipboard_user_busy', cause: 'uia_user_active' }),

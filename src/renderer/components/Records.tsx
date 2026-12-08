@@ -37,6 +37,11 @@ export function sendLogFilterOf(form: FilterForm): DashboardSendLogFilter {
   return filter;
 }
 
+/** 純函式：聊天室欄的選項：非空白的名稱，去掉重複，依名稱排序。 */
+export function chatNameOptions(titles: readonly string[]): string[] {
+  return [...new Set(titles.map((title) => title.trim()).filter((title) => title.length > 0))].sort((a, b) => a.localeCompare(b));
+}
+
 export function Records() {
   const text = useText();
   const client = useMemo(dashboardClient, []);
@@ -45,6 +50,12 @@ export function Records() {
   const [failed, setFailed] = useState(false);
   const [form, setForm] = useState<FilterForm>(EMPTY_FORM);
   const [filter, setFilter] = useState<DashboardSendLogFilter>({});
+  // 聊天室欄可以輸入，也可以從清單選（2026-12-09 使用者要求）：清單是有名稱的聊天室，依名稱排序、不重複。
+  const [chatNames, setChatNames] = useState<string[]>([]);
+
+  useEffect(() => {
+    client.listChats().then((chats) => setChatNames(chatNameOptions(chats.map((chat) => chat.title))), () => setChatNames([]));
+  }, [client]);
 
   useEffect(() => {
     const timer = setTimeout(() => setFilter(sendLogFilterOf(form)), TEXT_DEBOUNCE_MS);
@@ -69,7 +80,9 @@ export function Records() {
       <section className="panel records-filter" aria-label={text('records.filter')}>
         <label>{text('records.filterFrom')}<input type="date" value={form.fromDate} onChange={update('fromDate')} /></label>
         <label>{text('records.filterTo')}<input type="date" value={form.toDate} onChange={update('toDate')} /></label>
-        <label>{text('records.filterChat')}<input type="search" value={form.chat} maxLength={200} onChange={update('chat')} /></label>
+        <label>{text('records.filterChat')}<input type="search" list="records-chat-options" value={form.chat} maxLength={200}
+          onChange={update('chat')} /></label>
+        <datalist id="records-chat-options">{chatNames.map((name) => <option key={name} value={name} />)}</datalist>
         <label className="records-filter-text">{text('records.filterContent')}<input type="search" value={form.text} maxLength={200}
           onChange={update('text')} /></label>
         <button type="button" disabled={form === EMPTY_FORM} onClick={() => setForm(EMPTY_FORM)}>{text('records.filterClear')}</button>

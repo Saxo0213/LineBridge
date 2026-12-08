@@ -674,7 +674,13 @@ internal static partial class LineUia {
   static Dictionary<string, object> RunLine(string command, Dictionary<string, object> request, Whitelist whitelist, string whitelistError) {
     if (command != "version" && command != "find_chat" && command != "open_chat" && command != "current_title" && command != "read_messages"
         && command != "check_state" && command != "set_text" && command != "send_enter" && command != "check_result"
-        && command != "paste_image" && command != "send_file" && command != "restore_foreground") throw new UiaFailure("uia_command_unknown");
+        && command != "paste_image" && command != "send_file" && command != "restore_foreground" && command != "foreground") throw new UiaFailure("uia_command_unknown");
+    // 前景視窗：send_to_target 在開聊天室之前記下（開聊天室就會把 LINE 拉到前景），結果確定後用 restore_foreground 還原。不碰 LINE。
+    if (command == "foreground") {
+      Dictionary<string, object> fg = Ok();
+      fg["hwnd"] = GetForegroundWindow().ToInt64();
+      return fg;
+    }
     // 先檢查參數，參數不對就不碰 LINE。
     string title = null, itemName = null, text = null, beforeLast = null, media = null, filePath = null;
     List<string> beforeTail = null;

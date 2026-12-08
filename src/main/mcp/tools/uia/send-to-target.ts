@@ -111,18 +111,16 @@ export const SEND_TO_TARGET_DEFINITION = {
 
 type Failure = { ok: false; code: string; cause?: string } & Record<string, unknown>;
 
-/** 各元件的介面（和 uia、system 的實作同形；mcp 不 import 它們）。 */
-/** 不打擾使用者：填字（貼圖）時的最後輸入 tick 與動手前的前景視窗；舊版 LineUia 沒有回傳時為 null。 */
-type Gate = { inputTick: number; prevForeground: number } | null;
+/** 不打擾使用者：填字（貼圖）時的最後輸入 tick；舊版 LineUia 沒有回傳時為 null。 */
+type Gate = { inputTick: number } | null;
 
+/** 各元件的介面（和 uia、system 的實作同形；mcp 不 import 它們）。 */
 export interface SendTextPorts {
   fillText(title: string, text: string, signal: AbortSignal): Promise<{ ok: true; gate?: Gate } | Failure>;
   pressEnter(title: string, text: string, signal: AbortSignal, inputTick?: number):
     Promise<{ ok: true; before: { count: number; last: string | null } } | (Failure & { mayHaveSent: boolean })>;
   checkResult(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
-  /** 結果確定後把前景還給動手前的視窗；失敗不影響結果。 */
-  restoreForeground(prevForeground: number, signal: AbortSignal): Promise<void>;
 }
 
 type Before = { count: number; last: string | null; tail: string[] };
@@ -136,16 +134,23 @@ export interface SendMediaPorts {
   sendFile(title: string, path: string, signal: AbortSignal): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
   checkMedia(title: string, media: 'image' | 'file', before: Before, signal: AbortSignal):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
+}
+
+/**
+ * 不打擾使用者（F3〈待補研究〉R8）：開聊天室之前記下前景視窗（開聊天室就會把 LINE 拉到前景，2026-12-09 測試電腦實測），
+ * 這一項的結果確定之後才還原（Enter 是 PostMessage，太早切走前景 LINE 可能丟掉按鍵）。兩者失敗都不影響送出結果。
+ */
+export interface ForegroundPorts {
+  /** 目前的前景視窗 hwnd；讀不到回 null（不還原）。 */
+  captureForeground(signal: AbortSignal): Promise<number | null>;
   restoreForeground(prevForeground: number, signal: AbortSignal): Promise<void>;
 }
 
-/** 結果確定後才還原前景（Enter 是 PostMessage，太早切走前景 LINE 可能丟掉按鍵）。還原失敗不影響送出結果。 */
-async function restoreAfter(ports: { restoreForeground(prev: number, signal: AbortSignal): Promise<void> }, gate: Gate | undefined, signal: AbortSignal): Promise<void> {
-  if (!gate) return;
+async function safely<T>(action: () => Promise<T>, fallback: T): Promise<T> {
   try {
-    await ports.restoreForeground(gate.prevForeground, signal);
+    return await action();
   } catch {
-    // 還原只是體貼，不影響這一項的結果。
+    return fallback;
   }
 }
 
@@ -163,16 +168,12 @@ function failureOf(state: 'failed' | 'unknown', result: Failure): ItemResult {
 export async function sendText(ports: SendTextPorts, title: string, text: string, signal: AbortSignal): Promise<ItemResult> {
   const filled = await ports.fillText(title, text, signal);
   if (!filled.ok) return failureOf('failed', filled);
-  try {
-    const entered = await ports.pressEnter(title, text, signal, filled.gate?.inputTick);
-    if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
-    const checked = await ports.checkResult(title, text, entered.before, signal);
-    if (!checked.ok) return failureOf('unknown', checked);
-    if (checked.result === 'sent') return { state: 'sent' };
-    return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
-  } finally {
-    await restoreAfter(ports, filled.gate, signal);
-  }
+  const entered = await ports.pressEnter(title, text, signal, filled.gate?.inputTick);
+  if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
+  const checked = await ports.checkResult(title, text, entered.before, signal);
+  if (!checked.ok) return failureOf('unknown', checked);
+  if (checked.result === 'sent') return { state: 'sent' };
+  return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
 }
 
 /**
@@ -182,27 +183,21 @@ export async function sendText(ports: SendTextPorts, title: string, text: string
  */
 export async function sendMedia(ports: SendMediaPorts, title: string, media: 'image' | 'file', path: string, signal: AbortSignal): Promise<ItemResult> {
   let before: Before;
-  let gate: Gate | undefined = null;
-  try {
-    if (media === 'image') {
-      const pasted = await ports.pasteImage(title, path, signal);
-      if (!pasted.ok) return failureOf('failed', pasted);
-      gate = pasted.gate;
-      const entered = await ports.pressImageEnter(title, signal, gate?.inputTick);
-      if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
-      before = entered.before;
-    } else {
-      const opened = await ports.sendFile(title, path, signal);
-      if (!opened.ok) return failureOf(opened.mayHaveSent ? 'unknown' : 'failed', opened);
-      before = opened.before;
-    }
-    const checked = await ports.checkMedia(title, media, before, signal);
-    if (!checked.ok) return failureOf('unknown', checked);
-    if (checked.result === 'sent') return { state: 'sent' };
-    return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
-  } finally {
-    await restoreAfter(ports, gate, signal);
+  if (media === 'image') {
+    const pasted = await ports.pasteImage(title, path, signal);
+    if (!pasted.ok) return failureOf('failed', pasted);
+    const entered = await ports.pressImageEnter(title, signal, pasted.gate?.inputTick);
+    if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
+    before = entered.before;
+  } else {
+    const opened = await ports.sendFile(title, path, signal);
+    if (!opened.ok) return failureOf(opened.mayHaveSent ? 'unknown' : 'failed', opened);
+    before = opened.before;
   }
+  const checked = await ports.checkMedia(title, media, before, signal);
+  if (!checked.ok) return failureOf('unknown', checked);
+  if (checked.result === 'sent') return { state: 'sent' };
+  return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
 }
 
 export type SendLogState ='queued' | 'sent' | 'failed' | 'unknown' | 'skipped' | 'denied' | 'rejected' | 'expired';
@@ -213,7 +208,7 @@ export function logError(code: string | undefined, cause?: string): string | nul
   return cause ? `${code}:${cause}` : code;
 }
 
-export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts, SendMediaPorts {
+export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts, SendMediaPorts, ForegroundPorts {
   /** 名稱 + 聊天室 → 找聊天室窗的預期內容；聊天室不在同名的 DB 聊天室裡（或 DB 無法使用）時回 null（同 find_chat_window）。 */
   expectations: (title: string, target: { chatType: string; chatId: string }) => Expectation | null;
   findWindow(title: string, signal: AbortSignal, expectation: Expectation): Promise<{ ok: true } & Record<string, unknown> | Failure>;
@@ -403,13 +398,18 @@ async function sendOne<Expectation>(deps: SendToTargetDeps<Expectation>, title: 
     if (!inspected.ok) return failureOf('failed', inspected);
     file = { media: inspected.media, path: inspected.path };
   }
-  const opened = await deps.findWindow(title, signal, expectation);
-  if (!opened.ok) return failureOf('failed', opened);
-  // 找聊天室窗用訊息內容確認過＝有同名聊天室（LINE 清單上有多個候選，或 DB 有其他同名聊天室）。
-  const sameName = opened.contentVerified === true;
-  const state = await deps.checkState(title, signal);
-  if (!state.ok) return { ...failureOf('failed', state), sameName };
-  const result = item.type === 'text' ? await sendText(deps, title, item.text, signal)
-    : file ? await sendMedia(deps, title, file.media, file.path, signal) : { state: 'failed' as const, code: 'send_file_invalid' };
-  return { ...result, sameName };
+  const prevForeground = await safely(() => deps.captureForeground(signal), null);
+  try {
+    const opened = await deps.findWindow(title, signal, expectation);
+    if (!opened.ok) return failureOf('failed', opened);
+    // 找聊天室窗用訊息內容確認過＝有同名聊天室（LINE 清單上有多個候選，或 DB 有其他同名聊天室）。
+    const sameName = opened.contentVerified === true;
+    const state = await deps.checkState(title, signal);
+    if (!state.ok) return { ...failureOf('failed', state), sameName };
+    const result = item.type === 'text' ? await sendText(deps, title, item.text, signal)
+      : file ? await sendMedia(deps, title, file.media, file.path, signal) : { state: 'failed' as const, code: 'send_file_invalid' };
+    return { ...result, sameName };
+  } finally {
+    if (prevForeground !== null) await safely(() => deps.restoreForeground(prevForeground, signal), undefined);
+  }
 }

@@ -646,7 +646,12 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     checkState: (title, signal) => stateChecker.check(title, signal),
     fillText: (title, text, signal) => sendAction.fillText(title, text, signal),
     pressEnter: (title, text, signal, inputTick) => sendAction.pressEnter(title, text, signal, inputTick),
-    restoreForeground: (prev, signal) => sendAction.restoreForeground(prev, signal),
+    captureForeground: (signal) => sendAction.captureForeground(signal),
+    restoreForeground: async (prev, signal) => {
+      // 只記代碼（決定、是否還原、方法），不記視窗。
+      const restored = await sendAction.restoreForeground(prev, signal);
+      logger.info('send', 'foreground', { decision: restored.decision, restored: restored.restored, method: restored.method });
+    },
     checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
     inspectFile: (path) => checkSendFile(path),
     pasteImage: (title, path, signal) => imagePaster.pasteImage(title, path, signal),

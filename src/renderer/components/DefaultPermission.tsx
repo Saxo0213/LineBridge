@@ -1,7 +1,7 @@
 // 預設權限等級（F5〈權限等級〉、F6〈形式〉，2026-12-09 使用者決定）：「權限」頁最上方的固定欄。
 // 沒有個別設定的聊天室都使用這個等級。改變不會直接生效：先向 main 要預覽，確認視窗列出從哪一級改成哪一級、
 // 會一起改變的聊天室數與新等級的效果，按「確認」才寫入（F6〈變更確認〉）。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DashboardDefaultPermissionPreview, DashboardPermissionLevel } from '../../shared/ipc-contract.js';
 import { useText } from '../../shared/i18n/useText.js';
 import type { DashboardClient } from '../api.js';
@@ -15,9 +15,11 @@ export interface DefaultPermissionProps {
   /** 已寫入（回傳 main 讀回的等級）。呼叫者重新讀取聊天室列表。 */
   onChanged(level: DashboardPermissionLevel): void;
   onFailed(code: string): void;
+  /** 和預設權限同一行、放在右側的內容（權限頁的聊天室名稱篩選，2026-12-09 使用者要求）。 */
+  children?: ReactNode;
 }
 
-export function DefaultPermission({ level, client, onChanged, onFailed }: DefaultPermissionProps) {
+export function DefaultPermission({ level, client, onChanged, onFailed, children }: DefaultPermissionProps) {
   const text = useText();
   const [preview, setPreview] = useState<DashboardDefaultPermissionPreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,6 +72,7 @@ export function DefaultPermission({ level, client, onChanged, onFailed }: Defaul
           {PERMISSION_LEVEL_OPTIONS.map((value) => <option key={value} value={value}>{levelLabel(value)}</option>)}
         </select>
       </label>
+      {children}
     </div>
     <p className="permissions-default-hint">{text('dashboard.defaultPermissionHint')}</p>
     {preview && <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) close(); }}>

@@ -45,12 +45,11 @@ export function Permissions() {
         <button type="button" onClick={() => setError(null)}>{text('dashboard.close')}</button>
       </div>}
       <DefaultPermission level={defaultLevel} client={client} onFailed={onFailed}
-        onChanged={(level) => { setError(null); setDefaultLevel(level); loadChats(); }} />
-      <section className="panel permissions-filter" aria-label={text('dashboard.chatFilter')}>
-        <label className="permissions-default-label">{text('dashboard.chatFilter')}
+        onChanged={(level) => { setError(null); setDefaultLevel(level); loadChats(); }}>
+        <label className="permissions-default-label permissions-filter">{text('dashboard.chatFilter')}
           <input type="search" value={query} maxLength={200} placeholder={text('dashboard.chatFilterPlaceholder')}
             onChange={(event) => setQuery(event.target.value)} /></label>
-      </section>
+      </DefaultPermission>
     </div>
     {defaultLevel !== null && <ChatList chats={visibleChats} filtered={query.trim().length > 0} client={client}
       onChanged={(updated) => { setError(null); setChats((current) => replaceChat(current, updated)); }} onFailed={onFailed} />}

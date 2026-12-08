@@ -12,8 +12,9 @@ export { collectPlainTexts, decideByContent, expectedMessageNames, formatDateLab
 export type { ChatContentExpectation, ChatContentFormat, ContentDecision, ExpectedMessage, ParsedPreview, PreviewExpectation, SameNameChat,
   StoredMessage } from './locate/chat-content.js';
 // 動作層：文字輸入＋送出動作（T5.3）、送圖片（剪貼簿）、送檔案（選檔視窗）（T6.3）。
-export { createSendAction, enterMayHaveSent, fillTextCode, pressEnterCode, SEND_ACTION_ERROR_CODES } from './act/send-action.js';
-export type { FillTextResult, MessageListSnapshot, PressEnterResult, SendAction, SendActionConfig, SendActionErrorCode } from './act/send-action.js';
+export { createSendAction, enterMayHaveSent, fillTextCode, pressEnterCode, restoreResultOf, SEND_ACTION_ERROR_CODES } from './act/send-action.js';
+export type { FillTextResult, MessageListSnapshot, PressEnterResult, RestoreForegroundResult, SendAction, SendActionConfig,
+  SendActionErrorCode } from './act/send-action.js';
 export { CLIPBOARD_ERROR_CODES, createImagePaster, pasteImageCode } from './act/clipboard.js';
 export type { ClipboardErrorCode, ImagePaster, ImagePasteConfig, PasteImageResult } from './act/clipboard.js';
 export { createFileDialogSender, FILE_DIALOG_ERROR_CODES, fileMayHaveSent, sendFileCode } from './act/file-dialog.js';

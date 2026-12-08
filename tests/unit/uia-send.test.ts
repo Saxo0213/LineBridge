@@ -10,9 +10,11 @@ import {
   createStateChecker,
   enterMayHaveSent,
   fileMayHaveSent,
+  restoreResultOf,
   type UiaClient,
 } from '../../src/main/uia/index.ts';
 import {
+  RESTORE_RESULT_CASES,
   ENTER_MAY_HAVE_SENT_CASES,
   ENTER_NOT_SENT_CASES,
   ENTER_NOT_SENT_CAUSE,
@@ -109,6 +111,12 @@ describe('text input', () => {
     for (const { response, expected } of FILL_FAILURE_CASES) {
       expect(await action({ set_text: response }).fillText(SEND_NAME, SEND_TEXT, signal)).toEqual(expected);
     }
+  });
+});
+
+describe('foreground restore result', () => {
+  it('keeps the decision and method, and turns failures into a code', () => {
+    expect(RESTORE_RESULT_CASES.map((c) => restoreResultOf(c.response))).toEqual(RESTORE_RESULT_CASES.map((c) => c.expected));
   });
 });
 

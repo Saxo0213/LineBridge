@@ -30,18 +30,33 @@ export interface SendActionConfig {
   idleWaitMs: number;
 }
 
-/** 不打擾使用者：填字（或貼圖）時記下的最後輸入 tick 和動手前的前景視窗（hwnd）。 */
+/** 不打擾使用者：填字（或貼圖）時記下的最後輸入 tick（send_enter 用它比對途中有沒有新輸入）。 */
 export interface InputGate {
   inputTick: number;
-  prevForeground: number;
 }
 
-/** 純函式：LineUia 回應的 inputTick、prevForeground；缺少或型別不對回 null（舊版 LineUia）。 */
+/** 純函式：LineUia 回應的 inputTick；缺少或型別不對回 null（舊版 LineUia）。 */
 export function inputGateOf(response: Record<string, unknown>): InputGate | null {
-  const { inputTick, prevForeground } = response;
+  const { inputTick } = response;
   if (typeof inputTick !== 'number' || !Number.isInteger(inputTick) || inputTick < 0) return null;
-  if (typeof prevForeground !== 'number' || !Number.isInteger(prevForeground) || prevForeground < 0) return null;
-  return { inputTick, prevForeground };
+  return { inputTick };
+}
+
+/** restore_foreground 的結果（只有代碼，可以寫進 log）。 */
+export interface RestoreForegroundResult {
+  decision: string;
+  restored: boolean;
+  method: string | null;
+}
+
+/** 純函式：restore_foreground 的回應 → 結果；失敗或格式不對回 { decision: 失敗代碼 }。 */
+export function restoreResultOf(response: UiaResponse): RestoreForegroundResult {
+  if (!response.ok) return { decision: response.code, restored: false, method: null };
+  const { decision, restored, method } = response;
+  if (typeof decision !== 'string' || typeof restored !== 'boolean' || (method !== null && typeof method !== 'string')) {
+    return { decision: 'restore_bad_response', restored: false, method: null };
+  }
+  return { decision, restored, method };
 }
 
 /** 送鍵前的訊息清單（結果檢查的比對基準）。 */
@@ -73,8 +88,10 @@ export interface SendAction {
   pressEnter(title: string, text: string, signal: AbortSignal, inputTick?: number): Promise<PressEnterResult>;
   /** T6.3：同 pressEnter，但輸入框要是圖片草稿（clipboard.ts 貼上的圖片；LineUia send_enter media:"image"）。 */
   pressImageEnter(title: string, signal: AbortSignal, inputTick?: number): Promise<PressEnterResult>;
-  /** 結果確定後把前景還給動手前的視窗（LineUia restore_foreground）。失敗不影響送出結果。 */
-  restoreForeground(prevForeground: number, signal: AbortSignal): Promise<void>;
+  /** 開聊天室之前的前景視窗 hwnd（LineUia foreground）；讀不到回 null。 */
+  captureForeground(signal: AbortSignal): Promise<number | null>;
+  /** 結果確定後把前景還給開聊天室之前的視窗（LineUia restore_foreground）。失敗不影響送出結果。 */
+  restoreForeground(prevForeground: number, signal: AbortSignal): Promise<RestoreForegroundResult>;
 }
 
 /** uia-client 自己的失敗中，LineUia 程序可能已經送出 Enter 的那些（程序已啟動，但沒有拿到它的回應）。 */
@@ -144,9 +161,14 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
 
     pressEnter: (title, text, signal, inputTick) => enter({ title, text, ...(inputTick === undefined ? {} : { inputTick }) }, signal),
     pressImageEnter: (title, signal, inputTick) => enter({ title, media: 'image', ...(inputTick === undefined ? {} : { inputTick }) }, signal),
+    async captureForeground(signal) {
+      const response = await client.request('foreground', {}, signal);
+      const hwnd = response.ok ? response.hwnd : null;
+      return typeof hwnd === 'number' && Number.isInteger(hwnd) && hwnd > 0 ? hwnd : null;
+    },
     async restoreForeground(prevForeground, signal) {
       // 還原失敗（被前景鎖擋、使用者已切走）不影響送出結果，也不重試。
-      await client.request('restore_foreground', { prev: prevForeground }, signal);
+      return restoreResultOf(await client.request('restore_foreground', { prev: prevForeground }, signal));
     },
   };
 }
