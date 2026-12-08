@@ -28,7 +28,11 @@ export const ATTACHMENT_SCHEME_PRIVILEGES = {
 
 /** attachment_id 的形狀（external-monitor 用 randomUUID() 產生）。 */
 const ATTACHMENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** standard scheme 會把 host 轉小寫並補上結尾的 `/`。查詢字串、fragment、其他路徑一律不接受。 */
+/**
+ * 判斷的是 handler 收到的 request.url，也就是 URL 正規化之後的值：standard scheme 會把 host 轉小寫、補上結尾的 `/`，
+ * 並先移除 `.`、`..`（含 `%2e%2e`）路徑段。所以 `lb-attachment://<id>/..` 和 `lb-attachment://<id>/` 是同一個 URL。
+ * 檔案只用 host 的 attachment_id 查 DB 找出，URL 的路徑完全不參與檔案位置，正規化後還留下任何路徑、查詢字串、fragment 一律不接受。
+ */
 const ATTACHMENT_URL_PATTERN = new RegExp(`^${ATTACHMENT_SCHEME}://([^/?#]+)/?$`);
 
 /** lb-attachment://<attachment_id> → attachment_id；格式不對時回 null。 */

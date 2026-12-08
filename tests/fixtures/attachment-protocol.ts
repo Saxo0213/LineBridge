@@ -6,7 +6,7 @@ export { ATT_QUEUED, ATT_READY, ATT_READY_RELATIVE, FAKE_FILE_BYTES };
 /** 不存在的 attachment_id（UUID 形狀）。 */
 export const ATT_UNKNOWN = '00000000-0000-4000-8000-0000000000ff';
 
-/** handler 只讀 method 與 url。 */
+/** 測試用 `new Request(url, { method })` 建立真正的 Request（URL 會先正規化，和 Chromium 交給 protocol.handle 的一樣）。 */
 export interface FakeProtocolRequest { method: string; url: string }
 export const get = (url: string): FakeProtocolRequest => ({ method: 'GET', url });
 
@@ -22,6 +22,16 @@ export const FAKE_SERVED_URLS: string[] = [
   FAKE_BUILT_URL,
   `lb-attachment://${ATT_READY.toUpperCase()}/`,
 ];
+/**
+ * 路徑段 `.`、`..`（含 `%2e%2e`）在 Request 建立時就被移除，正規化後就是 FAKE_READY_URL：回同一張圖，不會讀到別的檔案。
+ * 檔案位置只由 attachment_id 查 DB 決定。
+ */
+export const FAKE_NORMALIZED_TO_READY_URLS: string[] = [
+  `lb-attachment://${ATT_READY}/..`,
+  `lb-attachment://${ATT_READY}/%2e%2e`,
+  `lb-attachment://${ATT_READY}/./`,
+  `lb-attachment://${ATT_READY}/../..`,
+];
 export const FAKE_SERVED_RESPONSE = {
   status: 200,
   headers: { 'content-type': 'image/png', 'content-length': String(FAKE_FILE_BYTES.length), 'cache-control': 'no-store',
@@ -29,13 +39,15 @@ export const FAKE_SERVED_RESPONSE = {
   body: FAKE_FILE_BYTES,
 } as const;
 
-/** 一律 404 的請求：格式錯、路徑穿越、多餘的路徑、查詢字串、不存在、不是 ready、別的 scheme、不是 GET。 */
+/** 一律 404 的請求：格式錯、路徑穿越、正規化後仍有路徑、查詢字串、fragment、不存在、不是 ready、別的 scheme、不是 GET。 */
 export const FAKE_REJECTED_REQUESTS: FakeProtocolRequest[] = [
   get('lb-attachment://../attachments/'),
   get('lb-attachment://..%5C..%5Cwindows/'),
-  get(`lb-attachment://${ATT_READY}/..`),
+  get(`lb-attachment://${ATT_READY}/..%5C..%5Cwindows`),
+  get(`lb-attachment://${ATT_READY}/%2e%2e%5c`),
   get(`lb-attachment://${ATT_READY}/../${ATT_READY}`),
   get(`lb-attachment://${ATT_READY}/extra`),
+  get(`lb-attachment://${ATT_READY}?`),
   get(`lb-attachment://${ATT_READY}?download=1`),
   get(`lb-attachment://${ATT_READY}#x`),
   get('lb-attachment://not-an-id/'),
@@ -90,6 +102,9 @@ export const FAKE_INVALID_ATTACHMENT_INPUTS: unknown[] = [
 ];
 /** 存在但不能開啟的附件（不存在、不是 ready）。 */
 export const FAKE_UNAVAILABLE_ATTACHMENT_INPUTS = [{ attachmentId: ATT_UNKNOWN }, { attachmentId: ATT_QUEUED }] as const;
+/** 拒絕的輸入不能走到 shell：替身被呼叫時丟出這個代碼，結果就會變成 viewer_open_failed。 */
+export const FAKE_SHELL_CALLED_CODE = 'FAKE_SHELL_CALLED';
+export const FAKE_SHELL_CALLED_RESULT = { ok: false, code: 'viewer_open_failed', cause: FAKE_SHELL_CALLED_CODE } as const;
 /** shell.openPath 失敗時回傳的訊息（自由文字，不外傳）。 */
 export const FAKE_OPEN_ERROR_MESSAGE = 'fake: no application is associated';
 

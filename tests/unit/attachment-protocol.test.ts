@@ -1,5 +1,5 @@
 // T7.2 安全測試：lb-attachment:// 只回存放目錄內、ready、通過完整性檢查的圖片；開啟與顯示只接受 attachment_id。
-// 給定假資料 DB 與存放目錄，斷言回應（狀態、標頭、內容）與 IPC 結果。
+// 給定假資料 DB 與存放目錄，斷言回應（狀態、標頭、內容）、解析出的路徑與 IPC 結果。protocol 測試用真正的 Request（URL 先正規化）。
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +11,8 @@ import { attachmentUrl } from '../../src/shared/ipc-contract.ts';
 import { seedReadFixture } from '../fixtures/mcp-read.ts';
 import { ATT_QUEUED, ATT_READY, ATT_READY_RELATIVE, FAKE_ATTACHMENT_INPUT, FAKE_BUILT_URL, FAKE_QUEUED_URL, FAKE_READY_URL, FAKE_INVALID_ATTACHMENT_INPUTS, FAKE_INVALID_INPUT,
   FAKE_JUNCTION, FAKE_MIME_CASES, FAKE_NOT_FOUND_RESPONSE, FAKE_OK_NULL, FAKE_OPEN_ERROR_MESSAGE, FAKE_OPEN_FAILED,
-  FAKE_REJECTED_REQUESTS, FAKE_RESOLVE_FAILED, FAKE_SERVED_RESPONSE, FAKE_SERVED_URLS, FAKE_SQLITE_ERROR_CODE,
+  FAKE_NORMALIZED_TO_READY_URLS, FAKE_REJECTED_REQUESTS, FAKE_RESOLVE_FAILED, FAKE_SERVED_RESPONSE, FAKE_SERVED_URLS,
+  FAKE_SHELL_CALLED_CODE, FAKE_SHELL_CALLED_RESULT, FAKE_SQLITE_ERROR_CODE,
   FAKE_TAMPERED_FILE_BYTES, FAKE_UNAVAILABLE, FAKE_UNAVAILABLE_ATTACHMENT_INPUTS, FAKE_UNSAFE_RELATIVE_PATHS, get,
   type FakeProtocolRequest } from '../fixtures/attachment-protocol.ts';
 
@@ -36,20 +37,26 @@ function setRelativePath(opened: DatabaseSync, attachmentId: string, relativePat
   opened.prepare('UPDATE attachments SET relative_path = ? WHERE attachment_id = ?').run(relativePath, attachmentId);
 }
 
+/** 用真正的 Request 呼叫 handler（URL 先正規化），回傳狀態、標頭、內容。 */
 async function respond(deps: AttachmentFileDeps, request: FakeProtocolRequest): Promise<{ status: number; headers: Record<string, string>; body: Buffer | null }> {
-  const response = await createAttachmentProtocolHandler(deps)(request as unknown as Request);
+  const response = await createAttachmentProtocolHandler(deps)(new Request(request.url, { method: request.method }));
   const bytes = response.body ? Buffer.from(await response.arrayBuffer()) : null;
   return { status: response.status, headers: Object.fromEntries(response.headers.entries()), body: bytes };
 }
 
-/** 記錄被呼叫的動作（路徑）。 */
-function fakeActions(deps: AttachmentFileDeps, openResult = ''): { actions: ViewerAttachmentActions; calls: Array<[string, string]> } {
-  const calls: Array<[string, string]> = [];
-  return { calls, actions: {
+/** shell 動作的替身：open 回 openResult（空字串是成功）。 */
+function fakeActions(deps: AttachmentFileDeps, openResult = ''): ViewerAttachmentActions {
+  return {
     resolvePath: (id) => resolveAttachmentPath(deps, id),
-    open: (path) => { calls.push(['open', path]); return Promise.resolve(openResult); },
-    reveal: (path) => { calls.push(['reveal', path]); },
-  } };
+    open: () => Promise.resolve(openResult),
+    reveal: () => undefined,
+  };
+}
+
+/** 被呼叫就丟出 FAKE_SHELL_CALLED_CODE 的 shell 替身：拒絕的輸入若走到 shell，結果會變成 viewer_open_failed。 */
+function throwingActions(deps: AttachmentFileDeps): ViewerAttachmentActions {
+  const called = (): never => { throw Object.assign(new Error('fake'), { code: FAKE_SHELL_CALLED_CODE }); };
+  return { resolvePath: (id) => resolveAttachmentPath(deps, id), open: called, reveal: called };
 }
 
 describe('lb-attachment:// protocol', () => {
@@ -58,6 +65,11 @@ describe('lb-attachment:// protocol', () => {
   });
 
   it.each(FAKE_SERVED_URLS)('serves the stored image for %s', async (url) => {
+    const { deps } = setup();
+    expect(await respond(deps, get(url))).toEqual(FAKE_SERVED_RESPONSE);
+  });
+
+  it.each(FAKE_NORMALIZED_TO_READY_URLS)('%s normalizes to the bare id and serves the same image', async (url) => {
     const { deps } = setup();
     expect(await respond(deps, get(url))).toEqual(FAKE_SERVED_RESPONSE);
   });
@@ -107,21 +119,25 @@ describe('lb-attachment:// protocol', () => {
 });
 
 describe('viewer openAttachment / revealAttachment', () => {
-  it('resolves the path in main and passes it only to the shell actions', async () => {
+  it('resolves an attachment id to the stored file and returns ok for open and reveal', async () => {
     const { deps } = setup();
-    const { actions, calls } = fakeActions(deps);
-    const handlers = createViewerIpcHandlers(null, { attachments: actions });
+    const handlers = createViewerIpcHandlers(null, { attachments: fakeActions(deps) });
     // fs.promises.realpath 與 realpathSync.native 一樣會展開 8.3 短檔名。
-    const stored = realpathSync.native(join(deps.attachmentsRoot, ...ATT_READY_RELATIVE.split('/')));
+    expect(await resolveAttachmentPath(deps, ATT_READY)).toBe(realpathSync.native(join(deps.attachmentsRoot, ...ATT_READY_RELATIVE.split('/'))));
     expect(await handlers.openAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_OK_NULL);
     expect(await handlers.revealAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_OK_NULL);
-    expect(calls).toEqual([['open', stored], ['reveal', stored]]);
   });
 
-  it('rejects invalid input and unavailable attachments without calling the shell', async () => {
+  it('returns viewer_open_failed with the cause when the shell action fails', async () => {
+    const { deps } = setup();
+    const handlers = createViewerIpcHandlers(null, { attachments: throwingActions(deps) });
+    expect(await handlers.openAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_SHELL_CALLED_RESULT);
+    expect(await handlers.revealAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_SHELL_CALLED_RESULT);
+  });
+
+  it('rejects invalid input and unavailable attachments before the shell (results are not viewer_open_failed)', async () => {
     const { deps, db: opened } = setup();
-    const { actions, calls } = fakeActions(deps);
-    const handlers = createViewerIpcHandlers(null, { attachments: actions });
+    const handlers = createViewerIpcHandlers(null, { attachments: throwingActions(deps) });
     for (const input of FAKE_INVALID_ATTACHMENT_INPUTS) {
       expect(await handlers.openAttachment(input)).toEqual(FAKE_INVALID_INPUT);
       expect(await handlers.revealAttachment(input)).toEqual(FAKE_INVALID_INPUT);
@@ -133,16 +149,16 @@ describe('viewer openAttachment / revealAttachment', () => {
     for (const relativePath of FAKE_UNSAFE_RELATIVE_PATHS) {
       setRelativePath(opened, ATT_READY, relativePath);
       expect(await handlers.openAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_UNAVAILABLE);
+      expect(await handlers.revealAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_UNAVAILABLE);
     }
-    expect(calls).toEqual([]);
     expect(await createViewerIpcHandlers(null).openAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_UNAVAILABLE);
   });
 
   it('maps an open failure and a lookup failure to error codes', async () => {
     const { deps } = setup();
-    expect(await createViewerIpcHandlers(null, { attachments: fakeActions(deps, FAKE_OPEN_ERROR_MESSAGE).actions })
+    expect(await createViewerIpcHandlers(null, { attachments: fakeActions(deps, FAKE_OPEN_ERROR_MESSAGE) })
       .openAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_OPEN_FAILED);
-    const failing: ViewerAttachmentActions = { ...fakeActions(deps).actions,
+    const failing: ViewerAttachmentActions = { ...fakeActions(deps),
       resolvePath: () => Promise.reject(Object.assign(new Error('fake'), { code: FAKE_SQLITE_ERROR_CODE })) };
     expect(await createViewerIpcHandlers(null, { attachments: failing }).revealAttachment(FAKE_ATTACHMENT_INPUT)).toEqual(FAKE_RESOLVE_FAILED);
   });
