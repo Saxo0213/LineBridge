@@ -45,6 +45,27 @@ export function isBoundsVisible(bounds: WindowBounds, workAreas: readonly Window
   });
 }
 
+/** 主視窗的最小寬度（F6〈形式〉）。 */
+export const MIN_WINDOW_WIDTH = 800;
+/** 沒有可用的記錄時，主視窗的大小。 */
+export const DEFAULT_WINDOW_SIZE = { width: 1100, height: 720 } as const;
+
+export interface OpeningBounds {
+  width: number;
+  height: number;
+  x?: number;
+  y?: number;
+}
+
+/**
+ * 主視窗開啟時的位置與大小。記錄的位置不在任何螢幕的工作區內（例如拔掉外接螢幕）時，改用預設位置與大小；
+ * 記錄的寬度小於最小寬度時，以最小寬度開啟（F6〈形式〉）。
+ */
+export function openingBounds(saved: WindowBounds | null, workAreas: readonly WindowBounds[]): OpeningBounds {
+  if (!saved || !isBoundsVisible(saved, workAreas)) return { ...DEFAULT_WINDOW_SIZE };
+  return { x: saved.x, y: saved.y, width: Math.max(MIN_WINDOW_WIDTH, saved.width), height: saved.height };
+}
+
 /** 解析 settings.json 的內容；無效或缺少的欄位改用預設值。 */
 export function parseSettings(text: string): AppSettings {
   const defaults = defaultSettings();

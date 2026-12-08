@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest, writeClearDataRequest } from './data-reset.js';
 import { createLogger } from './logger.js';
-import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
+import { DEFAULT_MCP_PORT, MIN_WINDOW_WIDTH, openingBounds, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-sync.js';
 import { ATTACHMENT_SCHEME, type DashboardSyncSnapshot, type UpdateStatus } from '../shared/ipc-contract.js';
@@ -242,14 +242,10 @@ function resolveLocale(): Locale {
 }
 
 function createWindow(locale: Locale): BrowserWindow {
-  // 記錄的位置不在任何螢幕的工作區內（例如拔掉外接螢幕）時，改用預設位置。
-  const saved = settings.window;
-  const bounds =
-    saved && isBoundsVisible(saved, screen.getAllDisplays().map((d) => d.workArea)) ? saved : null;
+  // 記錄的位置不在任何螢幕的工作區內時改用預設位置；寬度小於 800 時以 800 開啟（F6〈形式〉）。
   const win = new BrowserWindow({
-    width: bounds?.width ?? 1100,
-    height: bounds?.height ?? 720,
-    ...(bounds ? { x: bounds.x, y: bounds.y } : {}),
+    ...openingBounds(settings.window, screen.getAllDisplays().map((d) => d.workArea)),
+    minWidth: MIN_WINDOW_WIDTH,
     show: false,
     title: t(locale, 'app.name'),
     icon: join(iconsDir, 'icon.ico'),
@@ -261,6 +257,9 @@ function createWindow(locale: Locale): BrowserWindow {
     },
   });
 
+  // F6〈形式〉：主視窗不顯示選單列（File、Edit、View、Window），按 Alt 也不出現。系統匣選單是另一個 Menu，不受影響。
+  // Windows 上輸入框的 Ctrl+C／V／A 由 Chromium 處理，不靠選單列的 Edit 角色。
+  win.removeMenu();
   win.once('ready-to-show', () => win.show());
   // F8〈安全〉：視窗只顯示自己的頁面；訊息裡的連結不能讓視窗導向別處或開新視窗。
   win.webContents.on('will-navigate', (event) => event.preventDefault());
