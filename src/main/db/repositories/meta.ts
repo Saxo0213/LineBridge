@@ -13,6 +13,8 @@ export const META_KEYS = Object.freeze({
   externalSource: 'external_source',
   externalSourceMaxGeneration: 'external_source_max_generation',
   officialBuildTrust: 'official_line_build_trust',
+  /** T2.4：LINEJS app_settings.official_thumb_key（settings-repository.ts OFFICIAL_THUMB_KEY）。值是 DPAPI 保護後的記錄。 */
+  officialThumbKey: 'official_thumb_key',
 });
 
 /** 目前選定的官方 DB 來源（取代 LINEJS line_accounts.selected_source_* 與 line_account_sources）。 */
@@ -82,5 +84,19 @@ export class MetaRepository {
 
   setOfficialBuildTrust(state: unknown): void {
     this.setJson(META_KEYS.officialBuildTrust, state);
+  }
+
+  /** LINEJS SettingsRepository.getOfficialThumbKey：沒有記錄時回傳 null。 */
+  getOfficialThumbKey(): unknown {
+    return this.getJson(META_KEYS.officialThumbKey);
+  }
+
+  /** LINEJS SettingsRepository.setOfficialThumbKey：null 會刪除記錄。 */
+  setOfficialThumbKey(value: object | null): void {
+    if (value === null) {
+      this.db.prepare('DELETE FROM meta WHERE key = ?').run(META_KEYS.officialThumbKey);
+      return;
+    }
+    this.setJson(META_KEYS.officialThumbKey, value);
   }
 }

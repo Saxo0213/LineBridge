@@ -15,3 +15,11 @@ export type ExternalMonitorStore = Pick<ExternalMonitorRepository, 'commitDirect
   | 'storeNativeDirectoryPage'>;
 export { MetaRepository } from './repositories/meta.js';
 export type { ExternalSourceRecord } from './repositories/meta.js';
+export { AttachmentRepository } from './repositories/attachments.js';
+export type { AttachmentRecord, ChangedMessageKey, ExternalAttachmentSource, ExternalAttachmentSourceKind,
+  ExternalAttachmentSourceStatus } from './repositories/attachments.js';
+import type { AttachmentRepository } from './repositories/attachments.js';
+/** T2.4 附件收集需要的讀寫契約（只有公開方法）。 */
+export type AttachmentStore = Pick<AttachmentRepository, 'getAttachment' | 'getExternalAttachmentSource' | 'markAttachmentRecoveredFromLocal'
+  | 'markExternalAttachmentPreview' | 'upsertExternalAttachmentSource' | 'listExternalCacheSweepCandidates'
+  | 'listRecentExternalThumbnailSources' | 'listNewExternalAttachments'>;

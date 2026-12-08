@@ -50,7 +50,21 @@ $actualSha256 = (Get-FileHash -LiteralPath $sqliteSource -Algorithm SHA256).Hash
 if ($actualBytes -ne $expectedBytes -or $actualSha256 -ne $expectedSha256) { throw 'SQLite3MC DLL integrity check failed.' }
 Copy-Item -LiteralPath $sqliteSource -Destination (Join-Path $outputRoot 'sqlite3mc_x64.dll') -Force
 
-foreach ($file in @($bridgeOutput, (Join-Path $outputRoot 'sqlite3mc_x64.dll'))) {
+# T2.4: attachment store helper (AttachmentBroker.exe). Compiler arguments are copied from
+# D:\LINEJS\packages\line-worker\scripts\build-attachment-broker.mjs (helper only; test fixtures are not built).
+$binRoot = Join-Path (Split-Path $nativeRoot -Parent) 'resources\bin'
+New-Item -ItemType Directory -Force -Path $binRoot | Out-Null
+$brokerOutput = Join-Path $binRoot 'AttachmentBroker.exe'
+$brokerArguments = @(
+  '/nologo', '/target:exe', '/platform:x64', '/optimize+',
+  "/out:$brokerOutput",
+  '/r:System.Runtime.Serialization.dll',
+  (Join-Path $nativeRoot 'attachment-broker\AttachmentBroker.cs')
+)
+& $compiler @brokerArguments
+if ($LASTEXITCODE -ne 0) { throw "csc failed for AttachmentBroker (exit $LASTEXITCODE)" }
+
+foreach ($file in @($bridgeOutput, (Join-Path $outputRoot 'sqlite3mc_x64.dll'), $brokerOutput)) {
   $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
   Write-Output ("{0}  {1} bytes  sha256={2}" -f (Split-Path $file -Leaf), (Get-Item -LiteralPath $file).Length, $hash)
 }

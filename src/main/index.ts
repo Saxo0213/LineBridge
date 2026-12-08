@@ -5,10 +5,11 @@ import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
-import { ExternalMonitorRepository, MetaRepository, migrate, openDatabase, type DatabaseSync } from './db/index.js';
+import { AttachmentRepository, ExternalMonitorRepository, MetaRepository, migrate, openDatabase, type DatabaseSync } from './db/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
-  type OfficialSnapshotImporter } from './bridge/index.js';
+  type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
+  DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService } from './bridge/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -29,6 +30,10 @@ let settings: AppSettings = readSettings(paths.settingsFile);
 
 let database: DatabaseSync | null = null;
 let officialSync: ExternalMonitorRuntime | null = null;
+/** T2.4 附件收集與縮圖金鑰探測；結束時在 DB 關閉前停止。 */
+let attachments: AttachmentCollector | null = null;
+const thumbProbeAbort = new AbortController();
+let stopThumbProbe: (() => void) | null = null;
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
@@ -187,8 +192,13 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     importerFailure = externalMonitorBootstrapReason(err);
     logger.warn('sync', 'reader bootstrap failed', { reason: importerFailure ?? null });
   }
+  const thumbKeys = createThumbKeys(meta, buildTrust);
+  attachments = createAttachmentCollector(db, meta, thumbKeys);
+  // LINEJS facade 啟動時：一次背景 sweep，重試 queued／failed／expired 的外部附件（T2.4 驗收 2）。
+  attachments.startOfficialCacheSweep();
   let lastStage: string | null = null;
   officialSync = createExternalMonitorRuntime({
+    attachments,
     externalMonitor: new ExternalMonitorRepository(db),
     ...(importer ? { officialSnapshotImporter: importer } : {}),
     ...(importerFailure ? { officialSnapshotImporterFailure: importerFailure } : {}),
@@ -208,6 +218,68 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
   // 失敗時 message 可能是原因碼，也可能是 LINEJS 的英文說明；只有符合代碼格式的才記錄。
   logger.info('sync', 'start', started.ok ? { ok: true }
     : { ok: false, code: started.code, reason: syncLogCode(started.message, null), retryable: started.retryable });
+  startThumbKeyProbe(db, meta, buildTrust, thumbKeys, officialSync, attachments);
+}
+
+/** T2.4：縮圖金鑰（LINEJS main.ts 約第 305–309 行）。LINEJS 存在 app_settings，LineBridge 存在 meta。 */
+function createThumbKeys(meta: MetaRepository, buildTrust: OfficialBuildTrustService): OfficialThumbKeyService {
+  return new OfficialThumbKeyService({
+    settings: {
+      getOfficialThumbKey: () => Promise.resolve(meta.getOfficialThumbKey()),
+      setOfficialThumbKey: (value) => Promise.resolve(meta.setOfficialThumbKey(value)),
+    },
+    secret: new DpapiUserSecretBackend(),
+    currentBuildVersion: async () => (await buildTrust.state()).lastObserved?.version ?? null,
+  });
+}
+
+/**
+ * T2.4 附件立即複製的組裝（LINEJS connected-facade.ts 約第 929、1777–1844 行的 attachmentBroker／AttachmentService／OfficialCacheCollector）。
+ * log 只記代碼與 source kind，不記檔名、路徑或訊息內容。
+ */
+function createAttachmentCollector(db: DatabaseSync, meta: MetaRepository, thumbKeys: OfficialThumbKeyService): AttachmentCollector {
+  const brokerHelper = app.isPackaged ? join(process.resourcesPath, 'bin', 'AttachmentBroker.exe')
+    : join(app.getAppPath(), 'resources', 'bin', 'AttachmentBroker.exe');
+  const cacheRoot = defaultOfficialCacheRoot();
+  return new AttachmentCollector({
+    store: new AttachmentRepository(db),
+    root: paths.attachmentsDir,
+    accountId: () => meta.getSelectedExternalSource()?.ownMid ?? null,
+    // An External Monitor file is taken from the local official LINE data. The collector only reads that folder.
+    ...(cacheRoot ? { officialCache: {
+      collector: new OfficialCacheCollector({ cacheRoot,
+        store: createBridgeAttachmentStore({ root: paths.attachmentsDir, broker: createWindowsAttachmentBroker({ helperPath: brokerHelper }) }),
+        // A new 16-byte copy for each call. The collector clears it.
+        thumbKeyProvider: (accountId: string) => thumbKeys.getKey(accountId) }),
+      recordExtract: (record) => logger.info('attachments', 'extract', { code: record.code, sourceKind: record.sourceKind }),
+    } } : {}),
+    onError: (failure) => logger.warn('attachments', 'failed', { code: failure.code, cause: failure.cause }),
+  });
+}
+
+/**
+ * LINEJS connected-facade.ts 約第 1846–1866 行：官方 LINE 帳號的縮圖金鑰在啟動時與 LINE build 改變時各探測一次；
+ * 存下金鑰後再跑一次 sweep。LineBridge：帳號是 meta 的 ownMid（LINEJS 是 PRIMARY_ADMIN），在同步啟動後才確定。
+ */
+function startThumbKeyProbe(db: DatabaseSync, meta: MetaRepository, buildTrust: OfficialBuildTrustService, thumbKeys: OfficialThumbKeyService,
+  runtime: ExternalMonitorRuntime, collector: AttachmentCollector): void {
+  const cacheRoot = defaultOfficialCacheRoot();
+  if (!cacheRoot) return;
+  const store = new AttachmentRepository(db);
+  const probe = new OfficialThumbKeyProbe({
+    keys: thumbKeys,
+    reader: () => runtime.ensureOfficialSnapshotImporter(),
+    listSources: (_accountId, limit) => Promise.resolve(store.listRecentExternalThumbnailSources(limit)),
+    cacheRoot,
+    onKeyReady: () => { if (!thumbProbeAbort.signal.aborted) collector.startOfficialCacheSweep(); },
+  });
+  const runThumbProbe = (): void => {
+    if (thumbProbeAbort.signal.aborted) return;
+    const accountId = meta.getSelectedExternalSource()?.ownMid;
+    if (accountId) void probe.probeIfNeeded(accountId, thumbProbeAbort.signal).catch(() => undefined);
+  };
+  runThumbProbe();
+  stopThumbProbe = buildTrust.onChange(runThumbProbe);
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -226,7 +298,12 @@ if (!app.requestSingleInstanceLock()) {
     if (shuttingDown) return;
     shuttingDown = true;
     event.preventDefault();
-    void (officialSync?.shutdown() ?? Promise.resolve()).catch(() => undefined).finally(() => {
+    thumbProbeAbort.abort();
+    stopThumbProbe?.();
+    void (officialSync?.shutdown() ?? Promise.resolve()).catch(() => undefined)
+      // T2.4：附件收集在 DB 關閉前停止（LINEJS stopAttachmentService；最多等 30 秒）。
+      .then(() => attachments?.shutdown()).catch(() => undefined).finally(() => {
+      attachments = null;
       officialSync = null;
       database?.close();
       database = null;

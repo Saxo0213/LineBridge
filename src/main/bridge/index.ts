@@ -12,3 +12,14 @@ export { mainExternalSourceProbeAdmission } from './external-source-probe-admiss
 export { OfficialBuildTrustService } from './official-build-trust.js';
 export type { OfficialBuildTrustStore } from './official-build-trust.js';
 export { externalMonitorBootstrapReason } from './external-monitor-diagnostics.js';
+// T2.4 附件立即複製
+export { AttachmentCollector, ATTACHMENT_COLLECTOR_ERROR_CODES, EXTERNAL_BRIDGE_AUTO_MAX_AGE_MS } from './attachment-collector.js';
+export type { AttachmentCollectorErrorCode, AttachmentCollectorFailure, AttachmentCollectorOptions, LocalCacheResultCode,
+  OfficialCacheCollection } from './attachment-collector.js';
+export { OfficialCacheCollector, defaultOfficialCacheRoot } from './local-cache/official-cache-collector.js';
+export { createBridgeAttachmentStore } from './local-cache/bridge-attachment-store.js';
+export { createWindowsAttachmentBroker } from './windows-attachment-broker.js';
+export { OfficialThumbKeyService } from './local-cache/official-thumb-key-service.js';
+export type { OfficialThumbKeySettings, StoredThumbKey } from './local-cache/official-thumb-key-service.js';
+export { OfficialThumbKeyProbe } from './local-cache/official-thumb-key-probe.js';
+export { DpapiUserSecretBackend } from './local-cache/secret-store.js';
