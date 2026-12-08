@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useText } from '../shared/i18n/useText.js';
 import { Dashboard } from './components/Dashboard.js';
+import { Permissions } from './components/Permissions.js';
 import { Conversations } from './components/viewer/Conversations.js';
 
-type Page = 'dashboard' | 'messages';
+type Page = 'dashboard' | 'permissions' | 'messages';
 
 // 外框 class（app-shell、app-body、sidebar、nav-item、main-region）沿用 LINEJS App.tsx，讓照搬的 styles.css 版面成立。
-// 左側只有兩頁：儀表板（F6）、訊息檢視器（F8）。
+// 左側三頁：儀表板（F6）、權限（F6 聊天室列表，F5 權限下拉選單）、訊息檢視器（F8）。
 export function App() {
   const text = useText();
   const [page, setPage] = useState<Page>('dashboard');
@@ -20,11 +21,12 @@ export function App() {
       <aside className="sidebar" aria-label={text('nav.main')}>
         <nav aria-label={text('nav.main')}>
           {nav('dashboard', text('nav.dashboard'))}
+          {nav('permissions', text('nav.permissions'))}
           {nav('messages', text('nav.messages'))}
         </nav>
       </aside>
       <main className="main-region">
-        {page === 'dashboard' ? <Dashboard /> : <Conversations />}
+        {page === 'dashboard' ? <Dashboard /> : page === 'permissions' ? <Permissions /> : <Conversations />}
       </main>
     </div>
   </div>;
