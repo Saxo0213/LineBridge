@@ -181,6 +181,7 @@ internal static class LineUia {
     public Regex MemberCount;    // 第 1 組是數字，例如 ^(\d+)人$
     public Regex TimeLabel;      // T5.3：訊息項目 Name 的時間欄（自己傳的訊息「內容, 時間[, 已讀]」）
     public Regex ReadLabel;      // T5.3：訊息項目 Name 的已讀欄
+    public Regex SplitDateLabel; // T8.2：含分隔字串的日期欄（英文「December 8, 2026」）；沒有設定時為 null
   }
 
   internal sealed class Profile {
@@ -192,17 +193,17 @@ internal static class LineUia {
     public Selector ChatTitleBar;
     public string ChatTitleButtonClass;
     public Selector FilterButton;     // 聊天清單篩選鈕（全部／好友／群組）
-    public string FilterAllName;      // 「全部」鈕的 Name（LINE 介面固定文字）
+    public HashSet<string> FilterAllName;  // 「全部」鈕的 Name（LINE 介面固定文字；T8.2 各語言的 Name，符合任一個即可）
     public Selector DraftInput;       // 輸入框（只在切篩選前後比對 Value 是否改變）
     public Selector InputBox;         // T5.3：主視窗或個別視窗的輸入框（AutoSuggestTextArea），文字輸入、送出動作、結果檢查用
     public string ChatKindClass;      // 標題列通話鈕的 ClassName
-    public string ChatKindOneToOne;   // 1:1 的通話鈕 Name
-    public string ChatKindGroup;      // 群組的通話鈕 Name
+    public HashSet<string> ChatKindOneToOne;   // 1:1 的通話鈕 Name（T8.2 各語言）
+    public HashSet<string> ChatKindGroup;      // 群組的通話鈕 Name（T8.2 各語言；和 1:1 不能有相同的 Name）
     public Selector MessageList;      // 聊天室的訊息清單（LcListView）
     public Selector MessageItem;      // 訊息清單的項目（Text，資訊全部在 Name）
     public NameFormat Format;
     public Selector SendFileButton;   // T6.3：輸入框工具列「傳送檔案」鈕（LcButton，同類第 0 個）
-    public string SendFileName;       // 「傳送檔案」鈕的 Name（LINE 介面固定文字）
+    public HashSet<string> SendFileName;  // 「傳送檔案」鈕的 Name（LINE 介面固定文字；T8.2 各語言）
     public Selector AlertWindow;      // T6.3：LINE 的提示視窗（貼上格式詢問、檔案超過上限、格式不支援），owned window
     public string ImageDraftValue;    // T6.3：圖片貼進輸入框後的 Value（U+FFFC + \n）
     public FileDialogSpec FileDialog; // T6.3：選檔視窗（Win32）
@@ -250,14 +251,14 @@ internal static class LineUia {
         p.ChatTitleBar = Sel(Obj(v, "chatTitleBar"));
         p.ChatTitleButtonClass = Str(v, "chatTitleButtonClass");
         p.FilterButton = Sel(Obj(v, "filterButton"));
-        p.FilterAllName = Str(v, "filterAllName");
+        p.FilterAllName = Names(v, "filterAllName");
         p.DraftInput = Sel(Obj(v, "draftInput"));
         p.InputBox = Sel(Obj(v, "inputBox"));
         Dictionary<string, object> kind = Obj(v, "chatKind");
         p.ChatKindClass = Str(kind, "class");
-        p.ChatKindOneToOne = Str(kind, "oneToOne");
-        p.ChatKindGroup = Str(kind, "group");
-        if (p.ChatKindOneToOne == p.ChatKindGroup) throw Invalid();
+        p.ChatKindOneToOne = Names(kind, "oneToOne");
+        p.ChatKindGroup = Names(kind, "group");
+        if (p.ChatKindOneToOne.Overlaps(p.ChatKindGroup)) throw Invalid();
         p.MessageList = Sel(Obj(v, "messageList"));
         p.MessageItem = Sel(Obj(v, "messageItem"));
         Dictionary<string, object> f = Obj(v, "nameFormat");
@@ -267,8 +268,10 @@ internal static class LineUia {
         p.Format.MemberCount = CountRx(Str(f, "memberCount"));
         p.Format.TimeLabel = Rx(Str(f, "timeLabel"));
         p.Format.ReadLabel = Rx(Str(f, "readLabel"));
+        string splitDate = OptStr(f, "splitDateLabel");
+        p.Format.SplitDateLabel = splitDate == null ? null : Rx(splitDate);
         p.SendFileButton = Sel(Obj(v, "sendFileButton"));
-        p.SendFileName = Str(v, "sendFileName");
+        p.SendFileName = Names(v, "sendFileName");
         p.AlertWindow = Sel(Obj(v, "alertWindow"));
         p.ImageDraftValue = Str(v, "imageDraftValue");
         Dictionary<string, object> fd = Obj(v, "fileDialog");
@@ -337,6 +340,29 @@ internal static class LineUia {
       string s = v as string;
       if (String.IsNullOrEmpty(s)) throw Invalid();
       return s;
+    }
+    /// <summary>
+    /// T8.2 LINE 介面固定文字的 Name：一個字串，或各語言的字串陣列（F7〈和 F3 的關係〉；官方 LINE 的介面語言不同時 Name 不同）。
+    /// 每個都要是非空字串、陣列不能是空的；比對時完整相等（Ordinal）。
+    /// </summary>
+    static HashSet<string> Names(Dictionary<string, object> d, string key) {
+      object v;
+      if (!d.TryGetValue(key, out v)) throw Invalid();
+      var set = new HashSet<string>(StringComparer.Ordinal);
+      string single = v as string;
+      if (single != null) {
+        if (single.Length == 0) throw Invalid();
+        set.Add(single);
+        return set;
+      }
+      object[] items = v as object[];
+      if (items == null || items.Length == 0) throw Invalid();
+      foreach (object item in items) {
+        string s = item as string;
+        if (s == null || s.Length == 0) throw Invalid();
+        set.Add(s);
+      }
+      return set;
     }
     static int OptInt(Dictionary<string, object> d, string key) {
       object v;
@@ -413,7 +439,12 @@ internal static class LineUia {
       if (members.HasValue) { info.MemberCount = members; memberAt = i; break; }
     }
     int last = fields.Length - 1;
-    if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];
+    // T8.2：英文介面的日期「December 8, 2026」本身含分隔字串，佔兩欄。最後兩欄合起來符合 SplitDateLabel 時當成一個日期欄
+    // （前面至少還有一欄預覽，而且不是「N人」欄）。
+    string splitDate = f.SplitDateLabel != null && fields.Length - start >= 3 && memberAt < last - 1
+      ? fields[last - 1] + f.Separator + fields[last] : null;
+    if (splitDate != null && f.SplitDateLabel.IsMatch(splitDate)) info.DateLabel = splitDate;
+    else if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];
     // 聊天室名稱：沒有「N人」欄，或「N人」欄緊接在 title（與未讀數）後面 → 名稱就是 title。
     // 「N人」欄前面還有其他欄位 → 那些欄位可能是未命名群組的成員（T5.1 同名實測：第一個成員和 title 同名的未命名群組），
     // 也可能是含分隔字串的預覽；分不出來，所以名稱不確定（null），不回傳那些欄位（F3：不讀訊息內容），open_chat 拒絕開啟。
@@ -437,8 +468,9 @@ internal static class LineUia {
   /// （research-filter-group.md B）。其他（含沒有通話鈕）回 unknown。
   /// </summary>
   internal static string ChatKindOf(string callButtonName, Profile p) {
-    if (callButtonName == p.ChatKindOneToOne) return "one_to_one";
-    if (callButtonName == p.ChatKindGroup) return "group";
+    if (callButtonName == null) return "unknown";
+    if (p.ChatKindOneToOne.Contains(callButtonName)) return "one_to_one";
+    if (p.ChatKindGroup.Contains(callButtonName)) return "group";
     return "unknown";
   }
 
@@ -1096,7 +1128,7 @@ internal static class LineUia {
   // 不寫回），有變化就回 uia_filter_switch_failed + draftChanged；送鍵後焦點不在「全部」也回 uia_filter_switch_failed。
   static Scene EnsureAllFilter(Profile profile, Scene scene, LineProcess line, int settleMs) {
     RequireChatsTab(profile, scene);
-    List<Node> buttons = scene.Main.Nodes.FindAll(delegate (Node n) { return Matches(profile.FilterButton, n) && LiveName(n) == profile.FilterAllName; });
+    List<Node> buttons = scene.Main.Nodes.FindAll(delegate (Node n) { return Matches(profile.FilterButton, n) && profile.FilterAllName.Contains(LiveName(n)); });
     if (buttons.Count != 1) throw new UiaFailure("uia_filter_not_found").With("matched", buttons.Count);
     AutomationElement all = buttons[0].Element;
     IntPtr window = MainWindowHandle(scene, line);
@@ -2001,7 +2033,7 @@ internal static class LineUia {
     IntPtr window = TopWindowHandle(t, line);
     if (FileDialogs(spec, line, window).Count != 0) throw new UiaFailure("uia_file_dialog_preexisting");
     List<Node> buttons = t.Chat.Tree.Nodes.FindAll(delegate (Node n) {
-      return Matches(profile.SendFileButton, n) && String.Equals(LiveName(n), profile.SendFileName, StringComparison.Ordinal);
+      return Matches(profile.SendFileButton, n) && profile.SendFileName.Contains(LiveName(n));
     });
     object invokePattern;
     if (buttons.Count != 1 || !buttons[0].Element.TryGetCurrentPattern(InvokePattern.Pattern, out invokePattern)) {

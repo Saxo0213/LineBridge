@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "notes": "F3 version whitelist for LineUia.exe. chain = ClassNames from the top-level window joined by '/', empty ClassName written as '_' (same rule as uia-survey/tools/check.ps1). path = ClassName[sibling index] joined by '/'. Checkpoints are the subset of uia-survey/tools/checkpoints.json critical items used by implemented components (T5.1: CH-01..CH-04, SP-03, SP-04; T5.3: CH-05, SP-05 input box). T6.3: sendFileButton, alertWindow, imageDraftValue and fileDialog come from the T6.1/T6.2 measurements (docs/reference/file-send-experiments.md; fileDialog texts measured 2026-12-08 on the test computer). T6-01..T6-05 come from uia-survey/tools/checkpoints.json and apply only while a file dialog or an AlertWindow is open (T6-05: minCount 1, the measured paste-format popup has 2 buttons but the oversize alert has 1).",
+  "notes": "F3 version whitelist for LineUia.exe. chain = ClassNames from the top-level window joined by '/', empty ClassName written as '_' (same rule as uia-survey/tools/check.ps1). path = ClassName[sibling index] joined by '/'. Checkpoints are the subset of uia-survey/tools/checkpoints.json critical items used by implemented components (T5.1: CH-01..CH-04, SP-03, SP-04; T5.3: CH-05, SP-05 input box). T6.3: sendFileButton, alertWindow, imageDraftValue and fileDialog come from the T6.1/T6.2 measurements (docs/reference/file-send-experiments.md; fileDialog texts measured 2026-12-08 on the test computer). T6-01..T6-05 come from uia-survey/tools/checkpoints.json and apply only while a file dialog or an AlertWindow is open (T6-05: minCount 1, the measured paste-format popup has 2 buttons but the oversize alert has 1). T8.2: filterAllName, chatKind, sendFileName take one string or a list of the LINE UI language variants (zh-TW, en, ja, ko; any one matches); memberCount, timeLabel, readLabel regexes cover the four languages. Measured 2026-12-08 on the test computer (X:/0000_ArchApp/LineBridge-S/uia-survey/26.6.0.4004/names-by-language.md); chains, ClassNames and checkpoints are the same in all four languages; the file dialog follows the Windows language, not LINE's. The 'Read N' variants for en/ja/ko were not measured. splitDateLabel: the English chat list date 'December 8, 2026' contains the separator, so the last two fields are joined when they match it.",
   "processName": "LINE",
   "versions": {
     "26.6.0.4004": {
@@ -12,15 +12,15 @@
       "chatTitleBar": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/LcWidget$", "pathRegex": "/ChatMessagePanel\\[\\d+\\]/LcWidget\\[0\\]$" },
       "chatTitleButtonClass": "LcButton",
       "filterButton": { "chain": "^AllInOneWindow/LcTitleBar/TabBar/LcScrollArea/QWidget/LcWidget/TabButton/LcCheckBox$" },
-      "filterAllName": "全部",
+      "filterAllName": ["全部", "All", "すべて", "전체"],
       "draftInput": { "chain": "^AllInOneWindow/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/AutoSuggestTextArea$" },
       "inputBox": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/AutoSuggestTextArea$", "controlType": "Edit" },
-      "chatKind": { "class": "LcImage", "oneToOne": "撥號", "group": "開始通話" },
+      "chatKind": { "class": "LcImage", "oneToOne": ["撥號", "Call", "発信", "통화"], "group": ["開始通話", "Start a call", "音声通話・ビデオ通話", "음성/영상통화"] },
       "messageList": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView$" },
       "messageItem": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView/_$", "controlType": "Text" },
-      "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$", "timeLabel": "^(上午|下午) \\d{1,2}:\\d{2}$", "readLabel": "^已讀( \\d+)?$" },
+      "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)(?:人| people|명)$", "timeLabel": "^(?:(?:上午|下午|午前|午後|오전|오후) \\d{1,2}:\\d{2}|\\d{1,2}:\\d{2} (?:AM|PM))$", "readLabel": "^(?:已讀|Read|既読|읽음)( \\d+)?$", "splitDateLabel": "^(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2}, \\d{4}$" },
       "sendFileButton": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/LcButton$", "controlType": "Button", "sameClassIndex": 0 },
-      "sendFileName": "傳送檔案",
+      "sendFileName": ["傳送檔案", "Send file", "ファイル送信", "파일 전송"],
       "alertWindow": { "chain": "^(AllInOneWindow|ChatWindow)/AlertWindow$" },
       "imageDraftValue": "￼\n",
       "fileDialog": { "class": "#32770", "title": "開啟", "openId": 1, "cancelId": 2, "fileNameId": 1148, "openText": "開啟(&O)", "cancelText": "取消" },

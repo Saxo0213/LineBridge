@@ -3,7 +3,7 @@
 // 清單項目 Name 解析、標題比對、版本白名單判斷），不找 LINE 程序、不碰 UIA。
 // 一般模式只送「參數或指令不對」的請求：這些在找 LINE 之前就回應，不會讀取 LINE（ASTRA_REVIEW §2.5）。
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,7 +12,10 @@ import {
   CHAT_KIND_CASES,
   LINE_UIA_EXE,
   MEASURED_VERSION,
+  NOT_OWN_MESSAGE_SUFFIXES,
   OTHER_VERSION_WHITELIST,
+  OWN_MESSAGE_SUFFIXES,
+  invalidNameWhitelists,
   REAL_WHITELIST,
   TITLE_CASES,
   UIA_ERROR_CODES,
@@ -83,6 +86,13 @@ describe('version whitelist decision', () => {
     const request = { command: 'check_version', version: MEASURED_VERSION };
     expect(pure([request], join(scratch, 'missing.json'))).toEqual([{ ok: false, code: 'uia_whitelist_unreadable' }]);
     expect(pure([request], invalidWhitelist)).toEqual([{ ok: false, code: 'uia_whitelist_invalid' }]);
+  });
+
+  // T8.2：Name 清單（各語言）不合格時整份白名單不能用。
+  it.each(invalidNameWhitelists(readFileSync(REAL_WHITELIST, 'utf8')))('refuses a whitelist with %s', (label, json) => {
+    const file = join(scratch, `invalid-names-${label.replace(/\W+/g, '-')}.json`);
+    writeFileSync(file, json);
+    expect(pure([{ command: 'check_version', version: MEASURED_VERSION }], file)).toEqual([{ ok: false, code: 'uia_whitelist_invalid' }]);
   });
 });
 
@@ -271,6 +281,19 @@ describe('send result decision for one poll of the input box and the message lis
       poll({ value: '', beforeCount: 0, beforeLast: null, afterCount: 1, afterPrev: null, afterLast: `${text}, 上午 9:01`, timedOut: false }),
     ]);
     expect(responses).toEqual(Array.from({ length: 3 }, () => ({ ok: true, result: 'sent' })));
+  });
+
+  // T8.2：英、日、韓文介面的時間欄與已讀欄。
+  it('reports sent for my message with the time and read labels of every UI language', () => {
+    const responses = pure(OWN_MESSAGE_SUFFIXES.map((suffix) =>
+      poll({ value: '', afterCount: 4, ...appended, afterLast: `${text}, ${suffix}`, timedOut: false })));
+    expect(responses).toEqual(OWN_MESSAGE_SUFFIXES.map(() => ({ ok: true, result: 'sent' })));
+  });
+
+  it('does not take other suffixes as a time or read label', () => {
+    const responses = pure(NOT_OWN_MESSAGE_SUFFIXES.map((suffix) =>
+      poll({ value: '', afterCount: 4, ...appended, afterLast: `${text}, ${suffix}`, timedOut: true })));
+    expect(responses).toEqual(NOT_OWN_MESSAGE_SUFFIXES.map(() => ({ ok: true, result: 'unknown' })));
   });
 
   it('does not take an incoming message that starts with the text as mine', () => {

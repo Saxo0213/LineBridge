@@ -173,6 +173,32 @@ export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expe
     name: 'Fake, Comma Room, fake preview, 2026年12月6日',
     expected: { candidate: true, ...NO_INFO, chatName: 'Fake, Comma Room', dateLabel: '2026年12月6日' },
   },
+  // T8.2：英、日、韓文介面（names-by-language.md 實測格式）。
+  {
+    label: 'en: the date "December 8, 2026" spans two fields and is one date label',
+    title: 'Fake Person A',
+    name: 'Fake Person A, fake preview text, December 8, 2026',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', dateLabel: 'December 8, 2026' },
+  },
+  {
+    label: 'en: named group with "N people", unread count and a two-field date',
+    title: 'Fake Group B',
+    name: 'Fake Group B, 2, 3 people, fake preview, December 7, 2026',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, unreadCount: 2,
+      dateLabel: 'December 7, 2026' },
+  },
+  {
+    label: 'en: a time label stays one field',
+    title: 'Fake Person A',
+    name: 'Fake Person A, fake preview text, 3:09 PM',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', dateLabel: '3:09 PM' },
+  },
+  {
+    label: 'ko: named group with "N명"',
+    title: 'Fake Group B',
+    name: 'Fake Group B, 3명, fake preview, 오후 3:09',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, dateLabel: '오후 3:09' },
+  },
   {
     label: 'longer name with the same prefix is not a candidate',
     title: 'Fake Person A',
@@ -191,6 +217,14 @@ export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expe
 export const CHAT_KIND_CASES: { name: string; chatKind: string }[] = [
   { name: '撥號', chatKind: 'one_to_one' },
   { name: '開始通話', chatKind: 'group' },
+  // T8.2：英、日、韓文介面。
+  { name: 'Call', chatKind: 'one_to_one' },
+  { name: 'Start a call', chatKind: 'group' },
+  { name: '発信', chatKind: 'one_to_one' },
+  { name: '音声通話・ビデオ通話', chatKind: 'group' },
+  { name: '통화', chatKind: 'one_to_one' },
+  { name: '음성/영상통화', chatKind: 'group' },
+  { name: 'call', chatKind: 'unknown' },
   { name: '', chatKind: 'unknown' },
   { name: 'Fake Person A', chatKind: 'unknown' },
 ];
@@ -203,4 +237,39 @@ export const TITLE_CASES: { current: string; expected: string; match: string }[]
   { current: 'Fake Group B, extra, 5人', expected: 'Fake Group B', match: 'none' },
   { current: 'Fake Group B, not a count', expected: 'Fake Group B', match: 'none' },
   { current: 'Fake Person AB', expected: 'Fake Person A', match: 'none' },
+  // T8.2：英、日、韓文介面的人數欄。
+  { current: 'Fake Group B, 3 people', expected: 'Fake Group B', match: 'group_suffix' },
+  { current: 'Fake Group B, 3명', expected: 'Fake Group B', match: 'group_suffix' },
+  { current: 'Fake Group B, 3 persons', expected: 'Fake Group B', match: 'none' },
 ];
+
+/**
+ * T8.2：把真實白名單的某個欄位改掉，做成不合格的白名單（Name 清單為空、清單裡有空字串、1:1 和群組的 Name 重疊）。
+ * 回傳 [說明, 改過的白名單 JSON]。
+ */
+export function invalidNameWhitelists(realWhitelistJson: string): [string, string][] {
+  const variant = (label: string, edit: (profile: Record<string, unknown>) => void): [string, string] => {
+    const root = JSON.parse(realWhitelistJson) as { versions: Record<string, Record<string, unknown>> };
+    const profile = root.versions[MEASURED_VERSION];
+    if (!profile) throw new Error('fixture: measured version missing');
+    edit(profile);
+    return [label, JSON.stringify(root)];
+  };
+  return [
+    variant('an empty name list', (p) => { p['sendFileName'] = []; }),
+    variant('an empty name in the list', (p) => { p['filterAllName'] = ['全部', '']; }),
+    variant('a name that is both 1:1 and group', (p) => {
+      p['chatKind'] = { class: 'LcImage', oneToOne: ['撥號', 'Call'], group: ['開始通話', 'Call'] };
+    }),
+  ];
+}
+
+/** T8.2：各語言介面下自己送出的訊息項目結尾（時間欄[, 已讀欄]），送出結果判斷要認得。 */
+export const OWN_MESSAGE_SUFFIXES: readonly string[] = [
+  '上午 9:01', '下午 12:01, 已讀', '下午 1:05, 已讀 3',
+  '3:09 PM', '11:23 AM, Read',
+  '午後 3:09', '午前 7:26, 既読',
+  '오후 3:09', '오전 7:26, 읽음',
+];
+/** 不是時間欄或已讀欄的結尾：送出結果判斷不能當成自己的訊息。 */
+export const NOT_OWN_MESSAGE_SUFFIXES: readonly string[] = ['PM 3:09', '3:09PM', '15:09', '오후 3:09, Readed', '3:09 PM, 既読済'];
