@@ -137,9 +137,12 @@ const paths = resolveAppPaths(process.env['LOCALAPPDATA']);
 mkdirSync(paths.electronDir, { recursive: true });
 app.setPath('userData', paths.electronDir);
 const hasInstanceLock = app.requestSingleInstanceLock();
+// 沒有取得鎖：已有另一個程序（second-instance 會打開它的視窗）。立即結束，不建立資料目錄、不讀設定、不開 log 與 DB
+// （T4.4 審查第 2 輪 P1：另一個程序可能正在清除資料）。process.exit 是同步的，後面的程式不會執行。
+if (!hasInstanceLock) process.exit(0);
 // T4.4「清除所有資料」的第 2 段：上一次結束前已停止 MCP 與 bridge、關閉 DB。取得單一執行個體鎖之後才刪除
-// （審查第 1 輪 P1：其他程序不會同時開啟資料目錄），而且在建立資料目錄、開啟 log 與 DB 之前。沒有取得鎖時不清除，程式隨後結束。
-const clearOutcome = hasInstanceLock ? consumeClearDataRequest(paths, process.argv) : { kind: 'none' as const };
+// （審查第 1 輪 P1：其他程序不會同時開啟資料目錄），而且在建立資料目錄、開啟 log 與 DB 之前。
+const clearOutcome = consumeClearDataRequest(paths, process.argv);
 ensureAppDirs(paths);
 const logger = createLogger(paths.logsDir);
 if (clearOutcome.kind === 'cleared') logger.info('data', 'cleared');
@@ -679,9 +682,8 @@ async function startMcpServer(): Promise<void> {
   logger.info('mcp', 'listening', { port: server.status().port });
 }
 
-if (!hasInstanceLock) {
-  app.quit();
-} else {
+// 到這裡一定已取得單一執行個體鎖（沒有取得時在檔案開頭就結束了）。
+{
   app.on('second-instance', showWindow);
   app.on('before-quit', () => {
     quitting = true;

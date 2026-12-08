@@ -36,7 +36,7 @@ describe('clear data request', () => {
     expect(readdirSync(paths.dataDir)).toEqual(['electron']);
     expect(readdirSync(paths.electronDir)).toEqual([ELECTRON_LOCK_FILE]);
     expect(existsSync(paths.clearRequestFile)).toBe(false);
-    expect(consumeClearDataRequest(paths, argv)).toEqual({ kind: 'failed', code: 'data_reset_request_missing', cause: null });
+    expect(consumeClearDataRequest(paths, argv)).toEqual({ kind: 'failed', code: 'data_reset_request_missing', cause: 'ENOENT' });
   });
 
   it('keeps the data when the token does not match, and removes the request', () => {
@@ -52,7 +52,7 @@ describe('clear data request', () => {
     const paths = setupDataDir();
     expect(consumeClearDataRequest(paths, ['C:\\FakeApp\\LineBridge.exe'])).toEqual({ kind: 'none' });
     expect(consumeClearDataRequest(paths, [`${CLEAR_DATA_ARG_PREFIX}00000000-0000-4000-8000-000000000000`]))
-      .toEqual({ kind: 'failed', code: 'data_reset_request_missing', cause: null });
+      .toEqual({ kind: 'failed', code: 'data_reset_request_missing', cause: 'ENOENT' });
     expect(existsSync(join(paths.dataDir, 'linebridge.db'))).toBe(true);
   });
 

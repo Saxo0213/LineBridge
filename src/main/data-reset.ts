@@ -5,7 +5,7 @@
 // 2. 重新啟動時：先取得單一執行個體鎖（審查第 1 輪 P1：其他程序不會同時開啟資料目錄），
 //    再呼叫 consumeClearDataRequest，參數的 token 和請求檔相同才刪除資料目錄的內容。請求檔不論結果都先刪除（只能用一次）。
 //    單一執行個體鎖的鎖檔（userData 的 lockfile）由這個程序開著，不能刪除，所以保留；其他全部刪除。之後照常啟動，重新做初次匯入。
-// 這裡不拋例外：所有失敗都回代碼與下層 cause（審查第 1 輪 P2）。
+// 這裡不拋例外：所有失敗都回代碼與下層 cause（審查第 1 輪 P2；第 2 輪 P2：request_missing 也保留 ENOENT）。
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ export const ELECTRON_LOCK_FILE = 'lockfile';
 
 /** 清除資料的錯誤代碼（`<元件>_<原因>`）。 */
 export const DATA_RESET_ERROR_CODES = [
-  /** 有清除參數，但沒有請求檔（不刪除）。 */
+  /** 有清除參數，但沒有請求檔（不刪除）；cause 是 ENOENT。 */
   'data_reset_request_missing',
   /** 請求檔存在但讀不到（不刪除）；cause 是下層代碼。 */
   'data_reset_request_unreadable',
@@ -88,8 +88,7 @@ export function consumeClearDataRequest(paths: Pick<AppPaths, 'dataDir' | 'elect
     stored = readFileSync(paths.clearRequestFile, 'utf8').trim();
   } catch (error) {
     const cause = errnoCode(error);
-    return cause === 'ENOENT' ? { kind: 'failed', code: 'data_reset_request_missing', cause: null }
-      : { kind: 'failed', code: 'data_reset_request_unreadable', cause };
+    return { kind: 'failed', code: cause === 'ENOENT' ? 'data_reset_request_missing' : 'data_reset_request_unreadable', cause };
   }
   try {
     rmSync(paths.clearRequestFile, { force: true });

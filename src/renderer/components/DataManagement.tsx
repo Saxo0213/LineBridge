@@ -2,7 +2,7 @@
 // - 開啟資料資料夾：直接開啟（不改變任何東西）。
 // - 清除所有資料：先預覽，確認視窗列出要刪除的資料夾與項目、會重新啟動並重新做初次匯入；確認才執行。
 // - 設定 Claude／Codex MCP：先預覽，確認視窗列出設定檔、加入或取代的項目、備份位置；確認才寫入。
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { MCP_CLIENT_KINDS, type DataClearPreview, type McpClientConfigPlan, type McpClientKind } from '../../shared/ipc-contract.js';
 import { useText } from '../../shared/i18n/useText.js';
 import { DashboardIpcError, dataClient } from '../api.js';
@@ -25,6 +25,15 @@ export function DataManagement() {
   const [busy, setBusy] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // 審查第 2 輪 P3：按下時記住按鈕（等待預覽時按鈕會停用，焦點落到 body）。確認視窗關閉、按鈕恢復可用之後，焦點回到它。
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const dialogOpen = clearPreview !== null || mcpPreview !== null;
+  useEffect(() => {
+    if (dialogOpen || busy || !returnFocus.current) return;
+    if (returnFocus.current.isConnected) returnFocus.current.focus();
+    returnFocus.current = null;
+  }, [dialogOpen, busy]);
+  const remember = (event: MouseEvent<HTMLElement>): void => { returnFocus.current = event.currentTarget; };
 
   const run = async (task: () => Promise<void>): Promise<void> => {
     if (busy) return;
@@ -81,8 +90,8 @@ export function DataManagement() {
     <section className="panel dashboard-data" aria-label={text('data.title')}>
       <h2>{text('data.title')}</h2>
       <div className="button-row">
-        <button type="button" onClick={() => { void openFolder(); }} disabled={busy || clearing}>{text('data.openFolder')}</button>
-        <button type="button" className="dashboard-stop-button-danger" onClick={() => { void startClear(); }} disabled={busy || clearing}>
+        <button type="button" onClick={(event) => { remember(event); void openFolder(); }} disabled={busy || clearing}>{text('data.openFolder')}</button>
+        <button type="button" className="dashboard-stop-button-danger" onClick={(event) => { remember(event); void startClear(); }} disabled={busy || clearing}>
           {clearing ? text('data.clearing') : text('data.clear')}
         </button>
       </div>
@@ -91,7 +100,7 @@ export function DataManagement() {
       <h2>{text('mcp.title')}</h2>
       <ul className="dashboard-mcp-list">{MCP_CLIENT_KINDS.map((kind) => <li key={kind}>
         <span>{text(CLIENT_TEXT[kind])}</span>
-        <button type="button" onClick={() => { void startMcp(kind); }} disabled={busy || clearing}>
+        <button type="button" onClick={(event) => { remember(event); void startMcp(kind); }} disabled={busy || clearing}>
           {text('mcp.configure', { arg0: text(CLIENT_TEXT[kind]) })}
         </button>
       </li>)}</ul>
