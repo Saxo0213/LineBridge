@@ -117,6 +117,7 @@ export const EN = {
   'dashboard.permissionConfirmTitle': 'Change permission',
   'dashboard.permissionConfirmBody': 'The permission for "{arg0}" changes from "{arg1}" to "{arg2}".',
   'dashboard.defaultPermission': 'Default permission',
+  'dashboard.defaultChoice': 'Default',
   'dashboard.defaultPermissionHint': 'Chats without their own setting use this permission. A chat with its own permission is not affected; choose the "(default)" option to make it use the default again.',
   'dashboard.defaultPermissionConfirmTitle': 'Change default permission',
   'dashboard.defaultPermissionConfirmBody': 'The default permission changes from "{arg0}" to "{arg1}". The {arg2} chats that use the default change with it; chats with their own setting do not change.',

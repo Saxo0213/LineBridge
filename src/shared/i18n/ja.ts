@@ -117,6 +117,7 @@ export const JA = {
   'dashboard.permissionConfirmTitle': '権限の変更',
   'dashboard.permissionConfirmBody': '「{arg0}」の権限を「{arg1}」から「{arg2}」に変更します。',
   'dashboard.defaultPermission': '既定の権限',
+  'dashboard.defaultChoice': '既定',
   'dashboard.defaultPermissionHint': '個別に設定していないトークはこの権限を使います。個別の権限を選んだトークは影響を受けません。「（既定）」の項目を選ぶと既定に戻ります。',
   'dashboard.defaultPermissionConfirmTitle': '既定の権限を変更',
   'dashboard.defaultPermissionConfirmBody': '既定の権限を「{arg0}」から「{arg1}」に変更します。既定を使っている {arg2} 件のトークも変わります。個別に設定したトークは変わりません。',

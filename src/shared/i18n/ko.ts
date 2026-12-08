@@ -117,6 +117,7 @@ export const KO = {
   'dashboard.permissionConfirmTitle': '권한 변경',
   'dashboard.permissionConfirmBody': '"{arg0}"의 권한을 "{arg1}"에서 "{arg2}"(으)로 변경합니다.',
   'dashboard.defaultPermission': '기본 권한',
+  'dashboard.defaultChoice': '기본값',
   'dashboard.defaultPermissionHint': '개별 설정이 없는 채팅은 이 권한을 사용합니다. 개별 권한을 선택한 채팅은 영향을 받지 않으며, "(기본값)" 항목을 선택하면 다시 기본값을 사용합니다.',
   'dashboard.defaultPermissionConfirmTitle': '기본 권한 변경',
   'dashboard.defaultPermissionConfirmBody': '기본 권한을 "{arg0}"에서 "{arg1}"(으)로 변경합니다. 기본값을 사용하는 채팅 {arg2}개도 함께 바뀌며, 개별 설정한 채팅은 바뀌지 않습니다.',

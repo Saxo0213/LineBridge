@@ -44,7 +44,7 @@ export function Permissions() {
       <DefaultPermission level={defaultLevel} client={client} onFailed={onFailed}
         onChanged={(level) => { setError(null); setDefaultLevel(level); loadChats(); }} />
     </div>
-    {defaultLevel !== null && <ChatList chats={chats} defaultLevel={defaultLevel} client={client}
+    {defaultLevel !== null && <ChatList chats={chats} client={client}
       onChanged={(updated) => { setError(null); setChats((current) => replaceChat(current, updated)); }} onFailed={onFailed} />}
   </section>;
 }

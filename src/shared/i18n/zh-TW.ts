@@ -115,6 +115,7 @@ export const ZH_TW = {
   'dashboard.permissionConfirmTitle': '變更權限',
   'dashboard.permissionConfirmBody': '「{arg0}」的權限從「{arg1}」改成「{arg2}」。',
   'dashboard.defaultPermission': '預設權限',
+  'dashboard.defaultChoice': '預設',
   'dashboard.defaultPermissionHint': '沒有個別設定的聊天室都使用這個權限。聊天室選了自己的權限後，就不受預設影響；選「（預設）」那一項可以改回使用預設。',
   'dashboard.defaultPermissionConfirmTitle': '變更預設權限',
   'dashboard.defaultPermissionConfirmBody': '預設權限從「{arg0}」改成「{arg1}」。目前使用預設的 {arg2} 個聊天室會一起改變；有個別設定的聊天室不變。',
