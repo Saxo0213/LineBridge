@@ -8,7 +8,7 @@ import { createDashboardIpcHandlers } from '../../src/main/ipc/index.ts';
 import { createApprovalBroker } from '../../src/main/permissions/index.ts';
 import { countdownText, pendingItemsView, remainingSeconds } from '../../src/renderer/components/dashboard-model.ts';
 import { dashboardDeps, FAKE_COUNTDOWN_CASES, FAKE_DECIDE_RESULT_CASES, FAKE_INVALID_DECISION_INPUTS, FAKE_PENDING_IDS,
-  FAKE_PENDING_ITEMS_MIXED, FAKE_PENDING_ITEMS_MIXED_VIEW, FAKE_PENDING_NOW, FAKE_PENDING_REQUEST_A, FAKE_PENDING_REQUEST_B,
+  FAKE_PENDING_ITEMS_MIXED, FAKE_PENDING_ITEMS_MIXED_VIEW, FAKE_PENDING_ITEMS_NOT_A_LIST, FAKE_PENDING_NOW, FAKE_PENDING_REQUEST_A, FAKE_PENDING_REQUEST_B,
   FAKE_PENDING_TIMEOUT_MS } from '../fixtures/dashboard.ts';
 
 const NOW = FAKE_PENDING_NOW;
@@ -76,7 +76,7 @@ describe('pending send IPC', () => {
 describe('pending send card model', () => {
   it('shows text and file items, and marks an unknown shape', () => {
     expect(pendingItemsView(FAKE_PENDING_ITEMS_MIXED)).toEqual(FAKE_PENDING_ITEMS_MIXED_VIEW);
-    expect(pendingItemsView('not a list')).toEqual([{ kind: 'unknown' }]);
+    expect(pendingItemsView(FAKE_PENDING_ITEMS_NOT_A_LIST)).toEqual([{ kind: 'unknown' }]);
   });
 
   it.each(FAKE_COUNTDOWN_CASES)('counts down from expiresAt %d at now %d to %d seconds (%s)', (expiresAt, now, seconds, shown) => {

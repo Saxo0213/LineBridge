@@ -4,7 +4,8 @@ import { DashboardRepository, migrate, openDatabase, PermissionRepository, SendL
 import type { DashboardIpcDeps, DashboardIpcResult, DashboardStore } from '../../src/main/ipc/index.ts';
 import type { ApprovalDecideResult } from '../../src/main/permissions/index.ts';
 import { INITIAL_SYNC_SNAPSHOT } from '../../src/shared/dashboard-sync.ts';
-import type { DashboardChat, DashboardEvent, DashboardPendingSend, DashboardSyncProgress, DashboardSyncSnapshot } from '../../src/shared/ipc-contract.ts';
+import type { DashboardChat, DashboardEvent, DashboardPendingSend, DashboardSendLogEntry, DashboardSyncProgress,
+  DashboardSyncSnapshot } from '../../src/shared/ipc-contract.ts';
 import { FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, seedReadFixture } from './mcp-read.ts';
 
 /** DB 裡沒有的聊天室（送出紀錄的名稱為空字串）。 */
@@ -49,6 +50,27 @@ export function dashboardDeps(store: DashboardStore | null, pending: DashboardPe
   decidePending: DashboardIpcDeps['decidePending'] = () => null): DashboardIpcDeps {
   return { store, listPending: () => pending, getSyncSnapshot: () => snapshot, decidePending };
 }
+
+/** T4.3：listSendLog 的結果（FAKE_SEND_LOG 新到舊，附 seedReadFixture 的聊天室名稱；DB 裡沒有的聊天室名稱是空字串）。 */
+export const FAKE_SEND_LOG_ENTRIES: DashboardSendLogEntry[] = [
+  { id: 4, chatType: 'group', chatId: FAKE_MISSING_CHAT, title: '', text: 'fake missing chat',
+    requestedAt: new Date(1_765_000_002_000).toISOString(), state: 'rejected', error: null },
+  { id: 3, chatType: 'direct', chatId: FAKE_DIRECT_CHAT, title: 'Fake Buddy', text: null,
+    requestedAt: new Date(1_765_000_001_000).toISOString(), state: 'failed', error: 'file_dialog_not_found' },
+  { id: 2, chatType: 'group', chatId: FAKE_GROUP_CHAT, title: 'Fake Group', text: 'fake outgoing hello',
+    requestedAt: new Date(1_765_000_000_000).toISOString(), state: 'sent', error: null },
+  { id: 1, chatType: 'group', chatId: FAKE_GROUP_CHAT, title: 'Fake Group', text: 'fake outgoing hello',
+    requestedAt: new Date(1_765_000_000_000).toISOString(), state: 'queued', error: null },
+];
+
+/** T4.3：不影響同步狀態的事件。 */
+export const FAKE_NON_SYNC_EVENT: DashboardEvent = { type: 'sendLogAppended', id: 1, state: 'sent' };
+
+/** T4.3：不合法的停送開關輸入。 */
+export const FAKE_INVALID_SEND_STOPPED_INPUTS: unknown[] = [{ stopped: 'yes' }, { stopped: true, extra: 1 }, null, true];
+
+/** T4.5：不是陣列的 items。 */
+export const FAKE_PENDING_ITEMS_NOT_A_LIST: unknown = 'not a list';
 
 /** T4.3：匯入進度 → 百分比（M4 里程碑審查 P3：假資料集中在 fixtures）。 */
 export const FAKE_PROGRESS_PERCENT_CASES: [DashboardSyncProgress, number | null][] = [

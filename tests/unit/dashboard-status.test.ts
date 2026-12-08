@@ -5,8 +5,8 @@ import { createDashboardIpcHandlers, type DashboardStore } from '../../src/main/
 import { createSendRecheck } from '../../src/main/permissions/index.ts';
 import { chatListRefreshKey, progressPercent } from '../../src/renderer/components/dashboard-model.ts';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../../src/shared/dashboard-sync.ts';
-import { dashboardDeps, FAKE_CHAT_REFRESH_STEPS, FAKE_DASHBOARD_EVENTS, FAKE_MISSING_CHAT, FAKE_PROGRESS_PERCENT_CASES, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS,
-  openDashboardFixture } from '../fixtures/dashboard.ts';
+import { dashboardDeps, FAKE_CHAT_REFRESH_STEPS, FAKE_DASHBOARD_EVENTS, FAKE_INVALID_SEND_STOPPED_INPUTS, FAKE_NON_SYNC_EVENT,
+  FAKE_PROGRESS_PERCENT_CASES, FAKE_SEND_LOG_ENTRIES, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS, openDashboardFixture } from '../fixtures/dashboard.ts';
 import { FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT } from '../fixtures/mcp-read.ts';
 
 let db: DatabaseSync | null = null;
@@ -24,7 +24,7 @@ function setup(): { db: DatabaseSync; repo: DashboardRepository; store: Dashboar
 describe('sync snapshot', () => {
   it('keeps the latest status, poll time and progress from the events, and ignores other events', () => {
     expect(FAKE_DASHBOARD_EVENTS.reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT)).toEqual(FAKE_SYNC_SNAPSHOT_AFTER_EVENTS);
-    expect(reduceSyncSnapshot(INITIAL_SYNC_SNAPSHOT, { type: 'sendLogAppended', id: 1, state: 'sent' })).toEqual(INITIAL_SYNC_SNAPSHOT);
+    expect(reduceSyncSnapshot(INITIAL_SYNC_SNAPSHOT, FAKE_NON_SYNC_EVENT)).toEqual(INITIAL_SYNC_SNAPSHOT);
   });
 
   it('returns the snapshot kept by main', () => {
@@ -50,16 +50,7 @@ describe('sync snapshot', () => {
 describe('send log', () => {
   it('lists the newest send_log rows first, with the chat title', () => {
     const { store } = setup();
-    expect(createDashboardIpcHandlers(dashboardDeps(store)).listSendLog()).toEqual({ ok: true, value: [
-      { id: 4, chatType: 'group', chatId: FAKE_MISSING_CHAT, title: '', text: 'fake missing chat',
-        requestedAt: new Date(1_765_000_002_000).toISOString(), state: 'rejected', error: null },
-      { id: 3, chatType: 'direct', chatId: FAKE_DIRECT_CHAT, title: 'Fake Buddy', text: null,
-        requestedAt: new Date(1_765_000_001_000).toISOString(), state: 'failed', error: 'file_dialog_not_found' },
-      { id: 2, chatType: 'group', chatId: FAKE_GROUP_CHAT, title: 'Fake Group', text: 'fake outgoing hello',
-        requestedAt: new Date(1_765_000_000_000).toISOString(), state: 'sent', error: null },
-      { id: 1, chatType: 'group', chatId: FAKE_GROUP_CHAT, title: 'Fake Group', text: 'fake outgoing hello',
-        requestedAt: new Date(1_765_000_000_000).toISOString(), state: 'queued', error: null },
-    ] });
+    expect(createDashboardIpcHandlers(dashboardDeps(store)).listSendLog()).toEqual({ ok: true, value: FAKE_SEND_LOG_ENTRIES });
   });
 
   it('limits the list to the latest rows', () => {
@@ -97,7 +88,7 @@ describe('global send stop', () => {
     expect(changes).toEqual([true, false]);
   });
 
-  it.each([[{ stopped: 'yes' }], [{ stopped: true, extra: 1 }], [null], [true]])('rejects invalid input %j', (input) => {
+  it.each(FAKE_INVALID_SEND_STOPPED_INPUTS.map((input) => [input]))('rejects invalid input %j', (input) => {
     const { store } = setup();
     expect(createDashboardIpcHandlers(dashboardDeps(store)).setSendStopped(input))
       .toEqual({ ok: false, code: 'dashboard_invalid_input', cause: null });
