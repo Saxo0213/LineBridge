@@ -1,6 +1,6 @@
 ---
 name: linebridge-mcp
-description: Use the LineBridge MCP tools to read the local archive of the user's official Windows LINE (chats, messages, attachments), to open a chat window, and to send text or files through the official LINE app. Use when the user asks about chat content, asks for a summary, looks for a file, asks for the messages of a time period, or asks you to send a message in LINE.
+description: Use the LineBridge MCP tools to read the local archive of the user's official Windows LINE (chats, messages, attachments), to open a chat window, and to send text through the official LINE app. Use when the user asks about chat content, asks for a summary, looks for a file, asks for the messages of a time period, or asks you to send a message in LINE.
 ---
 
 # LineBridge MCP

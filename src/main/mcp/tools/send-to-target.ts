@@ -283,12 +283,17 @@ export function createSendApprovalGate(deps: SendApprovalDeps): {
       // 下層代碼（例如核准元件寫入失敗的 ERR_SQLITE_ERROR）保留在 send_log 與回應（M5 里程碑審查 P2）。
       const cause = typeof outcome.cause === 'string' ? outcome.cause : undefined;
       const logged = deps.logState(outcome.outcome, outcome.code);
+      let logFailure: LogFailure | null = null;
       if (logged) {
         items.forEach((item, index) => {
-          deps.log.record({ chatType, chatId, text: item.text, requestedAt: requestedAt[index] ?? deps.log.nextRequestedAt(),
-            state: logged.state, error: logError(logged.error, cause) });
+          const failure = logFailureOf(deps.log.record({ chatType, chatId, text: item.text,
+            requestedAt: requestedAt[index] ?? deps.log.nextRequestedAt(), state: logged.state, error: logError(logged.error, cause) }));
+          if (failure && !logFailure) logFailure = failure;
         });
       }
+      // 紀錄寫不進去：外層代碼是 send_log_write_failed（F4〈送出規則〉，M5 里程碑審查第 2 輪 P2）；一樣沒有送出。
+      const unlogged = logFailure as LogFailure | null;
+      if (unlogged) return { approved: false, code: 'send_log_write_failed', ...(unlogged.cause ? { cause: unlogged.cause } : {}) };
       return { approved: false, code: outcome.code, ...(cause ? { cause } : {}) };
     },
   };

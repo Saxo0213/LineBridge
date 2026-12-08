@@ -356,6 +356,13 @@ describe('send_to_target at confirm (approval)', () => {
     expect(await ctx.call(args(['Fake sent 1']))).toEqual(denied('approval_store_failed:ERR_SQLITE_ERROR'));
     expect(ctx.logRows()).toEqual([['Fake sent 1', 'failed', 'approval_store_failed:ERR_SQLITE_ERROR']]);
   });
+
+  it('returns send_log_write_failed with the lower code when a rejection cannot be logged, and sends nothing', async () => {
+    const ctx = setup({ approvalOutcome: { outcome: 'rejected', code: 'approval_rejected' }, failLogState: 'rejected' });
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'confirm');
+    expect(await ctx.call(args(['Fake sent 1']))).toEqual(denied('send_log_write_failed:ERR_SQLITE_ERROR'));
+    expect(ctx.logRows()).toEqual([]);
+  });
 });
 
 describe('sendText (fill → enter → result)', () => {
