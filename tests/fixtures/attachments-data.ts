@@ -1,4 +1,5 @@
 // attachments 測試的假資料：附件 id、檔名、時間、路徑、狀態寫入的輸入與預期結果。不含任何真實使用者資料。
+import { createHash } from 'node:crypto';
 import { FAKE_ACCOUNT_MID, FAKE_PNG_BYTES } from './attachments.ts';
 import { FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, FAKE_SENDER, fakeMessageId } from './external-monitor.ts';
 
@@ -60,4 +61,18 @@ export const FAKE_SOURCE_AFTER_CLEAR = { originalCachePath: FAKE_ORIGINAL_CACHE_
 export const EXPECTED_SAVED_SOURCES = [{ source_kind: 'saved', source_status: 'ready' }];
 export const EXPECTED_NOT_CACHED_SOURCES = [{ source_kind: null, source_status: 'not_cached' }];
 export const EXPECTED_NOT_CACHED_ROW = { status: 'queued', relative_path: null, sha256: null };
+
+/** 假 PNG 的 sha256 與大小（寫入受管目錄、官方已存檔的預期值）。 */
+export const FAKE_PNG_SHA256 = createHash('sha256').update(FAKE_PNG_BYTES).digest('hex');
+export const EXPECTED_STORED_PNG = { sha256: FAKE_PNG_SHA256, size: FAKE_PNG_BYTES.length };
+export const EXPECTED_SAVED_ROW = { status: 'ready', sha256: FAKE_PNG_SHA256, size_bytes: BigInt(FAKE_PNG_BYTES.length), error: null };
+export const EXPECTED_RECOVERED_ROW = { ...FAKE_RECOVERED_ROW, sha256: FAKE_PNG_SHA256 };
+
+/** listNewExternalAttachments：訊息編號與距今多久（毫秒）；只有第 1 則是這次改變、而且不早於期限。 */
+export const FAKE_NEW_ATTACHMENT_CASES: readonly { n: number; ageMs: number }[] = [
+  { n: 1, ageMs: 60_000 },
+  { n: 2, ageMs: 60_000 },
+  { n: 3, ageMs: 2 * HOUR_MS },
+];
+export const EXPECTED_NEW_ATTACHMENT_NUMBERS: readonly number[] = [1];
 export const EXPECTED_MESSAGE_KEPT = { n: 1n };

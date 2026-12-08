@@ -20,7 +20,7 @@ import {
   FAKE_INTERVAL_CASES, FAKE_LIST_LIMIT, FAKE_LOG_TARGET, FAKE_LOG_TEXT, FAKE_LOGGER_NOW, FAKE_NEXT_INCREASING_CASES, FAKE_NO_SKIP, FAKE_NOW,
   FAKE_QUEUE_CONFIG, FAKE_QUEUED_ENTRY, FAKE_RANDOM, FAKE_REVERSED_MIN_INTERVAL_MS, FAKE_SEND_ERROR_MESSAGE, FAKE_SKIP_AFTER_FAILED,
   FAKE_SKIP_AFTER_UNKNOWN, FAKE_SKIPPED_ENTRY, FAKE_THROW_IS_UNKNOWN, FAKE_THROW_ITEM, FAKE_UNKNOWN_STATE, FAKE_UPDATE_SEND_LOG,
-  FAKE_WAIT_CASES, fakeSqliteError, fakeUncodedError,
+  FAKE_WAIT_CASES, expectedQueuedThenSentRows, fakeSqliteError, fakeUncodedError,
 } from '../fixtures/send-queue-data.ts';
 
 const immediate = { delay: () => Promise.resolve(), random: () => FAKE_RANDOM, now: () => FAKE_NOW };
@@ -104,10 +104,7 @@ describe('send log', () => {
     expect(logger.record({ ...item, state: 'queued' }).ok).toBe(true);
     expect(logger.record({ ...item, state: 'sent' }).ok).toBe(true);
     const rows = repository.listRecent(FAKE_LIST_LIMIT);
-    expect(rows.map((row) => ({ ...row, id: 0 }))).toEqual([
-      { ...item, id: 0, state: 'sent', messageId: null, error: null },
-      { ...item, id: 0, state: 'queued', messageId: null, error: null },
-    ]);
+    expect(rows.map((row) => ({ ...row, id: 0 }))).toEqual(expectedQueuedThenSentRows(requestedAt));
     const ids = rows.map((row) => row.id);
     expect(ids).toEqual([...ids].sort((a, b) => b - a));
   });

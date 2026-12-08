@@ -15,10 +15,11 @@ import type { BridgeAttachmentStore } from '../../src/main/bridge/local-cache/br
 import { OfficialCacheCollector } from '../../src/main/bridge/local-cache/official-cache-collector.ts';
 import { FAKE_ACCOUNT_MID, FAKE_PNG_BYTES, fakeImageObservation } from '../fixtures/attachments.ts';
 import {
-  EXPECTED_MESSAGE_KEPT, EXPECTED_NOT_CACHED_ROW, EXPECTED_NOT_CACHED_SOURCES, EXPECTED_SAVED_SOURCES, FAKE_ATTACHMENT_IDENTITY, FAKE_BATCH_CURSOR,
+  EXPECTED_MESSAGE_KEPT, EXPECTED_NEW_ATTACHMENT_NUMBERS, EXPECTED_RECOVERED_ROW, EXPECTED_SAVED_ROW, EXPECTED_STORED_PNG,
+  FAKE_NEW_ATTACHMENT_CASES, FAKE_PNG_SHA256, EXPECTED_NOT_CACHED_ROW, EXPECTED_NOT_CACHED_SOURCES, EXPECTED_SAVED_SOURCES, FAKE_ATTACHMENT_IDENTITY, FAKE_BATCH_CURSOR,
   FAKE_BATCH_ID, FAKE_CHANGED_CHAT, FAKE_CHANGED_MESSAGE_NUMBERS, FAKE_EXPIRED_AGE_MS, FAKE_EXPIRED_ATTACHMENT_EXPECTED, FAKE_EXTERNAL_ATTACHMENT_ID,
   FAKE_GROUP_PATH_SEGMENT_COUNT, FAKE_GROUP_SENDER, FAKE_OCCURRED_AT, FAKE_OCCURRED_YEAR_MONTH, FAKE_PHOTO_NAME, FAKE_PREVIEW_INPUT, FAKE_RECOVERED_OTHER_PATH,
-  FAKE_RECOVERED_RELATIVE_PATH, FAKE_RECOVERED_ROW, FAKE_RECOVERED_SIZE, FAKE_REJECTED_FILE_NAMES, FAKE_SANITIZED_FILE_NAME, FAKE_SAVED_PHOTO_NAME,
+  FAKE_RECOVERED_RELATIVE_PATH, FAKE_RECOVERED_SIZE, FAKE_REJECTED_FILE_NAMES, FAKE_SANITIZED_FILE_NAME, FAKE_SAVED_PHOTO_NAME,
   FAKE_SENDER_DISPLAY_NAME, FAKE_SOURCE_AFTER_CLEAR, FAKE_SOURCE_AFTER_PREVIEW, FAKE_SOURCE_NOT_CACHED, FAKE_SOURCE_ORIGINAL, FAKE_SWEEP_MESSAGE_NUMBERS,
   FAKE_SWEEP_PAGE_SIZE, FAKE_SWEEP_PAGE_SIZE_ALL, FAKE_TEMP_DIR_PREFIX, FAKE_UNSAFE_FILE_NAME, HOUR_MS, SQL_MARK_EXPIRED, SQL_MARK_FAILED, SQL_MARK_READY,
 } from '../fixtures/attachments-data.ts';
@@ -96,21 +97,17 @@ describe('attachment-store 路徑規則（照搬 LINEJS）', () => {
     const stored = await storeAttachment({ root, identity: { ...identity, chatType: 'direct' }, occurredAt: FAKE_OCCURRED_AT,
       originalFileName: FAKE_PHOTO_NAME, source: (async function* () { yield FAKE_PNG_BYTES; })(), maxBytes: FAKE_PNG_BYTES.length,
       timeoutMs: 60_000 }, { unsafeAllowPortableFilesystemOnWindowsForTests: true });
-    expect({ sha256: stored.sha256, size: stored.size }).toEqual({ sha256: sha256(FAKE_PNG_BYTES), size: FAKE_PNG_BYTES.length });
-    expect(sha256(readFileSync(join(root, ...stored.managedRelativePath.split('/'))))).toBe(sha256(FAKE_PNG_BYTES));
+    expect({ sha256: stored.sha256, size: stored.size }).toEqual(EXPECTED_STORED_PNG);
+    expect(sha256(readFileSync(join(root, ...stored.managedRelativePath.split('/'))))).toBe(FAKE_PNG_SHA256);
   });
 });
 
 describe('AttachmentRepository：選取查詢', () => {
   it('listNewExternalAttachments：只回傳這次改變、queued、不早於期限的外部附件', () => {
     const now = Date.now();
-    const { db, repo } = setup([
-      fakeImageObservation({ n: 1, contentInfo: null, occurredAt: now - 60_000 }),
-      fakeImageObservation({ n: 2, contentInfo: null, occurredAt: now - 60_000 }),
-      fakeImageObservation({ n: 3, contentInfo: null, occurredAt: now - 2 * HOUR_MS }),
-    ]);
+    const { db, repo } = setup(FAKE_NEW_ATTACHMENT_CASES.map(({ n, ageMs }) => fakeImageObservation({ n, contentInfo: null, occurredAt: now - ageMs })));
     const changed = FAKE_CHANGED_MESSAGE_NUMBERS.map((n) => ({ ...FAKE_CHANGED_CHAT, messageId: fakeMessageId(n) }));
-    expect(repo.listNewExternalAttachments(changed, HOUR_MS)).toEqual([attachmentId(db, 1)]);
+    expect(repo.listNewExternalAttachments(changed, HOUR_MS)).toEqual(EXPECTED_NEW_ATTACHMENT_NUMBERS.map((n) => attachmentId(db, n)));
     expect(repo.listNewExternalAttachments([], HOUR_MS)).toEqual([]);
   });
 
@@ -139,9 +136,9 @@ describe('AttachmentRepository：狀態寫入', () => {
   it('markAttachmentRecoveredFromLocal：queued → ready，寫入路徑、sha256、大小並清除 error；已 ready 不再改', () => {
     const { db, repo } = setup([fakeImageObservation({ n: 1, contentInfo: null, occurredAt: Date.now() })]);
     const id = attachmentId(db, 1);
-    const input = { attachmentId: id, relativePath: FAKE_RECOVERED_RELATIVE_PATH, sha256: sha256(FAKE_PNG_BYTES), sizeBytes: FAKE_RECOVERED_SIZE };
+    const input = { attachmentId: id, relativePath: FAKE_RECOVERED_RELATIVE_PATH, sha256: FAKE_PNG_SHA256, sizeBytes: FAKE_RECOVERED_SIZE };
     expect(repo.markAttachmentRecoveredFromLocal(input)).toBe(true);
-    expect(attachmentRow(db, id)).toEqual({ ...FAKE_RECOVERED_ROW, sha256: sha256(FAKE_PNG_BYTES) });
+    expect(attachmentRow(db, id)).toEqual(EXPECTED_RECOVERED_ROW);
     expect(repo.markAttachmentRecoveredFromLocal({ ...input, relativePath: FAKE_RECOVERED_OTHER_PATH })).toBe(false);
     expect(attachmentRow(db, id).relative_path).toBe(FAKE_RECOVERED_RELATIVE_PATH);
   });
@@ -172,7 +169,7 @@ describe('AttachmentCollector.collectFromOfficialCache', () => {
     const root = join(work, 'attachments');
     expect(await collector(db, root, join(work, 'cache')).collectFromOfficialCache(id)).toBe('LOCAL_CACHE_READY');
     const row = attachmentRow(db, id);
-    expect(row).toMatchObject({ status: 'ready', sha256: sha256(FAKE_PNG_BYTES), size_bytes: BigInt(FAKE_PNG_BYTES.length), error: null });
+    expect(row).toMatchObject(EXPECTED_SAVED_ROW);
     expect(sha256(readFileSync(join(root, ...String(row.relative_path).split('/'))))).toBe(row.sha256);
     expect(db.prepare('SELECT source_kind, source_status FROM external_attachment_sources').all()).toEqual(EXPECTED_SAVED_SOURCES);
   });
