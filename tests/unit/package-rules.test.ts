@@ -1,11 +1,12 @@
 // T8.5 發佈包內容規則：給定 zip 與 app.asar 的檔案清單（假清單），斷言檢查結果；給定假 asar 檔頭與 zip 檔尾，斷言解析結果。
 import { describe, expect, it } from 'vitest';
 import {
-  asarHeaderSize, checkPackage, endOfCentralDirectoryCandidates, listAsarHeader, selectZipDirectory,
+  asarHeaderSize, checkPackage, checkPackageWithHidden, endOfCentralDirectoryCandidates, listAsarHeader, selectZipDirectory,
 } from '../../scripts/package-rules.ts';
 import {
   BACKSLASH_ZIP_ENTRIES, BAD_ASAR_HEADERS, EXPECTED_ASAR_FILES, EXPECTED_ASAR_HEADER_SIZE, EXPECTED_ASAR_INVALID, EXPECTED_FORBIDDEN_RESULT,
   EXPECTED_GOOD_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_MISSING_RESULT, EXPECTED_UNEXPECTED_RESULT, FAKE_ASAR_TREE, FAKE_DIRECTORY_SELECTION_CASES, FAKE_ZIP_TAIL_CASES,
+  EXPECTED_HIDDEN_RESULT, HIDDEN_ASAR_EXTRA, HIDDEN_SAME_ASAR, HIDDEN_SAME_ZIP, HIDDEN_ZIP_EXTRA,
   FORBIDDEN_ASAR_EXTRA, FORBIDDEN_ZIP_EXTRA, GOOD_ASAR_ENTRIES, GOOD_ZIP_ENTRIES, INVALID_ASAR_EXTRA, INVALID_ZIP_EXTRA, MISSING_ASAR_ENTRIES,
   MISSING_ZIP_ENTRIES, UNEXPECTED_ASAR_EXTRA, UNEXPECTED_ZIP_EXTRA, fakeAsarHeader,
 } from '../fixtures/package.ts';
@@ -45,6 +46,16 @@ describe('checkPackage', () => {
   it('lists duplicated paths and paths with ., .., : or empty parts as invalid', () => {
     expect(checkPackage([...GOOD_ZIP_ENTRIES, ...INVALID_ZIP_EXTRA], [...GOOD_ASAR_ENTRIES, ...INVALID_ASAR_EXTRA]))
       .toEqual(EXPECTED_INVALID_RESULT);
+  });
+});
+
+describe('checkPackageWithHidden', () => {
+  it('passes when other readings show the same files', () => {
+    expect(checkPackageWithHidden(GOOD_ZIP_ENTRIES, GOOD_ASAR_ENTRIES, HIDDEN_SAME_ZIP, HIDDEN_SAME_ASAR)).toEqual(EXPECTED_GOOD_RESULT);
+  });
+
+  it('lists forbidden and unexpected files that only other readings show', () => {
+    expect(checkPackageWithHidden(GOOD_ZIP_ENTRIES, GOOD_ASAR_ENTRIES, HIDDEN_ZIP_EXTRA, HIDDEN_ASAR_EXTRA)).toEqual(EXPECTED_HIDDEN_RESULT);
   });
 });
 

@@ -84,6 +84,18 @@ export const EXPECTED_UNEXPECTED_RESULT: PackageCheckResult = {
   ok: false, invalid: [], missing: [], forbidden: [], unexpected: ['zip:README.md', 'zip:resources/bin/extra.exe', 'asar:assets/logo.png'],
 };
 
+/**
+ * checkPackageWithHidden：其他讀法（別的 EOCD 候選、本地檔頭掃描、別的 app.asar）看得到的檔名。
+ * 和選出的目錄同名的不重複列；只有其他讀法看得到的禁止檔與白名單外檔案照樣列出。
+ */
+export const HIDDEN_SAME_ZIP: readonly string[] = [...GOOD_ZIP_ENTRIES];
+export const HIDDEN_SAME_ASAR: readonly string[] = [...GOOD_ASAR_ENTRIES];
+export const HIDDEN_ZIP_EXTRA: readonly string[] = [...GOOD_ZIP_ENTRIES.slice(0, 3), 'secret.ts', 'README.md'];
+export const HIDDEN_ASAR_EXTRA: readonly string[] = ['src/main/index.ts'];
+export const EXPECTED_HIDDEN_RESULT: PackageCheckResult = {
+  ok: false, invalid: [], missing: [], forbidden: ['zip:secret.ts', 'asar:src/main/index.ts'], unexpected: ['zip:README.md'],
+};
+
 /** 假的 asar 檔頭：前 8 bytes 是 pickle 大小與檔頭大小，接著是檔頭 pickle（payload 大小、JSON 長度、JSON）。 */
 export function fakeAsarHeader(tree: unknown): Uint8Array {
   const json = new TextEncoder().encode(JSON.stringify(tree));

@@ -5,7 +5,7 @@
 import { open, readFile, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { constants as zlibConstants, inflateRawSync } from 'node:zlib';
-import { asarHeaderSize, checkPackage, endOfCentralDirectoryCandidates, listAsarHeader, selectZipDirectory,
+import { asarHeaderSize, checkPackageWithHidden, endOfCentralDirectoryCandidates, listAsarHeader, normalizeEntries, selectZipDirectory,
   type ZipDirectoryReading } from './package-rules.ts';
 
 interface ZipEntry { name: string; method: number; compressedSize: number; size: number; localOffset: number }
@@ -41,23 +41,82 @@ async function attempt(read: () => Promise<Reading>): Promise<Reading | null> {
 }
 
 /**
- * 讀中央目錄：每個 EOCD 候選都完整解析（先試 ZIP64 讀法，不成立再用一般讀法），解析成功的交給 selectZipDirectory 選。
- * 全部失敗時回 `package_zip_invalid`。
+ * 讀中央目錄：每個 EOCD 候選都完整解析（ZIP64 讀法與一般讀法都試）。
+ * `chosen`：每個候選先用 ZIP64 讀法、不成立再用一般讀法，交給 selectZipDirectory 選出的目錄。
+ * `all`：所有讀得通的目錄（含兩種讀法）加上依序掃描本地檔頭讀到的檔案，用來檢查藏起來的檔案（checkPackageWithHidden）。
+ * 一個目錄都讀不通時回 `package_zip_invalid`。
  */
-async function readZipDirectory(handle: FileHandle): Promise<readonly ZipEntry[]> {
+async function readZipDirectory(handle: FileHandle): Promise<{ chosen: readonly ZipEntry[]; all: ZipEntry[] }> {
   const { size } = await handle.stat();
   if (size < 22) throw invalidZip();
   const tailLength = Math.min(size, 22 + 65_535);
   const tailOffset = size - tailLength;
   const tail = await readExactly(handle, tailLength, tailOffset);
   const readings: Reading[] = [];
+  const all: ZipEntry[] = [];
   for (const eocd of endOfCentralDirectoryCandidates(tail)) {
     const eocdAt = tailOffset + eocd;
-    const reading = await attempt(() => readZip64DirectoryAt(handle, eocdAt))
-      ?? await attempt(() => readPlainDirectoryAt(handle, tail, eocdAt, eocd));
+    const zip64 = await attempt(() => readZip64DirectoryAt(handle, eocdAt));
+    const plain = await attempt(() => readPlainDirectoryAt(handle, tail, eocdAt, eocd));
+    for (const reading of [zip64, plain]) {
+      if (reading) all.push(...reading.entries);
+    }
+    const reading = zip64 ?? plain;
     if (reading) readings.push(reading);
   }
-  return selectZipDirectory(readings);
+  const chosen = selectZipDirectory(readings);
+  all.push(...await scanLocalHeaders(handle, size, all));
+  return { chosen, all };
+}
+
+/**
+ * 從檔案開頭依序讀本地檔頭（串流式解壓工具的讀法），遇到不是本地檔頭的簽章就停。
+ * 有 data descriptor（flag bit 3）時大小以中央目錄中同一位置的項目為準；沒有對應項目就不知道資料多長，回 `package_zip_invalid`。
+ */
+async function scanLocalHeaders(handle: FileHandle, size: number, known: readonly ZipEntry[]): Promise<ZipEntry[]> {
+  const byOffset = new Map(known.map((entry) => [entry.localOffset, entry]));
+  const found: ZipEntry[] = [];
+  for (let at = 0; at + 30 <= size;) {
+    const head = await readExactly(handle, 30, at);
+    if (head.readUInt32LE(0) !== 0x04034b50) break;
+    const flags = head.readUInt16LE(6);
+    const method = head.readUInt16LE(8);
+    let compressedSize = head.readUInt32LE(18);
+    let entrySize = head.readUInt32LE(22);
+    const nameLength = head.readUInt16LE(26);
+    const extraLength = head.readUInt16LE(28);
+    const vars = await readExactly(handle, nameLength + extraLength, at + 30);
+    const name = vars.toString('utf8', 0, nameLength);
+    let zip64 = false;
+    for (let extra = nameLength; extra + 4 <= vars.length;) {
+      const id = vars.readUInt16LE(extra);
+      const fieldEnd = extra + 4 + vars.readUInt16LE(extra + 2);
+      if (fieldEnd > vars.length) throw invalidZip();
+      if (id === 0x0001) {
+        zip64 = true;
+        let field = extra + 4;
+        if (entrySize === 0xffffffff && field + 8 <= fieldEnd) { entrySize = Number(vars.readBigUInt64LE(field)); field += 8; }
+        if (compressedSize === 0xffffffff && field + 8 <= fieldEnd) compressedSize = Number(vars.readBigUInt64LE(field));
+      }
+      extra = fieldEnd;
+    }
+    let next = at + 30 + nameLength + extraLength;
+    if (flags & 0x8) {
+      const entry = byOffset.get(at);
+      if (!entry) throw invalidZip();
+      compressedSize = entry.compressedSize;
+      entrySize = entry.size;
+      next += compressedSize;
+      if (next + 4 <= size && (await readExactly(handle, 4, next)).readUInt32LE(0) === 0x08074b50) next += 4;
+      next += zip64 ? 20 : 12;
+    } else {
+      next += compressedSize;
+    }
+    if (next > size) throw invalidZip();
+    found.push({ name, method, compressedSize, size: entrySize, localOffset: at });
+    at = next;
+  }
+  return found;
 }
 
 /**
@@ -173,16 +232,25 @@ async function main(): Promise<number> {
   const zipPath = process.argv[2] ?? await defaultZipPath();
   const handle = await open(zipPath, 'r');
   try {
-    const entries = await readZipDirectory(handle);
+    const { chosen: entries, all } = await readZipDirectory(handle);
+    const listAsar = async (entry: ZipEntry): Promise<string[]> => {
+      const headerSize = asarHeaderSize(await readEntryPrefix(handle, entry, 8));
+      if (headerSize > MAX_ASAR_HEADER_BYTES) throw new Error('package_asar_invalid');
+      return listAsarHeader(await readEntryPrefix(handle, entry, headerSize));
+    };
     // 同名的 app.asar 不只一個時 checkPackage 會列為 invalid；這裡讀第一個的清單。
     const asarEntry = entries.find((entry) => entry.name === 'resources/app.asar');
-    let asarFiles: string[] = [];
-    if (asarEntry) {
-      const headerSize = asarHeaderSize(await readEntryPrefix(handle, asarEntry, 8));
-      if (headerSize > MAX_ASAR_HEADER_BYTES) throw new Error('package_asar_invalid');
-      asarFiles = listAsarHeader(await readEntryPrefix(handle, asarEntry, headerSize));
+    const asarFiles = asarEntry ? await listAsar(asarEntry) : [];
+    // 其他讀法看得到的 app.asar（不分大小寫、`\` 也算；資料位置不同的才讀）：清單列入 hidden。
+    const isAsar = (entry: ZipEntry): boolean => normalizeEntries([entry.name])[0]?.toLowerCase() === 'resources/app.asar';
+    const readOffsets = new Set(asarEntry ? [asarEntry.localOffset] : []);
+    const hiddenAsar: string[] = [];
+    for (const entry of all.filter(isAsar)) {
+      if (readOffsets.has(entry.localOffset)) continue;
+      readOffsets.add(entry.localOffset);
+      hiddenAsar.push(...await listAsar(entry));
     }
-    const result = checkPackage(entries.map((entry) => entry.name), asarFiles);
+    const result = checkPackageWithHidden(entries.map((entry) => entry.name), asarFiles, all.map((entry) => entry.name), hiddenAsar);
     console.log(`zip: ${zipPath}`);
     console.log(`files: zip ${entries.filter((e) => !e.name.endsWith('/')).length}, asar ${asarFiles.length}`);
     const lists = [['invalid', result.invalid], ['missing', result.missing], ['forbidden', result.forbidden],

@@ -159,6 +159,22 @@ export function endOfCentralDirectoryCandidates(tail: Uint8Array): number[] {
   return found;
 }
 
+/**
+ * 檢查選出的中央目錄，另外把「其他讀法才看得到的檔案」也列入禁止與白名單檢查。
+ * 選中央目錄只靠 zip 檔尾判斷，偽造的 EOCD／中央目錄可能讓真的目錄沒被選上；把其他 EOCD 候選讀出的目錄、
+ * 依序掃描本地檔頭讀到的檔名、其他 app.asar 的清單都放進 `hidden`，任何解壓工具可能看到的檔案都會被檢查到，不會誤判 PASS。
+ * 缺少檔案只看選出的目錄（hidden 的檔名只會增加，不會讓缺少變少）。與選出的目錄同名的 hidden 檔名不重複列。
+ */
+export function checkPackageWithHidden(
+  zipEntries: readonly string[], asarEntries: readonly string[], hiddenZip: readonly string[], hiddenAsar: readonly string[],
+): PackageCheckResult {
+  const extra = (shown: readonly string[], hidden: readonly string[]): string[] => {
+    const known = new Set(shown);
+    return [...new Set(hidden)].filter((entry) => !known.has(entry));
+  };
+  return checkPackage([...zipEntries, ...extra(zipEntries, hiddenZip)], [...asarEntries, ...extra(asarEntries, hiddenAsar)]);
+}
+
 /** 一個 EOCD 候選解析成功的中央目錄：EOCD 的檔案位置、中央目錄的範圍 [dirStart, dirEnd)、項目。 */
 export interface ZipDirectoryReading<T> {
   at: number;
