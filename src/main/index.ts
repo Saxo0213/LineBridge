@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, screen, shell } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -287,6 +287,20 @@ function showWindow(): void {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+/**
+ * T4.5 待確認送出的 Windows 通知（F6）。只寫聊天室名稱，不寫送出內容；名稱是空字串時用不含名稱的文字。
+ * 不支援通知時略過（畫面的卡片仍會出現）。
+ */
+function showPendingNotification(locale: Locale, chatTitle: string): void {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({
+    title: t(locale, 'notify.pendingTitle'),
+    body: chatTitle ? t(locale, 'notify.pendingBody', { arg0: chatTitle }) : t(locale, 'notify.pendingBodyNoTitle'),
+  });
+  notification.on('click', showWindow);
+  notification.show();
 }
 
 function createTray(locale: Locale): Tray {
@@ -717,6 +731,8 @@ async function startMcpServer(): Promise<void> {
     });
   });
 
+  // T4.5：Windows 通知要有 AppUserModelID，和安裝程式建立的捷徑相同（electron-builder.yml 的 appId）。
+  app.setAppUserModelId('app.linebridge');
   void app.whenReady().then(() => {
     logger.info('app', 'started', { version: app.getVersion() });
     database = openAppDatabase();
@@ -730,11 +746,17 @@ async function startMcpServer(): Promise<void> {
       store: database ? createDashboardStore(database) : null,
       listPending: () => approvalBroker?.listPending() ?? [],
       getSyncSnapshot: () => syncSnapshot,
+      decidePending: (id, decision) => {
+        const broker = approvalBroker;
+        if (!broker) return null;
+        return decision === 'approve' ? broker.approve(id) : broker.reject(id);
+      },
     }, {
       onError: (code, cause) => logger.warn('dashboard', 'failed', { code, cause }),
       // 只記聊天室類型與等級，不記聊天室 id 或名稱。
       onPermissionChanged: ({ chatType, from, to }) => logger.info('dashboard', 'permission', { chatType, from, to }),
       onSendStoppedChanged: (stopped) => logger.info('dashboard', 'send stopped', { stopped }),
+      onPendingDecided: (decision) => logger.info('dashboard', 'pending decided', { decision }),
     }));
     // T4.4 資料管理與 MCP client 設定。
     registerDataIpc(ipcMain, createDataIpcHandlers({
@@ -761,6 +783,18 @@ async function startMcpServer(): Promise<void> {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, event);
     });
     tray = createTray(locale);
+    // T4.5：有待確認的送出時跳出 Windows 通知（F6）；按通知打開視窗。
+    const notifyStore = database ? new DashboardRepository(database) : null;
+    eventBus.subscribe((event) => {
+      if (event.type !== 'pendingSendCreated') return;
+      let title = '';
+      try {
+        title = notifyStore?.getChat(event.chatType, event.chatId)?.title ?? '';
+      } catch {
+        // 讀不到名稱時通知不寫聊天室名稱。
+      }
+      showPendingNotification(locale, title);
+    });
     if (database) {
       syncStarting = startOfficialSync(database).catch((err: unknown) => {
         logger.error('sync', 'start failed', { code: syncLogCode((err as Error).message, 'sync_start_failed') });

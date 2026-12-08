@@ -19,6 +19,8 @@ export const IPC_CHANNELS = {
   dashboardListSendLog: 'dashboard:listSendLog',
   dashboardGetSendStopped: 'dashboard:getSendStopped',
   dashboardSetSendStopped: 'dashboard:setSendStopped',
+  dashboardApprovePending: 'dashboard:approvePending',
+  dashboardRejectPending: 'dashboard:rejectPending',
   dataOpenFolder: 'data:openFolder',
   dataPreviewClear: 'data:previewClear',
   dataApplyClear: 'data:applyClear',
@@ -144,10 +146,13 @@ export interface DashboardApplyPermissionInput {
  * - dashboard_clear_mismatch：執行清除時的資料夾和預覽不同，沒有清除（T4.4）。
  * - dashboard_mcp_config_failed：讀取或寫入 MCP client 設定失敗（T4.4）；`cause` 是 client_config_* 代碼，
  *   有下層代碼時接在冒號後面（例如 client_config_write_failed:EACCES）。
+ * - dashboard_pending_not_found：核准／拒絕的那一筆已經結束等待（已決定、逾時或取消），或不存在（T4.5）。
+ * - dashboard_pending_expired：按「核准」時已超過期限，改成逾時，不送出（T4.5）。
+ * - 核准／拒絕寫入 pending_sends 失敗：dashboard_write_failed，`cause` 是 approval_store_failed，有下層代碼時接在冒號後面。
  */
 export const DASHBOARD_IPC_ERROR_CODES = ['dashboard_invalid_input', 'dashboard_chat_not_found', 'dashboard_permission_changed',
   'dashboard_read_failed', 'dashboard_write_failed', 'dashboard_unavailable', 'dashboard_open_folder_failed', 'dashboard_clear_mismatch',
-  'dashboard_mcp_config_failed'] as const;
+  'dashboard_mcp_config_failed', 'dashboard_pending_not_found', 'dashboard_pending_expired'] as const;
 export type DashboardIpcErrorCode = (typeof DASHBOARD_IPC_ERROR_CODES)[number];
 
 export type DashboardIpcResult<T> = { ok: true; value: T } | { ok: false; code: DashboardIpcErrorCode; cause: string | null };
@@ -200,10 +205,16 @@ export interface DashboardPendingSend {
   id: string;
   chatType: string;
   chatId: string;
+  /** 要送出的項目（send_to_target 的 items：`{ type: 'text', text }` 或 `{ type: 'file', path }`）。 */
   items: unknown;
   /** 毫秒（epoch）。 */
   requestedAt: number;
   expiresAt: number;
+}
+
+/** T4.5 核准或拒絕一筆待確認送出（F6〈變更確認〉的例外：按下立即生效）。 */
+export interface DashboardPendingDecisionInput {
+  id: string;
 }
 
 export type DashboardEvent =
@@ -320,6 +331,10 @@ export interface LineBridgeApi {
     getSendStopped(): Promise<DashboardIpcResult<boolean>>;
     /** 打開或關閉全域停送開關（立即生效，不跳確認視窗）；回傳寫入後讀回的值。 */
     setSendStopped(input: DashboardSendStoppedInput): Promise<DashboardIpcResult<boolean>>;
+    /** T4.5 核准待確認送出（立即生效，不跳確認視窗）：MCP 那邊接著送出。 */
+    approvePending(input: DashboardPendingDecisionInput): Promise<DashboardIpcResult<null>>;
+    /** T4.5 拒絕待確認送出（立即生效，不跳確認視窗）：不送出，send_log 記 rejected。 */
+    rejectPending(input: DashboardPendingDecisionInput): Promise<DashboardIpcResult<null>>;
   };
   /** T4.4 資料管理（F6、SPEC §4）。 */
   data: {

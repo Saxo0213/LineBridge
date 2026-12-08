@@ -3,6 +3,7 @@ import type { DashboardChat, DashboardEvent, DashboardIpcErrorCode, DashboardIpc
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
   McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage } from '../../shared/ipc-contract.js';
 import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
+import type { ApprovalDecideResult } from '../permissions/index.js';
 
 export { VIEWER_IPC_ERROR_CODES, type ViewerIpcErrorCode, type ViewerIpcResult } from '../../shared/ipc-contract.js';
 export { DASHBOARD_IPC_ERROR_CODES, type DashboardIpcErrorCode, type DashboardIpcResult } from '../../shared/ipc-contract.js';
@@ -49,7 +50,11 @@ export interface DashboardIpcDeps {
   listPending(): DashboardPendingSend[];
   /** 同步狀態的最新值（src/main/index.ts 依事件保存）。 */
   getSyncSnapshot(): DashboardSyncSnapshot;
+  /** T4.5 核准或拒絕（approval broker 的 approve／reject）；還沒有 broker 時回 null。 */
+  decidePending(id: string, decision: DashboardPendingDecision): ApprovalDecideResult | null;
 }
+
+export type DashboardPendingDecision = 'approve' | 'reject';
 
 export interface DashboardIpcOptions {
   /** 失敗時通知組裝點記 log（只記代碼）。 */
@@ -58,6 +63,8 @@ export interface DashboardIpcOptions {
   onPermissionChanged?: (change: { chatType: string; chatId: string; from: DashboardPermissionLevel; to: DashboardPermissionLevel }) => void;
   /** 全域停送開關已寫入時通知組裝點記 log。 */
   onSendStoppedChanged?: (stopped: boolean) => void;
+  /** 待確認送出已核准或拒絕時通知組裝點記 log（只記決定，不記聊天室或內容）。 */
+  onPendingDecided?: (decision: DashboardPendingDecision) => void;
 }
 
 export interface DashboardIpcHandlers {
@@ -69,6 +76,8 @@ export interface DashboardIpcHandlers {
   listSendLog(): DashboardIpcResult<DashboardSendLogEntry[]>;
   getSendStopped(): DashboardIpcResult<boolean>;
   setSendStopped(input: unknown): DashboardIpcResult<boolean>;
+  approvePending(input: unknown): DashboardIpcResult<null>;
+  rejectPending(input: unknown): DashboardIpcResult<null>;
 }
 
 export { createDashboardIpcHandlers, dashboardEventForRenderer, forwardDashboardEvents, registerDashboardIpc,

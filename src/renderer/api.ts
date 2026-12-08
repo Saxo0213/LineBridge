@@ -56,6 +56,8 @@ export interface DashboardClient {
   listSendLog(): Promise<DashboardSendLogEntry[]>;
   getSendStopped(): Promise<boolean>;
   setSendStopped(stopped: boolean): Promise<boolean>;
+  approvePending(id: string): Promise<null>;
+  rejectPending(id: string): Promise<null>;
 }
 
 export function dashboardClient(): DashboardClient {
@@ -69,6 +71,8 @@ export function dashboardClient(): DashboardClient {
     listSendLog: () => unwrapDashboard(dashboard.listSendLog()),
     getSendStopped: () => unwrapDashboard(dashboard.getSendStopped()),
     setSendStopped: (stopped) => unwrapDashboard(dashboard.setSendStopped({ stopped })),
+    approvePending: (id) => unwrapDashboard(dashboard.approvePending({ id })),
+    rejectPending: (id) => unwrapDashboard(dashboard.rejectPending({ id })),
   };
 }
 

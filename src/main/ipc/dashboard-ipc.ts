@@ -1,4 +1,5 @@
-// F6 儀表板的 IPC（T4.1～T4.3）。
+// F6 儀表板的 IPC（T4.1～T4.3、T4.5）。
+// - 待確認送出（T4.5）：核准、拒絕按下立即生效（F6〈變更確認〉的例外），呼叫 approval broker 的 approve／reject。
 // - 同步狀態、送出紀錄（T4.3）：同步狀態由 src/main/index.ts 依事件保存，這裡只回傳；送出紀錄回最近 DASHBOARD_SEND_LOG_LIMIT 筆。
 // - 全域停送開關（T4.3）：F6〈變更確認〉的例外，按下就寫入，不分預覽與執行。
 // - 事件：把 main 的儀表板事件轉給 renderer（只轉 DASHBOARD_EVENT_TYPES 裡的類型）。訂閱函式由 src/main/index.ts 傳入，不 import events。
@@ -12,7 +13,7 @@ import { DASHBOARD_EVENT_TYPES, DASHBOARD_PERMISSION_LEVELS, DASHBOARD_SEND_LOG_
 import type { DashboardChatRecord, DashboardSendLogRecord } from '../db/index.js';
 import { effectiveLevel, parsePermissionChange } from '../permissions/index.js';
 import type { DashboardEventSink, DashboardEventSubscribe, DashboardIpcDeps, DashboardIpcHandlers, DashboardIpcOptions,
-  IpcHandleTarget } from './index.js';
+  DashboardPendingDecision, IpcHandleTarget } from './index.js';
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set(DASHBOARD_EVENT_TYPES);
 
@@ -50,6 +51,9 @@ export function toDashboardChat(record: DashboardChatRecord): DashboardChat {
 }
 
 const SendStoppedSchema = z.strictObject({ stopped: z.boolean() });
+
+/** T4.5：approval broker 的 id 是 crypto.randomUUID()。 */
+const PendingDecisionSchema = z.strictObject({ id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/) });
 
 /** 純函式：send_log 的一列 → 畫面的一列。 */
 export function toDashboardSendLogEntry(record: DashboardSendLogRecord): DashboardSendLogEntry {
@@ -139,7 +143,30 @@ export function createDashboardIpcHandlers(deps: DashboardIpcDeps, options: Dash
       options.onSendStoppedChanged?.(parsed.data.stopped);
       return run('dashboard_read_failed', (): DashboardIpcResult<boolean> => ({ ok: true, value: store.isSendStopped() }));
     },
+    approvePending: (input) => decidePending(input, 'approve'),
+    rejectPending: (input) => decidePending(input, 'reject'),
   };
+
+  /** T4.5：核准元件的結果 → IPC 結果（F6〈變更確認〉的例外：按下立即生效）。 */
+  function decidePending(input: unknown, decision: DashboardPendingDecision): DashboardIpcResult<null> {
+    const parsed = PendingDecisionSchema.safeParse(input);
+    if (!parsed.success) return fail('dashboard_invalid_input', null);
+    let result: ReturnType<DashboardIpcDeps['decidePending']>;
+    try {
+      result = deps.decidePending(parsed.data.id, decision);
+    } catch (err) {
+      return fail('dashboard_write_failed', causeOf(err));
+    }
+    if (result === null) return fail('dashboard_unavailable', null);
+    if (result.ok) {
+      options.onPendingDecided?.(decision);
+      return { ok: true, value: null };
+    }
+    if (result.code === 'approval_not_pending') return fail('dashboard_pending_not_found', null);
+    if (result.code === 'approval_expired') return fail('dashboard_pending_expired', null);
+    const cause = 'cause' in result ? result.cause : undefined;
+    return fail('dashboard_write_failed', cause ? `${result.code}:${cause}` : result.code);
+  }
 }
 
 export function registerDashboardIpc(target: IpcHandleTarget, handlers: DashboardIpcHandlers): void {
@@ -151,4 +178,6 @@ export function registerDashboardIpc(target: IpcHandleTarget, handlers: Dashboar
   target.handle(IPC_CHANNELS.dashboardListSendLog, () => handlers.listSendLog());
   target.handle(IPC_CHANNELS.dashboardGetSendStopped, () => handlers.getSendStopped());
   target.handle(IPC_CHANNELS.dashboardSetSendStopped, (_event, input) => handlers.setSendStopped(input));
+  target.handle(IPC_CHANNELS.dashboardApprovePending, (_event, input) => handlers.approvePending(input));
+  target.handle(IPC_CHANNELS.dashboardRejectPending, (_event, input) => handlers.rejectPending(input));
 }

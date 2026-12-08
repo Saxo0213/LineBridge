@@ -44,9 +44,13 @@ export function openDashboardFixture(): { db: DatabaseSync; repo: DashboardRepos
 }
 
 export function dashboardDeps(store: DashboardStore | null, pending: DashboardPendingSend[] = [],
-  snapshot: DashboardSyncSnapshot = INITIAL_SYNC_SNAPSHOT): DashboardIpcDeps {
-  return { store, listPending: () => pending, getSyncSnapshot: () => snapshot };
+  snapshot: DashboardSyncSnapshot = INITIAL_SYNC_SNAPSHOT,
+  decidePending: DashboardIpcDeps['decidePending'] = () => null): DashboardIpcDeps {
+  return { store, listPending: () => pending, getSyncSnapshot: () => snapshot, decidePending };
 }
+
+/** T4.5：approval broker 的假 id（crypto.randomUUID 的形狀）。 */
+export const FAKE_PENDING_IDS = ['00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b'] as const;
 
 /** T4.2：在 seedReadFixture 之上設定未讀數（direct 與 group 同數，用來確認同數時最新訊息在前）。 */
 export const FAKE_UNREAD = [

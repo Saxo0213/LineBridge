@@ -77,6 +77,37 @@ export function progressPercent(progress: DashboardSyncProgress): number | null 
   return Number(percent > 100n ? 100n : percent);
 }
 
+/** T4.5 待確認卡片的一個項目：文字、檔案路徑，或無法顯示（形狀不認得）。 */
+export type PendingItemView = { kind: 'text'; text: string } | { kind: 'file'; path: string } | { kind: 'unknown' };
+
+/** 純函式：待確認送出的 items（send_to_target 的 items，型別是 unknown）→ 卡片顯示的項目。不是陣列時回一個 unknown。 */
+export function pendingItemsView(items: unknown): PendingItemView[] {
+  if (!Array.isArray(items)) return [{ kind: 'unknown' }];
+  return items.map((item: unknown): PendingItemView => {
+    const record = typeof item === 'object' && item !== null ? item as Record<string, unknown> : null;
+    if (record?.['type'] === 'text' && typeof record['text'] === 'string') return { kind: 'text', text: record['text'] };
+    if (record?.['type'] === 'file' && typeof record['path'] === 'string') return { kind: 'file', path: record['path'] };
+    return { kind: 'unknown' };
+  });
+}
+
+/** 純函式：倒數的剩餘秒數（無條件進位，不小於 0）。 */
+export function remainingSeconds(expiresAt: number, now: number): number {
+  return Math.max(0, Math.ceil((expiresAt - now) / 1000));
+}
+
+/** 純函式：剩餘秒數 → `m:ss`。 */
+export function countdownText(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
+}
+
+/** 核准／拒絕失敗時的顯示文字：已結束、已逾時有固定文字，其他顯示代碼。 */
+export const PENDING_ERROR_TEXT: Readonly<Partial<Record<string, Extract<TextKey, 'pending.notFound' | 'pending.expired'>>>> = {
+  dashboard_pending_not_found: 'pending.notFound',
+  dashboard_pending_expired: 'pending.expired',
+};
+
 /** send_log.state 的顯示文字；不認得的狀態沒有對應（畫面直接顯示代碼）。 */
 export const SEND_LOG_STATE_TEXT: Readonly<Partial<Record<string, Extract<TextKey, `dashboard.state${string}`>>>> = {
   queued: 'dashboard.stateQueued',

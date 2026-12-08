@@ -21,6 +21,8 @@ const api: LineBridgeApi = {
     listSendLog: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardListSendLog),
     getSendStopped: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardGetSendStopped),
     setSendStopped: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardSetSendStopped, input),
+    approvePending: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardApprovePending, input),
+    rejectPending: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardRejectPending, input),
   },
   data: {
     openFolder: () => ipcRenderer.invoke(IPC_CHANNELS.dataOpenFolder),
