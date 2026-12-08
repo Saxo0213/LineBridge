@@ -12,7 +12,7 @@ import { fakeCodedError } from '../fixtures/errors.ts';
 import { seedReadFixture } from '../fixtures/mcp-read.ts';
 import { ATT_QUEUED, ATT_READY, ATT_READY_RELATIVE, FAKE_ATTACHMENT_INPUT, FAKE_BUILT_URL, FAKE_QUEUED_URL, FAKE_READY_URL, FAKE_INVALID_ATTACHMENT_INPUTS, FAKE_INVALID_INPUT,
   FAKE_JUNCTION, FAKE_MIME_CASES, FAKE_NOT_FOUND_RESPONSE, FAKE_OK_NULL, FAKE_OPEN_ERROR_MESSAGE, FAKE_OPEN_FAILED,
-  FAKE_NORMALIZED_TO_READY_URLS, FAKE_REJECTED_REQUESTS, FAKE_RESOLVE_FAILED, FAKE_SERVED_RESPONSE, FAKE_SERVED_URLS,
+  FAKE_NORMALIZED_TO_READY_URLS, FAKE_READY_STATUS, FAKE_REJECTED_REQUESTS, FAKE_RESOLVE_FAILED, FAKE_SERVED_RESPONSE, FAKE_SERVED_URLS,
   FAKE_SHELL_CALLED_CODE, FAKE_SHELL_CALLED_RESULT, FAKE_SQLITE_ERROR_CODE,
   FAKE_TAMPERED_FILE_BYTES, FAKE_UNAVAILABLE, FAKE_UNAVAILABLE_ATTACHMENT_INPUTS, FAKE_UNSAFE_RELATIVE_PATHS, get,
   type FakeProtocolRequest } from '../fixtures/attachment-protocol.ts';
@@ -106,9 +106,9 @@ describe('lb-attachment:// protocol', () => {
 
   it('returns 404 for a ready attachment that is not an image', async () => {
     const { deps, db: opened } = setup();
-    opened.prepare(`UPDATE attachments SET status = 'ready', relative_path = ?, size_bytes = ?, sha256 =
+    opened.prepare(`UPDATE attachments SET status = ?, relative_path = ?, size_bytes = ?, sha256 =
       (SELECT sha256 FROM attachments WHERE attachment_id = ?) WHERE attachment_id = ?`)
-      .run(ATT_READY_RELATIVE, FAKE_SERVED_RESPONSE.body.length, ATT_READY, ATT_QUEUED);
+      .run(FAKE_READY_STATUS, ATT_READY_RELATIVE, FAKE_SERVED_RESPONSE.body.length, ATT_READY, ATT_QUEUED);
     expect(await respond(deps, get(FAKE_QUEUED_URL))).toEqual(FAKE_NOT_FOUND_RESPONSE);
     expect(await resolveAttachmentPath(deps, ATT_QUEUED)).toBe(realpathSync.native(join(deps.attachmentsRoot, ...ATT_READY_RELATIVE.split('/'))));
   });

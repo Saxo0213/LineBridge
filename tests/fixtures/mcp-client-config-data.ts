@@ -1,6 +1,6 @@
 // mcp-client-config 測試的假資料：管理區塊、合併後的設定、預覽計畫、錯誤結果與路徑。不含任何真實使用者資料。
 import { join } from 'node:path';
-import { FAKE_BRIDGE_PATH, FAKE_NODE_COMMAND, FAKE_PORT } from './client-config.ts';
+import { FAKE_BRIDGE_PATH, FAKE_CODEX_CONFIG, FAKE_NODE_COMMAND, FAKE_PORT } from './client-config.ts';
 
 export const FAKE_TEMP_DIR_PREFIX = 'linebridge-client-config-';
 /** 暫存資料夾內的設定檔相對位置。 */
@@ -22,6 +22,19 @@ export const FAKE_CHANGED_PORT = FAKE_PORT + 1;
 export const FAKE_MCP_URL = `http://127.0.0.1:${FAKE_PORT}/mcp`;
 export const EXPECTED_CODEX_BLOCK = ['# >>> LINEBRIDGE MCP (managed by LineBridge; do not edit)', '[mcp_servers.linebridge]', `url = "${FAKE_MCP_URL}"`,
   '# <<< LINEBRIDGE MCP'].join('\n');
+
+/** 合併後的 Codex 設定：原本的內容後面接管理區塊；設定檔原本不存在時只有管理區塊。 */
+export const EXPECTED_MERGED_CODEX_CONFIG = `${FAKE_CODEX_CONFIG}\n${EXPECTED_CODEX_BLOCK}\n`;
+export const EXPECTED_NEW_CODEX_CONFIG = `${EXPECTED_CODEX_BLOCK}\n`;
+
+/** previewConnect／applyConnect 選擇的 client。 */
+export const CLAUDE_CLIENT = 'claude' as const;
+export const CODEX_CLIENT = 'codex' as const;
+
+/** applyConnect 成功結果中不含暫存路徑的部分；新建的設定檔沒有備份。 */
+export const EXPECTED_CLAUDE_APPLY_OK = { ok: true, client: CLAUDE_CLIENT } as const;
+export const EXPECTED_CODEX_APPLY_OK = { ok: true, client: CODEX_CLIENT } as const;
+export const EXPECTED_NO_BACKUP = { backupPath: null } as const;
 
 /** Claude 設定裡 linebridge 的項目。 */
 export const FAKE_CLAUDE_ENTRY = { command: FAKE_NODE_COMMAND, args: [FAKE_BRIDGE_PATH], env: { LINEBRIDGE_MCP_URL: FAKE_MCP_URL } };

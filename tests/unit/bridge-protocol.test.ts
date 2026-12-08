@@ -10,7 +10,7 @@ import {
   FAKE_HELLO_SPLITS, FAKE_HELLO_WITH_EXTRA, FAKE_INVENTORY_MODES, FAKE_INVENTORY_QUEUE_FRAMES, FAKE_INVENTORY_RESPONSE,
   FAKE_LARGE_IMPORT_PAGE, FAKE_OVERSIZED_HEADER_BYTES, FAKE_QUEUED_FIRST, FAKE_QUEUED_SECOND, FAKE_SEQUENCE_CASES, FAKE_SEQUENCE_REQUEST_ID,
   FAKE_STREAM_ENCODE_LIMIT, FAKE_STREAM_WAIT_MS, FAKE_TRAILING_PARTIAL_BYTES, FAKE_UTF8_FRAME, FRAME_TOO_LARGE, READER_FRAME_QUEUE_FULL,
-  READER_TRAILING_BYTES, READER_TRAILING_FRAME, fakeOversizedInitFrame,
+  READER_TRAILING_BYTES, READER_TRAILING_FRAME, fakeOverLimitHeader, fakeOversizedInitFrame,
 } from '../fixtures/bridge-protocol-data.ts';
 
 const deadline = () => Date.now() + FAKE_STREAM_WAIT_MS;
@@ -43,17 +43,14 @@ describe('JS external reader private protocol', () => {
 
   it('rejects an advertised frame larger than its allocation ceiling before buffering the body', () => {
     const decoder = new FrameDecoder(FRAME_LIMITS.controlBytes);
-    const header = Buffer.alloc(4);
-    header.writeUInt32BE(FRAME_LIMITS.controlBytes + 1);
-    expect(() => decoder.push(header)).toThrow(FRAME_TOO_LARGE);
+    expect(() => decoder.push(fakeOverLimitHeader(FRAME_LIMITS.controlBytes))).toThrow(FRAME_TOO_LARGE);
   });
 
   it('accepts an initial-import page above 1 MiB but rejects it on the ordinary page decoder', () => {
     const oversized = encodeFrame(FAKE_LARGE_IMPORT_PAGE, FRAME_LIMITS.initialImportPageBytes);
     expect(new FrameDecoder(FRAME_LIMITS.initialImportPageBytes).push(oversized)).toEqual([FAKE_LARGE_IMPORT_PAGE]);
     expect(() => new FrameDecoder(FRAME_LIMITS.pageBytes).push(oversized.subarray(0, 4))).toThrow(FRAME_TOO_LARGE);
-    const excessiveHeader = Buffer.alloc(4);
-    excessiveHeader.writeUInt32BE(FRAME_LIMITS.initialImportPageBytes + 1);
+    const excessiveHeader = fakeOverLimitHeader(FRAME_LIMITS.initialImportPageBytes);
     expect(() => new FrameDecoder(FRAME_LIMITS.initialImportPageBytes).push(excessiveHeader)).toThrow(FRAME_TOO_LARGE);
   });
 

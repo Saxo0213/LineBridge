@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { importCursor, mentions, sameJsonValue, toExternalObservation } from '../../src/main/bridge/normalize.ts';
 import { fakeImportRow } from '../fixtures/external-monitor.ts';
 import {
-  BAD_NATIVE_ATTACHMENT, CURSOR_WITH_EXTRA, DROPPED_SENDER_NAMES, EMPTY_MENTION_METADATA, EMPTY_MENTION_RANGES, EMPTY_MENTIONS,
-  EXPECTED_BASIC_OBSERVATION, FAKE_MENTION_RANGES, FAKE_ROW_INDEX, FAKE_ROW_TEXT, FAKE_SENDER_NAME, FAKE_SHORT_TEXT, GOOD_NATIVE_ATTACHMENT,
-  INVALID_CURSOR, INVALID_CURSOR_ERROR, MENTION_DEDUP_CASE, MENTION_FULL_TEXT, MENTION_SHORT_TEXT, MENTION_SKIP_CASE, NUL_TEXT,
+  CURSOR_WITH_EXTRA, DROPPED_SENDER_NAMES, EMPTY_MENTION_METADATA, EMPTY_MENTION_RANGES, EMPTY_MENTIONS,
+  EXPECTED_BASIC_OBSERVATION, EXPECTED_KEPT_ATTACHMENTS, FAKE_MENTION_RANGES, FAKE_ROW_INDEX, FAKE_ROW_TEXT, FAKE_SENDER_NAME, FAKE_SHORT_TEXT,
+  GOOD_ATTACHMENT_ROW_OVERRIDES, INVALID_CURSOR, INVALID_CURSOR_ERROR, MENTION_DEDUP_CASE, MENTION_FULL_TEXT, MENTION_SHORT_TEXT,
+  MENTION_SKIP_CASE, MIXED_ATTACHMENT_ROW_OVERRIDES, NUL_TEXT,
   NULL_TEXT_MENTIONEES, REJECTED_ROWS, SAME_JSON_CASES,
 } from '../fixtures/bridge-normalize-data.ts';
 
@@ -34,9 +35,8 @@ describe('toExternalObservation：ImportRow → observation', () => {
   });
 
   it('nativeAttachments：全部通過 schema 才保留，否則省略', () => {
-    const good = GOOD_NATIVE_ATTACHMENT;
-    expect(toExternalObservation(fakeImportRow(n, null, { kind: 'image', nativeAttachments: [good] })).attachments).toEqual([good]);
-    expect(toExternalObservation(fakeImportRow(n, null, { kind: 'image', nativeAttachments: [good, BAD_NATIVE_ATTACHMENT] })))
+    expect(toExternalObservation(fakeImportRow(n, null, GOOD_ATTACHMENT_ROW_OVERRIDES)).attachments).toEqual(EXPECTED_KEPT_ATTACHMENTS);
+    expect(toExternalObservation(fakeImportRow(n, null, MIXED_ATTACHMENT_ROW_OVERRIDES)))
       .not.toHaveProperty('attachments');
   });
 

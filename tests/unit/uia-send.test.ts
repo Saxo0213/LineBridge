@@ -31,6 +31,7 @@ import {
   MEDIA_BEFORE,
   MEDIA_RESULT_CASES,
   MEDIA_RESULT_CONFIG,
+  MISSING_TABLE_RESPONSE,
   PASTE_FAILURE_CASES,
   PASTE_OK_ENTRY,
   PASTE_OK_EXPECTED,
@@ -62,7 +63,7 @@ function tableClient(table: Record<string, SendTableEntry>): UiaClient {
   return {
     request(command, params) {
       const entry = table[command];
-      return Promise.resolve(entry === undefined ? { ok: false, code: 'uia_test_missing' } : typeof entry === 'function' ? entry(params) : entry);
+      return Promise.resolve(entry === undefined ? MISSING_TABLE_RESPONSE : typeof entry === 'function' ? entry(params) : entry);
     },
   };
 }

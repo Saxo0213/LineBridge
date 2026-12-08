@@ -16,7 +16,7 @@ import {
 import {
   EXPECTED_APPEND_ONLY_ERROR, EXPECTED_FIXED_NOW_SEQUENCE, EXPECTED_INVALID_CONFIG_ERROR, EXPECTED_INVALID_STATE_ERROR,
   EXPECTED_INVALID_STATE_RESULT, EXPECTED_SKIPPED_ROWS, EXPECTED_SQLITE_RESULT, EXPECTED_UNCODED_RESULT, FAKE_ALL_SENT,
-  FAKE_APPROVAL_LOG_CASES, FAKE_CANCELLED_BATCH, FAKE_CLEAN_BATCH, FAKE_DELETE_SEND_LOG, FAKE_FAILING_BATCH, FAKE_FIXED_NOW,
+  FAKE_APPENDED_ID, FAKE_APPROVAL_LOG_CASES, FAKE_CANCELLED_BATCH, FAKE_NO_SKIP_QUEUE_CONFIG, FAKE_QUEUED_STATE, FAKE_SENT_STATE, FAKE_CLEAN_BATCH, FAKE_DELETE_SEND_LOG, FAKE_FAILING_BATCH, FAKE_FIXED_NOW,
   FAKE_INTERVAL_CASES, FAKE_LIST_LIMIT, FAKE_LOG_TARGET, FAKE_LOG_TEXT, FAKE_LOGGER_NOW, FAKE_NEXT_INCREASING_CASES, FAKE_NO_SKIP, FAKE_NOW,
   FAKE_QUEUE_CONFIG, FAKE_QUEUED_ENTRY, FAKE_RANDOM, FAKE_REVERSED_MIN_INTERVAL_MS, FAKE_SEND_ERROR_MESSAGE, FAKE_SKIP_AFTER_FAILED,
   FAKE_SKIP_AFTER_UNKNOWN, FAKE_SKIPPED_ENTRY, FAKE_THROW_IS_UNKNOWN, FAKE_THROW_ITEM, FAKE_UNKNOWN_STATE, FAKE_UPDATE_SEND_LOG,
@@ -47,7 +47,7 @@ describe('send queue', () => {
   });
 
   it('keeps going after a failure when the batch strategy is off', async () => {
-    const queue = createSendQueue({ ...FAKE_QUEUE_CONFIG, skipAfterFailure: false }, immediate);
+    const queue = createSendQueue(FAKE_NO_SKIP_QUEUE_CONFIG, immediate);
     expect(await queue.run(FAKE_NO_SKIP.items, sendAs)).toEqual(FAKE_NO_SKIP.expected);
   });
 
@@ -101,8 +101,8 @@ describe('send log', () => {
     const logger = createSendLogger(repository, () => FAKE_LOGGER_NOW);
     const requestedAt = logger.nextRequestedAt();
     const item = { ...FAKE_LOG_TARGET, text: FAKE_LOG_TEXT, requestedAt };
-    expect(logger.record({ ...item, state: 'queued' }).ok).toBe(true);
-    expect(logger.record({ ...item, state: 'sent' }).ok).toBe(true);
+    expect(logger.record({ ...item, ...FAKE_QUEUED_STATE }).ok).toBe(true);
+    expect(logger.record({ ...item, ...FAKE_SENT_STATE }).ok).toBe(true);
     const rows = repository.listRecent(FAKE_LIST_LIMIT);
     expect(rows.map((row) => ({ ...row, id: 0 }))).toEqual(expectedQueuedThenSentRows(requestedAt));
     const ids = rows.map((row) => row.id);
@@ -111,7 +111,7 @@ describe('send log', () => {
 
   it('gives strictly increasing requested times, even within the same millisecond', () => {
     for (const [now, last, expected] of FAKE_NEXT_INCREASING_CASES) expect(nextIncreasing(now, last)).toBe(expected);
-    const logger = createSendLogger({ append: () => 1 }, () => FAKE_FIXED_NOW);
+    const logger = createSendLogger({ append: () => FAKE_APPENDED_ID }, () => FAKE_FIXED_NOW);
     expect([logger.nextRequestedAt(), logger.nextRequestedAt(), logger.nextRequestedAt()]).toEqual(EXPECTED_FIXED_NOW_SEQUENCE);
   });
 

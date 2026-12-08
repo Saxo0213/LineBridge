@@ -13,12 +13,14 @@ import {
   FAKE_EXPECTATION,
   fakeExpectations,
   FIND_TITLE,
+  FINDER_OK,
   GROUP_TARGET_ARGS,
   GROUP_TARGET_EXPECTED,
   INVALID_FIND_ARGS,
   INVALID_INPUT_ERROR,
   MISMATCHED_TARGET_ARGS,
   NON_MATCHING_NAMES,
+  OPENED_FINDER_RESULT,
   OPENED_WINDOW,
   SAME_NAME_DIRECT_ROW,
   SAME_NAME_EXPECTED,
@@ -56,7 +58,7 @@ describe('find_chat_window tool', () => {
 
   it('returns the opened window without ok, and failures under error', async () => {
     // 只給名稱時不帶預期內容（不用內容確認）。
-    const opened = tableFinder((title, expectation) => (title === FIND_TITLE && expectation === undefined ? { ok: true, ...OPENED_WINDOW } : UNEXPECTED_FINDER_RESULT));
+    const opened = tableFinder((title, expectation) => (title === FIND_TITLE && expectation === undefined ? OPENED_FINDER_RESULT : UNEXPECTED_FINDER_RESULT));
     expect(await createFindChatWindowTool({ finder: opened, expectations: fakeExpectations }).call(TITLE_ONLY_ARGS, signal)).toEqual(OPENED_WINDOW);
 
     const ambiguous = tableFinder(AMBIGUOUS_FINDER_RESULT);
@@ -65,7 +67,7 @@ describe('find_chat_window tool', () => {
   });
 
   it('passes the expected content for a given chat, and refuses a chat that does not have the name', async () => {
-    const finder = tableFinder((title, expectation) => (expectation === FAKE_EXPECTATION ? { ok: true, title } : UNEXPECTED_FINDER_RESULT));
+    const finder = tableFinder((title, expectation) => (expectation === FAKE_EXPECTATION ? { ...FINDER_OK, title } : UNEXPECTED_FINDER_RESULT));
     const tool = createFindChatWindowTool({ finder, expectations: fakeExpectations });
     expect(await tool.call(GROUP_TARGET_ARGS, signal)).toEqual(GROUP_TARGET_EXPECTED);
     expect(await tool.call(MISMATCHED_TARGET_ARGS, signal)).toEqual(TARGET_MISMATCH_EXPECTED);

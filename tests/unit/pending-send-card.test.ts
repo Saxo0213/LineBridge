@@ -9,7 +9,7 @@ import { createApprovalBroker } from '../../src/main/permissions/index.ts';
 import { countdownText, pendingItemsView, remainingSeconds } from '../../src/renderer/components/dashboard-model.ts';
 import { dashboardDeps, FAKE_BROKER_OK, FAKE_COUNTDOWN_CASES, FAKE_DECIDE_NOT_FOUND, FAKE_DECIDE_OK, FAKE_DECIDE_RESULT_CASES,
   FAKE_DECISION_INPUT_A, FAKE_DECISION_INPUT_B, FAKE_INVALID_DECISION_INPUTS, FAKE_INVALID_INPUT_RESULT,
-  FAKE_PENDING_DECIDED, FAKE_PENDING_IDS, FAKE_UNAVAILABLE_RESULT,
+  FAKE_PENDING_DECIDED, FAKE_PENDING_ID_FALLBACK, FAKE_PENDING_IDS, FAKE_UNAVAILABLE_RESULT,
   FAKE_PENDING_ITEMS_MIXED, FAKE_PENDING_ITEMS_MIXED_VIEW, FAKE_PENDING_ITEMS_NOT_A_LIST, FAKE_PENDING_ITEMS_NOT_A_LIST_VIEW, FAKE_PENDING_NOW, FAKE_PENDING_REQUEST_A, FAKE_PENDING_REQUEST_B,
   FAKE_PENDING_TIMEOUT_MS } from '../fixtures/dashboard.ts';
 
@@ -23,7 +23,7 @@ function setup() {
   const store = new PendingSendRepository(db);
   const ids = [...FAKE_PENDING_IDS];
   const broker = createApprovalBroker({ store, config: { timeoutMs: TIMEOUT }, now: () => NOW,
-    newId: () => ids.shift() ?? 'unexpected', setTimer: () => 0, clearTimer: () => undefined });
+    newId: () => ids.shift() ?? FAKE_PENDING_ID_FALLBACK, setTimer: () => 0, clearTimer: () => undefined });
   const decided: string[] = [];
   const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined,
     (id, decision) => (decision === 'approve' ? broker.approve(id) : broker.reject(id))), {

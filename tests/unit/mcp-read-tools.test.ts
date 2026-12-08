@@ -13,12 +13,13 @@ import {
   seedReadFixture, seedUnicodeChat,
 } from '../fixtures/mcp-read.ts';
 import {
-  ACTIVE_CHATS_INBOUND_CASE, ACTIVE_CHATS_LIMIT_CASE, BY_TIME_CASE, CROSS_CHAT_CASE, DIRECT_BY_TARGET_ARGS, DIRECT_MESSAGE_IDS_NEWEST_FIRST,
+  ACTIVE_CHATS_INBOUND_CASE, ACTIVE_CHATS_LIMIT_CASE, BY_TIME_CASE, BY_TIME_ONE_PER_PAGE_ARGS, CROSS_CHAT_CASE, DIRECT_BY_TARGET_ARGS, DIRECT_MESSAGE_IDS_NEWEST_FIRST,
   DIRECT_ONLY_MESSAGE_IDS, DIRECT_ONLY_TARGETS, EXPECTED_ACTIVE_CHATS, EXPECTED_GROUP_PAGE, EXPECTED_INTEGRITY_FAILED_ATTACHMENT,
   EXPECTED_LIST_TARGETS, EXPECTED_MESSAGES, EXPECTED_QUEUED_ATTACHMENT, EXPECTED_READ_ERRORS, EXPECTED_READ_TOOL_NAMES,
-  EXPECTED_READY_ATTACHMENT_WITHOUT_PATH, FAKE_EXTRA_BYTES, FROM_TAIWAN_DAY, FROM_TAIWAN_DAY_UTC, GROUP_MESSAGE_IDS_NEWEST_FIRST,
-  GROUP_QUERY_ARGS, LIST_TARGETS_FILTER_CASES, LIST_TARGETS_LIMIT_CASE, MAX_PAGE_ROUNDS, PAGING_CASE, RECALLED_TEXT_CASE, UNICODE_CASE,
-  UNKNOWN_ATTACHMENT_ID,
+  EXPECTED_READY_ATTACHMENT_WITHOUT_PATH, EXPECTED_SIZE_MISMATCH_ATTACHMENT, FAKE_EXTRA_BYTES, FAKE_MISMATCHED_SIZE_BYTES,
+  FAKE_STORED_SIZE_BYTES, FROM_TAIWAN_DAY, FROM_TAIWAN_DAY_UTC, GROUP_MESSAGE_IDS_NEWEST_FIRST, GROUP_QUERY_ARGS,
+  LIST_TARGETS_FILTER_CASES, LIST_TARGETS_LIMIT_CASE, MAX_PAGE_ROUNDS, PAGING_CASE, RECALLED_GROUP_MESSAGE_ID, RECALLED_TEXT_CASE,
+  SOURCE_DELETED_DIRECT_MESSAGE_ID, UNICODE_CASE, UNKNOWN_ATTACHMENT_ID, VISIBLE_ONLY_CHAT_TYPE,
 } from '../fixtures/mcp-read-tools-data.ts';
 
 const signal = new AbortController().signal;
@@ -108,10 +109,10 @@ describe('read tools', () => {
   it('returns a recalled message with its original text and recalled: true', async () => {
     const { tools } = setup();
     const group = await call(tools, 'query_target_messages', GROUP_QUERY_ARGS);
-    expect(byId(group, 'm-g3')).toEqual(EXPECTED_MESSAGES['m-g3']);
+    expect(byId(group, RECALLED_GROUP_MESSAGE_ID)).toEqual(EXPECTED_MESSAGES[RECALLED_GROUP_MESSAGE_ID]);
     const direct = await call(tools, 'query_target_messages', DIRECT_BY_TARGET_ARGS);
     expect(ids(direct)).toEqual(DIRECT_MESSAGE_IDS_NEWEST_FIRST);
-    expect(byId(direct, 'm-d2')).toEqual(EXPECTED_MESSAGES['m-d2']);
+    expect(byId(direct, SOURCE_DELETED_DIRECT_MESSAGE_ID)).toEqual(EXPECTED_MESSAGES[SOURCE_DELETED_DIRECT_MESSAGE_ID]);
     const byText = await call(tools, 'query_target_messages', RECALLED_TEXT_CASE.args);
     expect(ids(byText)).toEqual(RECALLED_TEXT_CASE.expectedIds);
   });
@@ -163,7 +164,7 @@ describe('read tools', () => {
     const seen: string[] = [];
     let cursor: unknown;
     for (let round = 0; round < MAX_PAGE_ROUNDS; round += 1) {
-      const page = await call(tools, 'query_target_messages_by_time', { from: FROM_TAIWAN_DAY, limit: 1, ...(cursor ? { cursor } : {}) });
+      const page = await call(tools, 'query_target_messages_by_time', { ...BY_TIME_ONE_PER_PAGE_ARGS, ...(cursor ? { cursor } : {}) });
       seen.push(...ids(page));
       if (!page.hasMore) break;
       const decoded = decodeMcpMessageCursor(page.nextCursor as string);
@@ -230,11 +231,11 @@ describe('read tools', () => {
     expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY })).toEqual(EXPECTED_INTEGRITY_FAILED_ATTACHMENT);
     // 內容正確但 DB 記錄的大小不同 → 同一個代碼。
     writeFileSync(file, FAKE_FILE_BYTES);
-    opened.prepare('UPDATE attachments SET size_bytes = ? WHERE attachment_id = ?').run(FAKE_FILE_BYTES.length + 1, ATT_READY);
+    opened.prepare('UPDATE attachments SET size_bytes = ? WHERE attachment_id = ?').run(FAKE_MISMATCHED_SIZE_BYTES, ATT_READY);
     expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY }))
-      .toEqual({ ...EXPECTED_INTEGRITY_FAILED_ATTACHMENT, sizeBytes: FAKE_FILE_BYTES.length + 1 });
+      .toEqual(EXPECTED_SIZE_MISMATCH_ATTACHMENT);
     // 檔案比記錄長 → 同一個代碼。
-    opened.prepare('UPDATE attachments SET size_bytes = ? WHERE attachment_id = ?').run(FAKE_FILE_BYTES.length, ATT_READY);
+    opened.prepare('UPDATE attachments SET size_bytes = ? WHERE attachment_id = ?').run(FAKE_STORED_SIZE_BYTES, ATT_READY);
     writeFileSync(file, Buffer.concat([FAKE_FILE_BYTES, FAKE_EXTRA_BYTES]));
     expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY })).toEqual(EXPECTED_INTEGRITY_FAILED_ATTACHMENT);
   });
@@ -248,7 +249,7 @@ describe('read tools', () => {
     const tools = new Map(createReadTools({
       queries: new MessageQueryRepository(opened),
       attachments: new AttachmentRepository(opened),
-      isVisible: (chatType) => chatType === 'direct',
+      isVisible: (chatType) => chatType === VISIBLE_ONLY_CHAT_TYPE,
       attachmentsRoot: root,
     }).map((tool) => [tool.definition.name, tool]));
     expect((await call(tools, 'list_targets', {})).targets).toEqual(DIRECT_ONLY_TARGETS);

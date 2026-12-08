@@ -26,6 +26,10 @@ export const GOOD_NATIVE_ATTACHMENT = {
   id: 'fake-attachment-1', kind: 'image' as const, name: null, mimeType: 'image/jpeg', sizeBytes: 10, expiresAt: null,
 };
 export const BAD_NATIVE_ATTACHMENT = { ...GOOD_NATIVE_ATTACHMENT, kind: 'sticker' } as unknown as typeof GOOD_NATIVE_ATTACHMENT;
+/** 圖片列的覆寫值：全部合法的附件、混入一筆不合法的附件；以及保留下來的預期附件。 */
+export const GOOD_ATTACHMENT_ROW_OVERRIDES = { kind: 'image' as const, nativeAttachments: [GOOD_NATIVE_ATTACHMENT] };
+export const MIXED_ATTACHMENT_ROW_OVERRIDES = { kind: 'image' as const, nativeAttachments: [GOOD_NATIVE_ATTACHMENT, BAD_NATIVE_ATTACHMENT] };
+export const EXPECTED_KEPT_ATTACHMENTS = [GOOD_NATIVE_ATTACHMENT];
 
 /** 會被拒絕的覆寫值與預期錯誤訊息。 */
 export const REJECTED_ROWS = [

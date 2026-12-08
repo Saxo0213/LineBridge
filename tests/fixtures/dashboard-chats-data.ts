@@ -1,6 +1,7 @@
 // dashboard-chats 測試的假資料：聊天室列表的預期結果、權限預覽／執行的輸入與預期結果、假錯誤。不含任何真實使用者資料。
 import type { DashboardChatRecord } from '../../src/main/db/index.ts';
 import type { DashboardChat } from '../../src/shared/ipc-contract.ts';
+import { FAKE_PENDING_A } from './dashboard.ts';
 import { at, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT, isoAt } from './mcp-read.ts';
 
 /** DashboardRepository.listChats 的預期結果：未讀多的在前，同數時最新訊息在前。 */
@@ -24,6 +25,9 @@ export const EXPECTED_IPC_CHAT_SUMMARY = [
   [FAKE_HIDDEN_CHAT, 'hidden', false, isoAt(7)],
 ];
 export const EXPECTED_EMPTY_LIST_RESULT = { ok: true, value: [] };
+/** 核准元件給的待確認清單（FAKE_PENDING_A 一筆）與 IPC listPending 的預期結果。 */
+export const FAKE_BROKER_PENDING_LIST = [FAKE_PENDING_A];
+export const EXPECTED_PENDING_LIST_RESULT = { ok: true, value: FAKE_BROKER_PENDING_LIST };
 
 /** 權限預覽的輸入與結果。 */
 export const FAKE_PREVIEW_INPUT = { chatType: 'group', chatId: FAKE_GROUP_CHAT, level: 'confirm' };
@@ -34,6 +38,7 @@ export const EXPECTED_PREVIEW_RESULT = {
 export const FAKE_APPLY_INPUT = { chatType: 'group', chatId: FAKE_GROUP_CHAT, from: 'read', to: 'auto' };
 export const EXPECTED_APPLIED_CHAT: DashboardChat = { chatType: 'group', chatId: FAKE_GROUP_CHAT, title: 'Fake Group', unreadCount: 3,
   latestMessageAt: isoAt(4.8), level: 'auto', levelIsDefault: false };
+export const EXPECTED_APPLIED_RESULT = { ok: true, value: EXPECTED_APPLIED_CHAT };
 export const EXPECTED_APPLIED_LEVEL = 'auto';
 export const EXPECTED_HIDDEN_LEVEL = 'hidden';
 
@@ -49,6 +54,10 @@ export const FAKE_INVALID_PERMISSION_INPUTS = [
   ['apply', { chatType: 'group', chatId: FAKE_GROUP_CHAT, from: 'read', to: 'auto', extra: 1 }, null],
 ] as const;
 export const INVALID_INPUT_CODE = 'dashboard_invalid_input';
+/** 不合法輸入的預期 IPC 結果（cause 取自 FAKE_INVALID_PERMISSION_INPUTS）。 */
+export function expectedInvalidInputResult(cause: string | null) {
+  return { ok: false, code: INVALID_INPUT_CODE, cause };
+}
 
 /** 找不到聊天室、沒有 DB、寫入失敗。 */
 export const FAKE_MISSING_APPLY_INPUT = { chatType: 'direct', chatId: FAKE_GROUP_CHAT, from: 'read', to: 'auto' };

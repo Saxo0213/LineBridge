@@ -22,6 +22,13 @@ export const FAKE_UTF8_FRAME = { version: 1, requestId: 'a'.repeat(32), sequence
 export const fakeOversizedInitFrame = (controlBytes: number) =>
   ({ version: 1, requestId: 'a'.repeat(32), sequence: 1, type: 'init', body: 'x'.repeat(controlBytes) });
 
+/** 只有 4-byte big-endian 長度標頭、宣告的長度比上限多 1 byte（沒有 body）。 */
+export const fakeOverLimitHeader = (limitBytes: number): Buffer => {
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(limitBytes + 1);
+  return header;
+};
+
 /** 超過 1 MiB 的初次匯入 page。 */
 export const FAKE_LARGE_IMPORT_PAGE = { version: 1, requestId: 'f'.repeat(32), sequence: 1, type: 'page', body: 'x'.repeat(1200 * 1024) };
 

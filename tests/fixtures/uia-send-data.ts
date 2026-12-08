@@ -4,6 +4,8 @@ import { MEASURED_VERSION } from './uia.ts';
 
 /** 回應表的一格：固定回應，或依參數決定回應（參數對才回成功）。 */
 export type SendTableEntry = UiaResponse | ((params: Record<string, unknown>) => UiaResponse);
+/** 回應表沒有這個指令時的假回應。 */
+export const MISSING_TABLE_RESPONSE: UiaResponse = { ok: false, code: 'uia_test_missing' };
 /** 一筆「LineUia 回應 → 元件輸出」的案例。 */
 export interface SendCase {
   response: UiaResponse;

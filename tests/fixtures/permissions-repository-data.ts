@@ -26,6 +26,9 @@ export const EXPECTED_INVALID_LEVEL_ERROR = 'permission_invalid_level';
 /** 繞過 repository 直接寫入無效等級的 SQL（應被資料表的 CHECK 擋下）。 */
 export const FAKE_INVALID_LEVEL_INSERT = "INSERT INTO permissions(chat_type, chat_id, level) VALUES ('direct', 'x', 'admin')";
 
+/** 停送開關的寫入值：打開、關閉。 */
+export const FAKE_SEND_STOPPED_ON = true;
+export const FAKE_SEND_STOPPED_OFF = false;
 /** 讀出 send_stopped 原始值的 SQL 與預期值。 */
 export const SELECT_SEND_STOPPED = "SELECT value FROM settings WHERE key = 'send_stopped'";
 export const EXPECTED_SEND_STOPPED_ON = { value: 'true' };

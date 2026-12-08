@@ -4,6 +4,17 @@ import { dpapiEnvelope, plainEnvelope } from './external-monitor.ts';
 
 /** native()／live() 輔助函式共用的假訊息 id。 */
 export const FAKE_BRIDGE_MESSAGE_ID = 'm1';
+/** live() 輔助函式包進 raw 的 revision。 */
+export const FAKE_LIVE_REVISION = 1;
+
+/** 測試用到的 LINE content type 編號。 */
+export const CONTENT_TYPE = { text: 0, audio: 3, call: 6, contact: 13, rich: 17, chatEvent: 18 } as const;
+
+/** 規則表：每個來源、fallback 規則的 contentType 與每個來源的 fallback 條數。 */
+export const BRIDGE_RULE_SOURCES = ['native', 'live'] as const;
+export const FALLBACK_RULE_CONTENT_TYPE = '*';
+export const EXPECTED_FALLBACK_RULE_COUNT = 1;
+
 /** dpapi 信封的假 digest。 */
 export const FAKE_DPAPI_ENVELOPE = dpapiEnvelope('1'.repeat(64));
 
@@ -106,6 +117,13 @@ export const FAKE_MID_C = 'uc'.padEnd(33, 'c');
 const RS = '\u001e';
 const US = '\u001f';
 export const FAKE_CHAT_EVENT_ID = 'm18';
+/** 群組系統訊息的 LOC_KEY。 */
+export const LOC_KEY = { memberInvited: 'C_MI', membersAdded: 'A_MC', memberJoined: 'C_MJ' } as const;
+/** chatEvent() 建立的 type-18 信封預設欄位，以及 metadata 的 NOTIFICATION_DISABLED 值。 */
+export const CHAT_EVENT_ENVELOPE_DEFAULTS = { _contentType: CONTENT_TYPE.chatEvent, _text: '', _eventInfo: '' };
+export const CHAT_EVENT_NOTIFICATION_DISABLED = 'true';
+/** event() 建立的社群事件（type 0）信封預設欄位。 */
+export const COMMUNITY_EVENT_ENVELOPE_DEFAULTS = { _contentType: CONTENT_TYPE.text, _text: '', _contentMetadata: '' };
 export const CHAT_EVENT_NAMES = { [FAKE_MID_A]: '假甲', [FAKE_MID_B]: '假乙', [FAKE_MID_C]: '假丙' };
 export const CHAT_EVENT_ARGS = {
   actorAndOne: `${FAKE_MID_A}${RS}${FAKE_MID_B}`,

@@ -10,7 +10,7 @@ import {
   EXPECTED_DEFAULT_TIMEOUT_MS, EXPECTED_ERROR_LINE, EXPECTED_FORWARD_OUTPUT, EXPECTED_HTTP_ERROR_OUTPUT, EXPECTED_OVERSIZE_OUTPUT,
   EXPECTED_SEND_TIMEOUT_MS, EXPECTED_URL_REJECTED_ERROR, EXPECTED_URL_REQUIRED_ERROR, FAKE_BRIDGE_RATE_LIMIT, FAKE_DEFAULT_TIMEOUT_TOOLS,
   FAKE_ENV_WITH_OLD_NAME, FAKE_ERROR_LINE_ID, FAKE_ERROR_LINE_MESSAGE, FAKE_FORWARD_LINES, FAKE_ID_PREFIX_CASES, FAKE_MCP_PATH,
-  FAKE_OVERSIZE_LINE, FAKE_PING_NAMED_SEND, FAKE_REJECTED_URLS, FAKE_WRONG_PATH,
+  FAKE_OVERSIZE_LINE, FAKE_PING_NAMED_SEND, FAKE_REJECTED_URLS, FAKE_SEND_TOOL_CALL, FAKE_WRONG_PATH,
 } from '../fixtures/mcp-stdio-bridge-data.ts';
 
 let server: McpHttpServer | null = null;
@@ -41,7 +41,7 @@ async function bridge(url: string, lines: string[]): Promise<string[]> {
 
 describe('pure functions', () => {
   it('gives send_to_target the long timeout and everything else 10 s', () => {
-    expect(requestTimeoutMs(rpcToolsCall('send_to_target', {}))).toBe(SEND_REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutMs(FAKE_SEND_TOOL_CALL)).toBe(SEND_REQUEST_TIMEOUT_MS);
     expect(SEND_REQUEST_TIMEOUT_MS).toBe(EXPECTED_SEND_TIMEOUT_MS);
     for (const name of FAKE_DEFAULT_TIMEOUT_TOOLS) expect(requestTimeoutMs(rpcToolsCall(name, {}))).toBe(EXPECTED_DEFAULT_TIMEOUT_MS);
     expect(requestTimeoutMs(FAKE_PING_NAMED_SEND)).toBe(EXPECTED_DEFAULT_TIMEOUT_MS);

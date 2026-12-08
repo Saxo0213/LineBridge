@@ -20,6 +20,9 @@ export const OPENED_WINDOW = {
   title: FIND_TITLE, window: 'main', alreadyOpen: false, titleMatch: 'group_suffix', chatKind: 'group', contentVerified: false, lineVersion: '1',
 };
 export const TITLE_ONLY_ARGS = { title: FIND_TITLE };
+/** finder 的成功回應：開好的視窗，以及只帶 ok（名稱由 finder 收到的名稱補上）。 */
+export const FINDER_OK = { ok: true as const };
+export const OPENED_FINDER_RESULT = { ...FINDER_OK, ...OPENED_WINDOW };
 export const AMBIGUOUS_CANDIDATES = [{ index: 0, chatName: FIND_TITLE }, { index: 1, chatName: null }];
 export const AMBIGUOUS_FINDER_RESULT = { ok: false as const, code: 'chat_window_ambiguous', candidates: AMBIGUOUS_CANDIDATES };
 export const AMBIGUOUS_TOOL_EXPECTED = { error: { code: 'chat_window_ambiguous', candidates: AMBIGUOUS_CANDIDATES } };

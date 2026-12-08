@@ -6,7 +6,7 @@ import { classifyStartFailure, classifySyncFailure, failedStageCode, nextRetryDe
 import {
   FAKE_EMPTY_CLASSIFICATION, FAKE_FAILED_STAGE_CASES, FAKE_PROGRESS_RETRYABLE, FAKE_PROGRESS_SCHEMA_CHANGED, FAKE_PROGRESS_STOPPED,
   FAKE_RETRY_BACKOFF, FAKE_START_FAILURE_CODE_CASES, FAKE_START_NO_PROCESS, FAKE_START_NOT_RETRYABLE, FAKE_START_SCHEMA_CHANGED,
-  FAKE_SUPERVISOR_RETRY_MS, FAKE_SYNC_CLASSIFICATION as classification, FAKE_SYNC_EMPTY_LIST_CASE, FAKE_SYNC_RETRY_CASES,
+  FAKE_START_OK, FAKE_SUPERVISOR_BUSY, FAKE_SUPERVISOR_RETRY_MS, FAKE_SYNC_CLASSIFICATION as classification, FAKE_SYNC_EMPTY_LIST_CASE, FAKE_SYNC_RETRY_CASES,
   FAKE_SYNC_SCHEMA_CASES, FAKE_SYNC_STOP_CASES, FAKE_SYNC_WAITING_CASES,
 } from '../fixtures/bridge-supervisor-data.ts';
 
@@ -61,7 +61,7 @@ describe('SyncSupervisor failed stage', () => {
   function statusesAfter(progress: readonly { stage: string; message: string | null }[]): SyncStatus[] {
     const statuses: SyncStatus[] = [];
     const supervisor = new SyncSupervisor({ retryInitialMs: FAKE_SUPERVISOR_RETRY_MS, retryMaxMs: FAKE_SUPERVISOR_RETRY_MS, classification,
-      start: () => Promise.resolve({ ok: true }), resume: () => Promise.resolve(), busy: () => false,
+      start: () => Promise.resolve(FAKE_START_OK), resume: () => Promise.resolve(), busy: () => FAKE_SUPERVISOR_BUSY,
       onStatus: (status) => statuses.push(status) });
     for (const item of progress) supervisor.observeProgress(item);
     return statuses;

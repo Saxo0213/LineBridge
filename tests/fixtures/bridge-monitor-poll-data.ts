@@ -9,6 +9,16 @@ export const fakePollCursor = (n: number) => ({ createdTime: String(FAKE_BASE_TI
 export const fakeMonitorPage = (extra: Partial<DirectMonitorPage>): DirectMonitorPage =>
   ({ pageNumber: 1, batchDigest: 'b'.repeat(64), rows: [], tailRows: [], lastCursor: null, hasMore: false, ...extra });
 
+/** 各案例用到的 cursor：前一次 checkpoint、forward rows 的最後一則、沒有 forward rows 時沿用的 checkpoint。 */
+export const FAKE_CURSOR_PREVIOUS = fakePollCursor(1);
+export const FAKE_CURSOR_FORWARD_LAST = fakePollCursor(2);
+export const FAKE_CURSOR_IDLE = fakePollCursor(3);
+/** forward rows 的 page 還有下一頁。 */
+export const FAKE_PAGE_HAS_MORE = true;
+/** 空的 checkpoint 與它換成的 cursor。 */
+export const FAKE_EMPTY_CHECKPOINT = {};
+export const EXPECTED_EMPTY_CURSOR = {};
+
 /** 每次 poll 共用的來源欄位。 */
 export const FAKE_POLL_BASE = { sourceId: FAKE_SOURCE_ID, generation: 1, batchId: 'direct-fake-1' };
 
@@ -35,4 +45,5 @@ export const FAKE_ROUND_TRIP_MESSAGE_ID = fakeMessageId(1);
 export const FAKE_ROUND_TRIP_MESSAGE_ROW = { text_content: FAKE_MENTION_TEXT, mention_ranges: JSON.stringify(FAKE_MENTION_RANGES),
   mention_ids: JSON.stringify([FAKE_MENTION_TARGET]) };
 export const FAKE_ROUND_TRIP_CHAT_ID = FAKE_GROUP_CHAT;
+export const FAKE_ROUND_TRIP_LAST_CURSOR = fakePollCursor(1);
 export const FAKE_ROUND_TRIP_UNREAD_ROW = { unread_count: 4n };

@@ -9,7 +9,7 @@ import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../../src/shared/dash
 import { FAKE_DASHBOARD_EVENTS, FAKE_NEW_POLL, FAKE_NEW_PROGRESS, FAKE_NEW_STATUS, FAKE_OLD_POLL, FAKE_OLD_PROGRESS, FAKE_OLD_STATUS,
   FAKE_SYNC_SNAPSHOT_AFTER_EVENTS } from '../fixtures/dashboard.ts';
 import { EXPECTED_LISTENER_CAUSES, EXPECTED_LISTENER_FAILURES, EXPECTED_NEWEST_SYNC, EXPECTED_SINGLE_PENDING, EXPECTED_STATE_AFTER_EVENTS, FAKE_LISTENER_CAUSE_INPUTS,
-  FAKE_LISTENER_FAILURE, FAKE_PENDING_B_CREATED, FAKE_UNKNOWN_EVENT } from '../fixtures/dashboard-events-data.ts';
+  FAKE_LISTENER_FAILURE, FAKE_PENDING_B_CREATED, FAKE_SYNC_SNAPSHOT_ACTION, FAKE_UNKNOWN_EVENT, syncSnapshotAction } from '../fixtures/dashboard-events-data.ts';
 
 /** 所有排列（到達順序）。 */
 function permutations<T>(items: readonly T[]): T[][] {
@@ -68,7 +68,7 @@ describe('dashboard state in the renderer', () => {
   });
 
   it('uses the snapshot read when the window opens when no sync event came before it', () => {
-    const state = reduceDashboardEvent(INITIAL_DASHBOARD_EVENT_STATE, { type: 'syncSnapshot', snapshot: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS });
+    const state = reduceDashboardEvent(INITIAL_DASHBOARD_EVENT_STATE, FAKE_SYNC_SNAPSHOT_ACTION);
     expect(state).toEqual({ ...INITIAL_DASHBOARD_EVENT_STATE, sync: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS });
   });
 
@@ -77,7 +77,7 @@ describe('dashboard state in the renderer', () => {
     const olderSnapshot = [FAKE_OLD_POLL, FAKE_OLD_STATUS, FAKE_NEW_PROGRESS].reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT);
     const newerSnapshot = [FAKE_NEW_POLL, FAKE_NEW_STATUS, FAKE_OLD_PROGRESS].reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT);
     const actions: DashboardAction[] = [FAKE_OLD_POLL, FAKE_NEW_POLL, FAKE_OLD_STATUS, FAKE_NEW_STATUS, FAKE_OLD_PROGRESS, FAKE_NEW_PROGRESS,
-      { type: 'syncSnapshot', snapshot: olderSnapshot }, { type: 'syncSnapshot', snapshot: newerSnapshot }];
+      syncSnapshotAction(olderSnapshot), syncSnapshotAction(newerSnapshot)];
     const results = new Set(permutations(actions).map((order) => JSON.stringify(order.reduce(reduceDashboardEvent, INITIAL_DASHBOARD_EVENT_STATE).sync)));
     expect([...results].map((value) => JSON.parse(value) as unknown)).toEqual([EXPECTED_NEWEST_SYNC]);
   });

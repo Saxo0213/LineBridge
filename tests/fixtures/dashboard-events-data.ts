@@ -41,6 +41,12 @@ export const EXPECTED_NEWEST_SYNC: DashboardSyncSnapshot = {
   versions: { status: 13, lastPollAt: 11, progress: 15 },
 };
 
+/** 視窗打開時讀到的同步快照，交給 renderer 的 action。 */
+export function syncSnapshotAction(snapshot: DashboardSyncSnapshot) {
+  return { type: 'syncSnapshot', snapshot } as const;
+}
+export const FAKE_SYNC_SNAPSHOT_ACTION = syncSnapshotAction(FAKE_SYNC_SNAPSHOT_AFTER_EVENTS);
+
 /** 同一筆待確認送出建立兩次的事件。 */
 export const FAKE_PENDING_B_CREATED: DashboardEvent = { type: 'pendingSendCreated', ...FAKE_PENDING_B };
 /** 建立兩次之後只留一張卡片。 */

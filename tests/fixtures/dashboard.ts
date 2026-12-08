@@ -117,6 +117,8 @@ export const FAKE_PROGRESS_PERCENT_CASES: [DashboardSyncProgress, number | null]
 
 /** T4.5：approval broker 的假 id（crypto.randomUUID 的形狀）。 */
 export const FAKE_PENDING_IDS = ['00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b'] as const;
+/** 假 id 用完之後 newId 回傳的值（測試不應該用到）。 */
+export const FAKE_PENDING_ID_FALLBACK = 'unexpected';
 
 /** T4.5：固定的現在時刻與等待上限（F5：600 秒）。 */
 export const FAKE_PENDING_NOW = 1_765_000_000_000;

@@ -5,14 +5,14 @@ import { createDashboardIpcHandlers, type DashboardStore } from '../../src/main/
 import { DashboardIpcError, unwrapDashboardResult } from '../../src/renderer/api.ts';
 import { chatKey, replaceChat, totalUnread } from '../../src/renderer/components/dashboard-model.ts';
 import type { DashboardChat } from '../../src/shared/ipc-contract.ts';
-import { dashboardDeps, FAKE_DASHBOARD_CHATS, FAKE_PENDING_A, openDashboardFixture } from '../fixtures/dashboard.ts';
+import { dashboardDeps, FAKE_DASHBOARD_CHATS, openDashboardFixture } from '../fixtures/dashboard.ts';
 import {
-  EXPECTED_APPLIED_CHAT, EXPECTED_APPLIED_LEVEL, EXPECTED_CHAT_NOT_FOUND_RESULT, EXPECTED_EMPTY_LIST_RESULT, EXPECTED_HIDDEN_LEVEL,
+  EXPECTED_APPLIED_LEVEL, EXPECTED_APPLIED_RESULT, EXPECTED_PENDING_LIST_RESULT, expectedInvalidInputResult, FAKE_BROKER_PENDING_LIST, EXPECTED_CHAT_NOT_FOUND_RESULT, EXPECTED_EMPTY_LIST_RESULT, EXPECTED_HIDDEN_LEVEL,
   EXPECTED_IPC_CHAT_SUMMARY, EXPECTED_OK_VALUE, EXPECTED_PERMISSION_CHANGED_RESULT, EXPECTED_PREVIEW_RESULT, EXPECTED_REPOSITORY_CHATS,
   EXPECTED_THROWN_CODE_AND_CAUSE, EXPECTED_TOTAL_UNREAD, EXPECTED_UNAVAILABLE_RESULT, EXPECTED_WRITE_FAILED_RESULT, FAKE_APPLY_INPUT,
   FAKE_GROUP_TARGET, FAKE_HIDDEN_TARGET, FAKE_INVALID_PERMISSION_INPUTS, FAKE_KEY_DIRECT, FAKE_KEY_GROUP, FAKE_MISMATCHED_TARGET,
   FAKE_MISSING_APPLY_INPUT, FAKE_MISSING_PREVIEW_LEVEL, FAKE_OK_RESULT, FAKE_PREVIEW_INPUT, FAKE_REPLACED_LEVEL, FAKE_SET_LEVEL_ERROR,
-  FAKE_STALE_APPLY_INPUT, INVALID_INPUT_CODE,
+  FAKE_STALE_APPLY_INPUT,
 } from '../fixtures/dashboard-chats-data.ts';
 
 let db: DatabaseSync | null = null;
@@ -48,9 +48,9 @@ describe('createDashboardIpcHandlers', () => {
   });
 
   it('returns an empty list without a DB, and the broker pending list as given', () => {
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [FAKE_PENDING_A]));
+    const handlers = createDashboardIpcHandlers(dashboardDeps(null, FAKE_BROKER_PENDING_LIST));
     expect(handlers.listChats()).toEqual(EXPECTED_EMPTY_LIST_RESULT);
-    expect(handlers.listPending()).toEqual({ ok: true, value: [FAKE_PENDING_A] });
+    expect(handlers.listPending()).toEqual(EXPECTED_PENDING_LIST_RESULT);
   });
 
   it('previews a change without writing', () => {
@@ -63,7 +63,7 @@ describe('createDashboardIpcHandlers', () => {
   it('applies a confirmed change and returns the updated row', () => {
     const { repo, store } = setup();
     const handlers = createDashboardIpcHandlers(dashboardDeps(store));
-    expect(handlers.applyPermission(FAKE_APPLY_INPUT)).toEqual({ ok: true, value: EXPECTED_APPLIED_CHAT });
+    expect(handlers.applyPermission(FAKE_APPLY_INPUT)).toEqual(EXPECTED_APPLIED_RESULT);
     expect(repo.getChat(FAKE_GROUP_TARGET.chatType, FAKE_GROUP_TARGET.chatId)?.level).toBe(EXPECTED_APPLIED_LEVEL);
   });
 
@@ -78,7 +78,7 @@ describe('createDashboardIpcHandlers', () => {
     const { store } = setup();
     const handlers = createDashboardIpcHandlers(dashboardDeps(store));
     const result = kind === 'preview' ? handlers.previewPermission(input) : handlers.applyPermission(input);
-    expect(result).toEqual({ ok: false, code: INVALID_INPUT_CODE, cause });
+    expect(result).toEqual(expectedInvalidInputResult(cause));
   });
 
   it('reports a missing chat, a missing DB and a failed write by code', () => {

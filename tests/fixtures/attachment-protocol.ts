@@ -114,3 +114,5 @@ export const FAKE_UNAVAILABLE = { ok: false, code: 'viewer_attachment_unavailabl
 export const FAKE_OPEN_FAILED = { ok: false, code: 'viewer_open_failed', cause: null } as const;
 export const FAKE_RESOLVE_FAILED = { ok: false, code: 'viewer_read_failed', cause: 'ERR_SQLITE_ERROR' } as const;
 export const FAKE_SQLITE_ERROR_CODE = 'ERR_SQLITE_ERROR';
+/** 測試裡把不是圖片的附件改成這個狀態（綁成 SQL 參數）。 */
+export const FAKE_READY_STATUS = 'ready';

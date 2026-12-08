@@ -94,6 +94,9 @@ export const EXPECTED_GROUP_PAGE = { returned: 6, limit: DEFAULT_LIMIT, hasMore:
 export const DIRECT_BY_TARGET_ARGS = { target: 'Fake Buddy' };
 export const DIRECT_MESSAGE_IDS_NEWEST_FIRST = ['m-d2', 'm-d1'];
 export const RECALLED_TEXT_CASE = { args: { chatId: FAKE_GROUP_CHAT, text: 'RECALLED' }, expectedIds: ['m-g3'] };
+/** 收回的群組訊息與來源刪除的 1:1 訊息的 id（預期內容在 EXPECTED_MESSAGES）。 */
+export const RECALLED_GROUP_MESSAGE_ID = 'm-g3';
+export const SOURCE_DELETED_DIRECT_MESSAGE_ID = 'm-d2';
 
 /** 分頁：第一頁 4 筆、第二頁剩 2 筆。 */
 export const PAGING_CASE = {
@@ -135,6 +138,8 @@ export const BY_TIME_CASE = {
 
 /** 逐頁讀取的上限輪數（比訊息數多，避免無窮迴圈）。 */
 export const MAX_PAGE_ROUNDS = 20;
+/** 逐頁讀取時每頁 1 筆的參數（cursor 由測試補上）。 */
+export const BY_TIME_ONE_PER_PAGE_ARGS = { from: FROM_TAIWAN_DAY, limit: 1 };
 
 // ── list_active_chats ──
 
@@ -181,6 +186,14 @@ export const EXPECTED_INTEGRITY_FAILED_ATTACHMENT = {
   attachmentId: ATT_READY, name: 'fake-image.png', kind: 'image', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length,
   status: 'ready', available: false, relativePath: null, absolutePath: null, reason: 'read_attachment_integrity_failed',
 };
+
+/** DB 記錄的大小：和檔案相同，以及比檔案多 1 byte（內容正確但大小不符）與其預期輸出。 */
+export const FAKE_STORED_SIZE_BYTES = FAKE_FILE_BYTES.length;
+export const FAKE_MISMATCHED_SIZE_BYTES = FAKE_FILE_BYTES.length + 1;
+export const EXPECTED_SIZE_MISMATCH_ATTACHMENT = { ...EXPECTED_INTEGRITY_FAILED_ATTACHMENT, sizeBytes: FAKE_MISMATCHED_SIZE_BYTES };
+
+/** 只放行這一種聊天室的判斷式（工具的結果完全跟著判斷式走）。 */
+export const VISIBLE_ONLY_CHAT_TYPE = 'direct';
 
 /** 附加在檔案尾端、讓檔案比記錄長的假位元組。 */
 export const FAKE_EXTRA_BYTES = Buffer.from('x');

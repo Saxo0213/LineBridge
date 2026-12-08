@@ -3,6 +3,8 @@ import { FAKE_DIRECT } from './permissions.ts';
 
 /** 假的佇列設定：間隔 1–5 秒，失敗後略過同一批的其餘項目。 */
 export const FAKE_QUEUE_CONFIG = { minIntervalMs: 1000, maxIntervalMs: 5000, skipAfterFailure: true };
+/** 同樣的間隔，但失敗後不略過（skipAfterFailure 關閉）。 */
+export const FAKE_NO_SKIP_QUEUE_CONFIG = { ...FAKE_QUEUE_CONFIG, skipAfterFailure: false };
 /** 間隔範圍顛倒的設定與預期錯誤。 */
 export const FAKE_REVERSED_MIN_INTERVAL_MS = 6000;
 export const EXPECTED_INVALID_CONFIG_ERROR = 'send_queue_invalid_config';
@@ -59,6 +61,11 @@ export function expectedQueuedThenSentRows(requestedAt: number) {
   return [{ ...item, state: 'sent' }, { ...item, state: 'queued' }];
 }
 export const FAKE_LIST_LIMIT = 10;
+/** 同一項先後寫入的兩個狀態。 */
+export const FAKE_QUEUED_STATE = { state: 'queued' } as const;
+export const FAKE_SENT_STATE = { state: 'sent' } as const;
+/** 假的 append：固定回傳 id 1。 */
+export const FAKE_APPENDED_ID = 1;
 
 /** [上次的時間, 目前時間, 預期的下一個時間]。 */
 export const FAKE_NEXT_INCREASING_CASES = [

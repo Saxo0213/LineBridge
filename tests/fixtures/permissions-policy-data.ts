@@ -1,6 +1,7 @@
 // permissions-policy 測試的假資料：權限判斷表、IPC 權限變更的輸入、假 JSON-RPC 呼叫與預期回應。不含任何真實使用者資料。
-import type { PermissionAction, PermissionDecision, PermissionLevel } from '../../src/main/permissions/index.ts';
-import { FAKE_DIRECT, FAKE_GROUP, FAKE_ROOM } from './permissions.ts';
+import type { ChatTarget, PermissionAction, PermissionDecision, PermissionLevel } from '../../src/main/permissions/index.ts';
+import { FAKE_COMMUNITY, FAKE_DIRECT, FAKE_GROUP, FAKE_READ_TOOL, FAKE_ROOM, FAKE_SEND_TOOL, FAKE_THREAD,
+  FAKE_UNMAPPED_TOOL } from './permissions.ts';
 
 const ALLOW = { outcome: 'allow' } as const;
 const deny = <C extends string>(code: C) => ({ outcome: 'deny', code }) as const;
@@ -28,17 +29,30 @@ export const LEVEL_TABLE: Array<[PermissionLevel, PermissionAction, PermissionDe
   ['auto', 'send', ALLOW],
 ];
 
+/** 停送開關沒打開（decide 的預設值）。 */
+export const FAKE_SEND_NOT_STOPPED = false;
+
+/** 沒設定過的聊天室（unsetLevel）和 read 等級對同一個動作的判斷相同。 */
+export const UNSET_EQUALS_READ_CASE = { unsetLevel: null, readLevel: 'read', action: 'send' } as const;
+
 /** 全域停送開關打開時。 */
 export const SEND_STOPPED_CASE = {
   levels: ['read', 'confirm', 'auto'] as PermissionLevel[],
+  stopped: true,
+  sendAction: 'send' as PermissionAction,
+  readAction: 'read' as PermissionAction,
   expectedSend: deny('permission_send_stopped'),
   expectedRead: ALLOW,
 };
 
 /** 不能送出的聊天室類型。 */
 export const UNSENDABLE_CHAT_TYPE_CASE = {
-  expectedSend: deny('permission_chat_type_not_sendable'),
-  expectedRead: ALLOW,
+  /** [等級, 動作, 聊天室類型, 預期結果]：community、thread 即使是 auto 也不能送出，但可以讀取。 */
+  calls: [
+    ['auto', 'send', FAKE_COMMUNITY.chatType, deny('permission_chat_type_not_sendable')],
+    ['confirm', 'send', FAKE_THREAD.chatType, deny('permission_chat_type_not_sendable')],
+    ['auto', 'read', FAKE_THREAD.chatType, ALLOW],
+  ] as Array<[PermissionLevel, PermissionAction, ChatTarget['chatType'], PermissionDecision]>,
   emptyPolicyInput: { level: 'auto', action: 'send', chatType: 'community', sendStopped: false } as const,
   emptyPolicy: { unsendableChatTypes: [] },
   expectedWithEmptyPolicy: ALLOW,
@@ -101,6 +115,17 @@ export const SEND_CALL_WITHOUT_ARGS = { toolName: 'fake_send', arguments: {} };
 /** guard.check 的預期結果。 */
 export const GUARD_ALLOWED = { allowed: true };
 export const guardDenied = (code: string) => ({ allowed: false, code });
+
+/** dispatcher 測試呼叫的假工具名稱。 */
+export const TOOL_NAMES = {
+  read: FAKE_READ_TOOL.definition.name,
+  send: FAKE_SEND_TOOL.definition.name,
+  unmapped: FAKE_UNMAPPED_TOOL.definition.name,
+} as const;
+
+/** 測試中寫入的權限等級與停送開關值。 */
+export const LEVELS = { hidden: 'hidden', read: 'read', confirm: 'confirm', auto: 'auto' } as const satisfies Record<string, PermissionLevel>;
+export const FAKE_SEND_STOPPED_ON = true;
 
 /** 預期的權限錯誤代碼。 */
 export const PERMISSION_CODES = {

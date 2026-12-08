@@ -31,6 +31,7 @@ import {
   FINDER_AMBIGUOUS_INDEXES,
   FINDER_AMBIGUOUS_TABLE,
   FINDER_CONFIG,
+  MISSING_TABLE_RESPONSE,
   FINDER_FAILURE_CASES,
   FINDER_OPEN_EXPECTED,
   FINDER_OPEN_TABLE,
@@ -58,7 +59,7 @@ function tableClient(table: WindowTable): UiaClient {
   return {
     request(command, params) {
       const entry = table[command];
-      return Promise.resolve(entry === undefined ? { ok: false, code: 'uia_test_missing' } : typeof entry === 'function' ? entry(params) : entry);
+      return Promise.resolve(entry === undefined ? MISSING_TABLE_RESPONSE : typeof entry === 'function' ? entry(params) : entry);
     },
   };
 }

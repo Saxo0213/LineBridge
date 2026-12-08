@@ -56,7 +56,11 @@ export const FAKE_REPO_ENTRY = { id: 'p1', chatType: 'direct', chatId: 'c1', ite
 export const FAKE_REPO_APPROVED_AT = 2;
 export const FAKE_REPO_REJECTED_AT = 3;
 export const FAKE_REPO_INVALID_AT = 4;
-export const FAKE_REPO_APPROVED_ROW = { ...FAKE_REPO_ENTRY, state: 'approved', decidedAt: FAKE_REPO_APPROVED_AT };
+/** PendingSendRepository.decide 的決定輸入：核准、拒絕，以及不合法的 pending。 */
+export const FAKE_REPO_APPROVED_STATE = 'approved' as const;
+export const FAKE_REPO_REJECTED_STATE = 'rejected' as const;
+export const FAKE_REPO_INVALID_STATE = 'pending';
+export const FAKE_REPO_APPROVED_ROW = { ...FAKE_REPO_ENTRY, state: FAKE_REPO_APPROVED_STATE, decidedAt: FAKE_REPO_APPROVED_AT };
 export const FAKE_REPO_INVALID_STATE_ERROR = 'pending_send_invalid_state';
 /** items_json 不是 JSON 的列（寫入要被拒絕）。 */
 export const FAKE_REPO_BAD_JSON_ENTRY = { id: 'p2', chatType: 'direct', chatId: 'c1', itemsJson: 'not json', requestedAt: 1 } as const;

@@ -5,6 +5,8 @@ import { FAKE_CONTENT_FORMAT, FAKE_DATE_LABEL, LINE_UIA_EXE, localIso, MEASURED_
 /** 回應表的一格：固定回應，或依參數決定回應。 */
 export type WindowTableEntry = UiaResponse | ((params: Record<string, unknown>) => UiaResponse);
 export type WindowTable = Record<string, WindowTableEntry>;
+/** 回應表沒有這個指令時的假回應。 */
+export const MISSING_TABLE_RESPONSE: UiaResponse = { ok: false, code: 'uia_test_missing' };
 
 export const WINDOW_NAME = 'Fake Person A';
 export const FINDER_CONFIG = { openTimeoutMs: 3000, pollMs: 250, verifyItemCount: 30, format: FAKE_CONTENT_FORMAT };

@@ -1,11 +1,16 @@
 // bridge-supervisor 測試的假資料：假的失敗代碼分類、退避參數、啟動結果、進度事件與預期的狀態。不含任何真實使用者資料。
 import type { SyncClassification } from '../../src/main/bridge/supervisor.ts';
+import type { OfficialSyncStart } from '../../src/main/bridge/sync-start.ts';
 
 export const FAKE_SYNC_CLASSIFICATION: SyncClassification = {
   schemaChangedDetails: new Set(['source_schema_unsupported', 'snapshot_database_header_invalid', 'mid_or_schema_mismatch']),
   lineNotRunningDetails: new Set(['process_missing']),
 };
 export const FAKE_EMPTY_CLASSIFICATION: SyncClassification = { schemaChangedDetails: new Set(), lineNotRunningDetails: new Set() };
+
+/** SyncSupervisor 替身：start 的成功結果，以及 busy 的回傳值（沒有進行中的工作）。 */
+export const FAKE_START_OK: OfficialSyncStart = { ok: true };
+export const FAKE_SUPERVISOR_BUSY = false;
 
 /** 退避：起始值、上限、次數與預期的間隔序列。 */
 export const FAKE_RETRY_BACKOFF = { initialMs: 30_000, maxMs: 600_000, steps: 7,

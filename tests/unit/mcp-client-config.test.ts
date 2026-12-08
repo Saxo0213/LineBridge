@@ -9,8 +9,9 @@ import { CLIENT_CONFIG_BACKUP_SUFFIX, McpLocalClients, resolveStdioBridgePath, t
 import { FAKE_BRIDGE_PATH, FAKE_CLAUDE_CONFIG, FAKE_CLAUDE_INVALID, FAKE_CODEX_CONFIG, FAKE_CODEX_CONFIG_UNMANAGED, FAKE_NODE_COMMAND,
   FAKE_PORT } from '../fixtures/client-config.ts';
 import {
-  CONFLICT_CODE, EXPECTED_CHANGED_SINCE_PREVIEW_RESULT, EXPECTED_CLAUDE_PLAN, EXPECTED_CODEX_BLOCK, EXPECTED_CODEX_PLAN, EXPECTED_CONFLICT_RESULT,
-  EXPECTED_INVALID_RESULT, EXPECTED_MERGED_CLAUDE_CONFIG, EXPECTED_NEW_FILE_PLAN, EXPECTED_NOT_INSTALLED_RESULT, EXPECTED_PLAN_MISMATCH_RESULT,
+  CLAUDE_CLIENT, CODEX_CLIENT, CONFLICT_CODE, EXPECTED_CHANGED_SINCE_PREVIEW_RESULT, EXPECTED_CLAUDE_APPLY_OK, EXPECTED_CLAUDE_PLAN,
+  EXPECTED_CODEX_APPLY_OK, EXPECTED_CODEX_PLAN, EXPECTED_CONFLICT_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_MERGED_CLAUDE_CONFIG,
+  EXPECTED_MERGED_CODEX_CONFIG, EXPECTED_NEW_CODEX_CONFIG, EXPECTED_NEW_FILE_PLAN, EXPECTED_NO_BACKUP, EXPECTED_NOT_INSTALLED_RESULT, EXPECTED_PLAN_MISMATCH_RESULT,
   EXPECTED_PORT_CHANGED_RESULT, EXPECTED_READ_FAILED_RESULT, EXPECTED_REPLACE_ACTION, EXPECTED_SERVER_NOT_RUNNING_RESULT, FAKE_ABSENT_CLAUDE_FILE_NAME,
   FAKE_ABSENT_CODEX_FILE_NAME, FAKE_ABSENT_DIR_NAME, FAKE_ALTERED_SERVER_NAME, FAKE_BRIDGE_PATH_CASES, FAKE_CHANGED_PORT, FAKE_CLAUDE_ENTRY,
   FAKE_CLAUDE_FILE_NAME, FAKE_CLAUDE_THEME_AFTER, FAKE_CLAUDE_THEME_BEFORE, FAKE_CODEX_DIR_NAME, FAKE_CODEX_FILE_NAME, FAKE_ELSEWHERE_FILE_NAME,
@@ -56,12 +57,12 @@ async function preview(clients: McpLocalClients, client: 'claude' | 'codex'): Pr
 
 describe('merge functions', () => {
   it('appends the managed Codex block and keeps the rest of the file', () => {
-    expect(addCodexManagedBlock(FAKE_CODEX_CONFIG, FAKE_PORT)).toBe(`${FAKE_CODEX_CONFIG}\n${EXPECTED_CODEX_BLOCK}\n`);
+    expect(addCodexManagedBlock(FAKE_CODEX_CONFIG, FAKE_PORT)).toBe(EXPECTED_MERGED_CODEX_CONFIG);
   });
 
   it('replaces an existing managed Codex block with the new port', () => {
     const old = addCodexManagedBlock(FAKE_CODEX_CONFIG, FAKE_OLD_PORT);
-    expect(addCodexManagedBlock(old, FAKE_PORT)).toBe(`${FAKE_CODEX_CONFIG}\n${EXPECTED_CODEX_BLOCK}\n`);
+    expect(addCodexManagedBlock(old, FAKE_PORT)).toBe(EXPECTED_MERGED_CODEX_CONFIG);
   });
 
   it('refuses a linebridge table outside the managed block', () => {
@@ -81,8 +82,8 @@ describe('previewConnect', () => {
   it('returns the plan and writes, creates or backs up nothing', async () => {
     const s = await setup({ claude: FAKE_CLAUDE_CONFIG, codex: FAKE_CODEX_CONFIG });
     const before = await snapshot(s.root);
-    const claude = await preview(s.clients, 'claude');
-    const codex = await preview(s.clients, 'codex');
+    const claude = await preview(s.clients, CLAUDE_CLIENT);
+    const codex = await preview(s.clients, CODEX_CLIENT);
     expect(await snapshot(s.root)).toEqual(before);
     expect(claude).toMatchObject({ ...EXPECTED_CLAUDE_PLAN, filePath: s.claudePath, backupPath: `${s.claudePath}${CLIENT_CONFIG_BACKUP_SUFFIX}` });
     expect(codex).toMatchObject({ ...EXPECTED_CODEX_PLAN, filePath: s.codexPath, backupPath: `${s.codexPath}${CLIENT_CONFIG_BACKUP_SUFFIX}` });
@@ -90,60 +91,60 @@ describe('previewConnect', () => {
 
   it('plans no backup when the config file does not exist yet, and creates nothing', async () => {
     const s = await setup();
-    const plan = await preview(s.clients, 'claude');
+    const plan = await preview(s.clients, CLAUDE_CLIENT);
     expect(plan).toMatchObject(EXPECTED_NEW_FILE_PLAN);
     expect(await snapshot(s.root)).toEqual({});
   });
 
   it('returns codes for conflict, invalid JSON, a missing client folder and a stopped server', async () => {
     const s = await setup({ claude: FAKE_CLAUDE_INVALID, codex: FAKE_CODEX_CONFIG_UNMANAGED });
-    expect(await s.clients.previewConnect('codex')).toEqual(EXPECTED_CONFLICT_RESULT);
-    expect(await s.clients.previewConnect('claude')).toEqual(EXPECTED_INVALID_RESULT);
+    expect(await s.clients.previewConnect(CODEX_CLIENT)).toEqual(EXPECTED_CONFLICT_RESULT);
+    expect(await s.clients.previewConnect(CLAUDE_CLIENT)).toEqual(EXPECTED_INVALID_RESULT);
     s.port.value = null;
     await writeFile(s.claudePath, FAKE_CLAUDE_CONFIG, 'utf8');
-    expect(await s.clients.previewConnect('claude')).toEqual(EXPECTED_SERVER_NOT_RUNNING_RESULT);
+    expect(await s.clients.previewConnect(CLAUDE_CLIENT)).toEqual(EXPECTED_SERVER_NOT_RUNNING_RESULT);
     const missing = new McpLocalClients({ claudeConfigPath: join(s.root, FAKE_ABSENT_DIR_NAME, FAKE_ABSENT_CLAUDE_FILE_NAME),
       codexConfigPath: join(s.root, FAKE_ABSENT_DIR_NAME, FAKE_ABSENT_CODEX_FILE_NAME),
       nodeCommand: FAKE_NODE_COMMAND, bridgePath: FAKE_BRIDGE_PATH, getPort: () => FAKE_PORT });
-    expect(await missing.previewConnect('codex')).toEqual(EXPECTED_NOT_INSTALLED_RESULT);
+    expect(await missing.previewConnect(CODEX_CLIENT)).toEqual(EXPECTED_NOT_INSTALLED_RESULT);
   });
 
   it('keeps the lower error code when the config path cannot be read', async () => {
     const s = await setup({ codex: FAKE_CODEX_CONFIG });
     // 設定檔路徑是資料夾：讀取失敗，下層代碼 EISDIR 要保留在 cause。
     await mkdir(s.claudePath);
-    expect(await s.clients.previewConnect('claude')).toEqual(EXPECTED_READ_FAILED_RESULT);
+    expect(await s.clients.previewConnect(CLAUDE_CLIENT)).toEqual(EXPECTED_READ_FAILED_RESULT);
   });
 });
 
 describe('applyConnect', () => {
   it('writes the merged Claude and Codex configs and backs up the originals', async () => {
     const s = await setup({ claude: FAKE_CLAUDE_CONFIG, codex: FAKE_CODEX_CONFIG });
-    const claude = await preview(s.clients, 'claude');
-    const codex = await preview(s.clients, 'codex');
-    expect(await s.clients.applyConnect(claude)).toEqual({ ok: true, client: 'claude', filePath: s.claudePath, backupPath: claude.backupPath });
-    expect(await s.clients.applyConnect(codex)).toEqual({ ok: true, client: 'codex', filePath: s.codexPath, backupPath: codex.backupPath });
+    const claude = await preview(s.clients, CLAUDE_CLIENT);
+    const codex = await preview(s.clients, CODEX_CLIENT);
+    expect(await s.clients.applyConnect(claude)).toEqual({ ...EXPECTED_CLAUDE_APPLY_OK, filePath: s.claudePath, backupPath: claude.backupPath });
+    expect(await s.clients.applyConnect(codex)).toEqual({ ...EXPECTED_CODEX_APPLY_OK, filePath: s.codexPath, backupPath: codex.backupPath });
     expect(JSON.parse(await readFile(s.claudePath, 'utf8'))).toEqual(EXPECTED_MERGED_CLAUDE_CONFIG);
-    expect(await readFile(s.codexPath, 'utf8')).toBe(`${FAKE_CODEX_CONFIG}\n${EXPECTED_CODEX_BLOCK}\n`);
+    expect(await readFile(s.codexPath, 'utf8')).toBe(EXPECTED_MERGED_CODEX_CONFIG);
     expect(await readFile(`${s.claudePath}${CLIENT_CONFIG_BACKUP_SUFFIX}`, 'utf8')).toBe(FAKE_CLAUDE_CONFIG);
     expect(await readFile(`${s.codexPath}${CLIENT_CONFIG_BACKUP_SUFFIX}`, 'utf8')).toBe(FAKE_CODEX_CONFIG);
   });
 
   it('creates a missing config file without a backup', async () => {
     const s = await setup();
-    const plan = await preview(s.clients, 'codex');
-    expect(await s.clients.applyConnect(plan)).toEqual({ ok: true, client: 'codex', filePath: s.codexPath, backupPath: null });
-    expect(await snapshot(s.root)).toEqual({ [s.codexPath.slice(s.root.length)]: `${EXPECTED_CODEX_BLOCK}\n` });
+    const plan = await preview(s.clients, CODEX_CLIENT);
+    expect(await s.clients.applyConnect(plan)).toEqual({ ...EXPECTED_CODEX_APPLY_OK, filePath: s.codexPath, ...EXPECTED_NO_BACKUP });
+    expect(await snapshot(s.root)).toEqual({ [s.codexPath.slice(s.root.length)]: EXPECTED_NEW_CODEX_CONFIG });
   });
 
   it('marks a rewrite of its own entry as replace', async () => {
     const s = await setup({ codex: addCodexManagedBlock(FAKE_CODEX_CONFIG, FAKE_OLD_PORT) });
-    expect((await preview(s.clients, 'codex')).action).toBe(EXPECTED_REPLACE_ACTION);
+    expect((await preview(s.clients, CODEX_CLIENT)).action).toBe(EXPECTED_REPLACE_ACTION);
   });
 
   it('writes nothing when the file changed after the preview', async () => {
     const s = await setup({ claude: FAKE_CLAUDE_CONFIG });
-    const plan = await preview(s.clients, 'claude');
+    const plan = await preview(s.clients, CLAUDE_CLIENT);
     const changed = FAKE_CLAUDE_CONFIG.replace(FAKE_CLAUDE_THEME_BEFORE, FAKE_CLAUDE_THEME_AFTER);
     await writeFile(s.claudePath, changed, 'utf8');
     expect(await s.clients.applyConnect(plan)).toEqual(EXPECTED_CHANGED_SINCE_PREVIEW_RESULT);
@@ -153,7 +154,7 @@ describe('applyConnect', () => {
 
   it('writes nothing when a missing file was created after the preview', async () => {
     const s = await setup();
-    const plan = await preview(s.clients, 'codex');
+    const plan = await preview(s.clients, CODEX_CLIENT);
     await writeFile(s.codexPath, FAKE_CODEX_CONFIG, 'utf8');
     expect(await s.clients.applyConnect(plan)).toEqual(EXPECTED_CHANGED_SINCE_PREVIEW_RESULT);
     expect(await readFile(s.codexPath, 'utf8')).toBe(FAKE_CODEX_CONFIG);
@@ -162,7 +163,7 @@ describe('applyConnect', () => {
   it('writes nothing when the server port changed or the plan was altered', async () => {
     const s = await setup({ claude: FAKE_CLAUDE_CONFIG });
     const before = await snapshot(s.root);
-    const plan = await preview(s.clients, 'claude');
+    const plan = await preview(s.clients, CLAUDE_CLIENT);
     const altered: ClientConfigPlan = { ...plan, entry: { ...plan.entry, serverName: FAKE_ALTERED_SERVER_NAME } as ClientConfigPlan['entry'] };
     expect(await s.clients.applyConnect(altered)).toEqual(EXPECTED_PLAN_MISMATCH_RESULT);
     expect(await s.clients.applyConnect({ ...plan, filePath: join(s.root, FAKE_ELSEWHERE_FILE_NAME) })).toEqual(EXPECTED_PLAN_MISMATCH_RESULT);

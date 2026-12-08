@@ -9,17 +9,18 @@ import { createPermissionGuard, decidePermission, filterVisible, isVisible, pars
   type ChatTarget, type PermissionAction, type PermissionLevel, type PermissionStore } from '../../src/main/permissions/index.ts';
 import { SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
 import { FAKE_MCP_CONFIG, rpcToolsCall } from '../fixtures/mcp.ts';
-import { FAKE_COMMUNITY, FAKE_DIRECT, FAKE_GROUP, FAKE_GUARD_CONFIG, FAKE_READ_TOOL, FAKE_SEND_TOOL, FAKE_TARGET_ROWS,
-  FAKE_THREAD, FAKE_UNMAPPED_TOOL } from '../fixtures/permissions.ts';
+import { FAKE_DIRECT, FAKE_GROUP, FAKE_GUARD_CONFIG, FAKE_READ_TOOL, FAKE_SEND_TOOL, FAKE_TARGET_ROWS,
+  FAKE_UNMAPPED_TOOL } from '../fixtures/permissions.ts';
 import {
-  EXPECTED_FAKE_READ_RESULT, FILTER_VISIBLE_CASE, FIND_WINDOW_CALL, GUARD_ALLOWED, LEVEL_TABLE, LOOSE_RATE_LIMIT, OK_HTTP_STATUS,
-  PERMISSION_CHANGE_CASES, PERMISSION_CODES, READ_ARGS_WITHOUT_CHAT, SEND_ARGS_WITHOUT_CHAT, SEND_CALL_WITHOUT_ARGS, SEND_STOPPED_CASE,
-  TARGET_FROM_ARGUMENTS_CASES, UNSENDABLE_CHAT_TYPE_CASE, UNSET_LEVEL_CASES, VISIBILITY_CASE, deniedResponse, guardDenied,
+  EXPECTED_FAKE_READ_RESULT, FAKE_SEND_NOT_STOPPED, FAKE_SEND_STOPPED_ON, FILTER_VISIBLE_CASE, FIND_WINDOW_CALL, GUARD_ALLOWED, LEVEL_TABLE,
+  LEVELS, LOOSE_RATE_LIMIT, OK_HTTP_STATUS, PERMISSION_CHANGE_CASES, PERMISSION_CODES, READ_ARGS_WITHOUT_CHAT, SEND_ARGS_WITHOUT_CHAT,
+  SEND_CALL_WITHOUT_ARGS, SEND_STOPPED_CASE, TARGET_FROM_ARGUMENTS_CASES, TOOL_NAMES, UNSENDABLE_CHAT_TYPE_CASE, UNSET_EQUALS_READ_CASE,
+  UNSET_LEVEL_CASES, VISIBILITY_CASE, deniedResponse, guardDenied,
 } from '../fixtures/permissions-policy-data.ts';
 
 const POLICY = { unsendableChatTypes: FAKE_GUARD_CONFIG.unsendableChatTypes };
 
-function decide(level: PermissionLevel | null, action: PermissionAction, sendStopped = false, chatType = FAKE_GROUP.chatType) {
+function decide(level: PermissionLevel | null, action: PermissionAction, sendStopped = FAKE_SEND_NOT_STOPPED, chatType = FAKE_GROUP.chatType) {
   return decidePermission({ level, action, chatType, sendStopped }, POLICY);
 }
 
@@ -38,7 +39,8 @@ function setupStore() {
 describe('decidePermission (F5 權限等級)', () => {
   it('treats a chat that was never set as read', () => {
     for (const [action, expected] of UNSET_LEVEL_CASES) expect(decide(null, action)).toEqual(expected);
-    expect(decide(null, 'send')).toEqual(decide('read', 'send'));
+    const { unsetLevel, readLevel, action } = UNSET_EQUALS_READ_CASE;
+    expect(decide(unsetLevel, action)).toEqual(decide(readLevel, action));
   });
 
   it('follows the F5 level table', () => {
@@ -47,15 +49,15 @@ describe('decidePermission (F5 權限等級)', () => {
 
   it('denies every send while the global stop switch is on, but still allows reading', () => {
     for (const level of SEND_STOPPED_CASE.levels) {
-      expect(decide(level, 'send', true)).toEqual(SEND_STOPPED_CASE.expectedSend);
-      expect(decide(level, 'read', true)).toEqual(SEND_STOPPED_CASE.expectedRead);
+      expect(decide(level, SEND_STOPPED_CASE.sendAction, SEND_STOPPED_CASE.stopped)).toEqual(SEND_STOPPED_CASE.expectedSend);
+      expect(decide(level, SEND_STOPPED_CASE.readAction, SEND_STOPPED_CASE.stopped)).toEqual(SEND_STOPPED_CASE.expectedRead);
     }
   });
 
   it('denies sending to the configured chat types (community, thread) even at auto', () => {
-    expect(decide('auto', 'send', false, FAKE_COMMUNITY.chatType)).toEqual(UNSENDABLE_CHAT_TYPE_CASE.expectedSend);
-    expect(decide('confirm', 'send', false, FAKE_THREAD.chatType)).toEqual(UNSENDABLE_CHAT_TYPE_CASE.expectedSend);
-    expect(decide('auto', 'read', false, FAKE_THREAD.chatType)).toEqual(UNSENDABLE_CHAT_TYPE_CASE.expectedRead);
+    for (const [level, action, chatType, expected] of UNSENDABLE_CHAT_TYPE_CASE.calls) {
+      expect(decide(level, action, FAKE_SEND_NOT_STOPPED, chatType)).toEqual(expected);
+    }
     expect(decidePermission(UNSENDABLE_CHAT_TYPE_CASE.emptyPolicyInput, UNSENDABLE_CHAT_TYPE_CASE.emptyPolicy))
       .toEqual(UNSENDABLE_CHAT_TYPE_CASE.expectedWithEmptyPolicy);
   });
@@ -98,39 +100,39 @@ describe('createPermissionGuard with the dispatcher', () => {
 
   it('lets a read tool reach a new chat (default read)', async () => {
     const { dispatcher } = setupDispatcher();
-    const result = await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_read', FAKE_DIRECT));
+    const result = await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.read, FAKE_DIRECT));
     expect(result.httpStatus).toBe(OK_HTTP_STATUS);
     expect((result.body?.result as { structuredContent: unknown }).structuredContent).toEqual(EXPECTED_FAKE_READ_RESULT);
   });
 
   it('blocks a read tool for a hidden chat', async () => {
     const { dispatcher, permissions } = setupDispatcher();
-    permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, 'hidden');
-    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_read', FAKE_DIRECT))).toEqual(deniedResponse(PERMISSION_CODES.hidden));
+    permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, LEVELS.hidden);
+    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.read, FAKE_DIRECT))).toEqual(deniedResponse(PERMISSION_CODES.hidden));
   });
 
   it('allows a read call without a chat (results are filtered by filterVisible instead)', async () => {
     const { dispatcher } = setupDispatcher();
-    expect((await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_read', READ_ARGS_WITHOUT_CHAT))).httpStatus).toBe(OK_HTTP_STATUS);
+    expect((await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.read, READ_ARGS_WITHOUT_CHAT))).httpStatus).toBe(OK_HTTP_STATUS);
   });
 
   it('applies the send rules: read denied, confirm needs approval, auto allowed, stop switch, missing chat', async () => {
     const { dispatcher, permissions, settings } = setupDispatcher();
-    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_send', FAKE_GROUP))).toEqual(deniedResponse(PERMISSION_CODES.readOnly));
-    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'confirm');
-    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_send', FAKE_GROUP)))
+    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.send, FAKE_GROUP))).toEqual(deniedResponse(PERMISSION_CODES.readOnly));
+    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, LEVELS.confirm);
+    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.send, FAKE_GROUP)))
       .toEqual(deniedResponse(PERMISSION_CODES.approvalRequired));
-    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
-    expect((await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_send', FAKE_GROUP))).httpStatus).toBe(OK_HTTP_STATUS);
-    settings.setSendStopped(true);
-    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_send', FAKE_GROUP))).toEqual(deniedResponse(PERMISSION_CODES.sendStopped));
-    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_send', SEND_ARGS_WITHOUT_CHAT)))
+    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, LEVELS.auto);
+    expect((await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.send, FAKE_GROUP))).httpStatus).toBe(OK_HTTP_STATUS);
+    settings.setSendStopped(FAKE_SEND_STOPPED_ON);
+    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.send, FAKE_GROUP))).toEqual(deniedResponse(PERMISSION_CODES.sendStopped));
+    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.send, SEND_ARGS_WITHOUT_CHAT)))
       .toEqual(deniedResponse(PERMISSION_CODES.targetRequired));
   });
 
   it('denies a tool that has no action in the config', async () => {
     const { dispatcher } = setupDispatcher();
-    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_unmapped', FAKE_DIRECT)))
+    expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall(TOOL_NAMES.unmapped, FAKE_DIRECT)))
       .toEqual(deniedResponse(PERMISSION_CODES.toolNotMapped));
   });
 });
@@ -146,7 +148,7 @@ describe('createPermissionGuard with several resolved chats (T5.2 find_chat_wind
   it('allows find_window only when every same-name chat allows it', async () => {
     const { guard, permissions } = guardFor([FAKE_DIRECT, FAKE_GROUP]);
     expect(await guard.check(FIND_WINDOW_CALL, signal)).toEqual(GUARD_ALLOWED);
-    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'hidden');
+    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, LEVELS.hidden);
     expect(await guard.check(FIND_WINDOW_CALL, signal)).toEqual(guardDenied(PERMISSION_CODES.hidden));
   });
 
@@ -157,10 +159,10 @@ describe('createPermissionGuard with several resolved chats (T5.2 find_chat_wind
 
   it('returns the first deny before any approval, and approval when one chat is confirm', async () => {
     const { guard, permissions } = guardFor([FAKE_DIRECT, FAKE_GROUP]);
-    permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, 'confirm');
-    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, LEVELS.confirm);
+    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, LEVELS.auto);
     expect(await guard.check(SEND_CALL_WITHOUT_ARGS, signal)).toEqual(guardDenied(PERMISSION_CODES.approvalRequired));
-    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'read');
+    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, LEVELS.read);
     expect(await guard.check(SEND_CALL_WITHOUT_ARGS, signal)).toEqual(guardDenied(PERMISSION_CODES.readOnly));
   });
 });

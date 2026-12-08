@@ -7,6 +7,8 @@ export const FAKE_BRIDGE_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
 /** send_to_target 的長 timeout，與其他請求的預設 timeout。 */
 export const EXPECTED_SEND_TIMEOUT_MS = 610_000;
 export const EXPECTED_DEFAULT_TIMEOUT_MS = 10_000;
+/** 用長 timeout 的 send_to_target 呼叫。 */
+export const FAKE_SEND_TOOL_CALL = rpcToolsCall('send_to_target', {});
 /** 用預設 timeout 的工具名稱。 */
 export const FAKE_DEFAULT_TIMEOUT_TOOLS = ['list_targets', 'wait_for_admin_reply', 'codex_assist'];
 /** 不是 tools/call、但 params 帶 send_to_target 名稱的請求。 */

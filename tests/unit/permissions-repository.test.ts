@@ -9,7 +9,7 @@ import { FAKE_DIRECT, FAKE_GROUP } from '../fixtures/permissions.ts';
 import {
   EXPECTED_DEFAULT_LEVEL, EXPECTED_DIRECT_LEVEL, EXPECTED_GROUP_LEVEL, EXPECTED_INVALID_LEVEL_ERROR, EXPECTED_PERMISSION_ROWS,
   EXPECTED_SEND_STOPPED_OFF, EXPECTED_SEND_STOPPED_ON, FAKE_GARBAGE_SEND_STOPPED_INSERT, FAKE_INVALID_LEVEL, FAKE_INVALID_LEVEL_INSERT,
-  FAKE_LEVEL_WRITES, FAKE_OTHER_TYPE_SAME_ID, SELECT_SEND_STOPPED,
+  FAKE_LEVEL_WRITES, FAKE_OTHER_TYPE_SAME_ID, FAKE_SEND_STOPPED_OFF, FAKE_SEND_STOPPED_ON, SELECT_SEND_STOPPED,
 } from '../fixtures/permissions-repository-data.ts';
 
 function setup() {
@@ -53,10 +53,10 @@ describe('SettingsRepository send-stop switch', () => {
 
   it('round-trips on and off', () => {
     const { db, settings } = setup();
-    settings.setSendStopped(true);
+    settings.setSendStopped(FAKE_SEND_STOPPED_ON);
     expect(settings.isSendStopped()).toBe(true);
     expect(db.prepare(SELECT_SEND_STOPPED).get()).toEqual(EXPECTED_SEND_STOPPED_ON);
-    settings.setSendStopped(false);
+    settings.setSendStopped(FAKE_SEND_STOPPED_OFF);
     expect(settings.isSendStopped()).toBe(false);
     expect(db.prepare(SELECT_SEND_STOPPED).get()).toEqual(EXPECTED_SEND_STOPPED_OFF);
   });

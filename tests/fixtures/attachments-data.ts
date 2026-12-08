@@ -1,6 +1,7 @@
 // attachments 測試的假資料：附件 id、檔名、時間、路徑、狀態寫入的輸入與預期結果。不含任何真實使用者資料。
 import { createHash } from 'node:crypto';
-import { FAKE_ACCOUNT_MID, FAKE_PNG_BYTES } from './attachments.ts';
+import type { ExternalObservation } from '../../src/main/db/repositories/external-monitor.ts';
+import { FAKE_ACCOUNT_MID, FAKE_PNG_BYTES, fakeImageObservation } from './attachments.ts';
 import { FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, FAKE_SENDER, fakeMessageId } from './external-monitor.ts';
 
 export const HOUR_MS = 60 * 60 * 1000;
@@ -76,3 +77,49 @@ export const FAKE_NEW_ATTACHMENT_CASES: readonly { n: number; ageMs: number }[] 
 ];
 export const EXPECTED_NEW_ATTACHMENT_NUMBERS: readonly number[] = [1];
 export const EXPECTED_MESSAGE_KEPT = { n: 1n };
+
+/** 寫入批次的 generation。 */
+export const FAKE_GENERATION = 1;
+
+/** 測試用受管存放（testStore）：direct 的 chatType、沒有發言人時的預設發言人、存放逾時。 */
+export const DIRECT_CHAT_TYPE = 'direct';
+export const FAKE_UNKNOWN_SENDER = { id: 'unknown', displayName: null };
+export const FAKE_STORE_TIMEOUT_MS = 60_000;
+
+/** 路徑規則：direct 與 group 的附件識別資料。 */
+export const FAKE_DIRECT_IDENTITY = { ...FAKE_ATTACHMENT_IDENTITY, chatType: 'direct' as const };
+export const FAKE_GROUP_IDENTITY = { ...FAKE_ATTACHMENT_IDENTITY, chatId: FAKE_GROUP_CHAT, chatType: 'group' as const };
+
+/** 路徑段的 id 編碼：`id-` 加 UTF-8 hex（和 attachment-store 相同）。 */
+const hexSegment = (value: string): string => `id-${Buffer.from(value, 'utf8').toString('hex')}`;
+const sha256Hex = (value: string): string => createHash('sha256').update(value).digest('hex');
+
+/** direct：accounts/<帳號>/direct/<聊天室>/<年>/<月>/<訊息>/<附件 sha256>/<檔名>。 */
+export const EXPECTED_DIRECT_RELATIVE_PATH = ['accounts', hexSegment(FAKE_ACCOUNT_MID), 'direct', hexSegment(FAKE_DIRECT_CHAT),
+  ...FAKE_OCCURRED_YEAR_MONTH, hexSegment(fakeMessageId(1)), sha256Hex(FAKE_EXTERNAL_ATTACHMENT_ID), FAKE_PHOTO_NAME].join('/');
+/** group：前四段、第五段（發言人名稱加 id 雜湊前 12 碼）、第六段（本機時間加訊息 id）的格式。 */
+export const EXPECTED_GROUP_PREFIX_SEGMENTS = ['accounts', hexSegment(FAKE_ACCOUNT_MID), 'group', hexSegment(FAKE_GROUP_CHAT)];
+export const EXPECTED_GROUP_SENDER_SEGMENT = `${FAKE_SENDER_DISPLAY_NAME}-${sha256Hex(FAKE_SENDER).slice(0, 12)}`;
+export const EXPECTED_GROUP_TIME_SEGMENT_PATTERN = new RegExp(`^\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}_${hexSegment(fakeMessageId(1))}$`);
+
+/** 只有一則訊息的案例用的訊息編號，以及它的 queued 圖片 observation（沒有 _contentInfo）。 */
+export const FAKE_MESSAGE_NUMBER = 1;
+export const fakeQueuedImage = (occurredAt: number): ExternalObservation =>
+  fakeImageObservation({ n: FAKE_MESSAGE_NUMBER, contentInfo: null, occurredAt });
+/** 官方已存檔（_contentInfo.downloadedPath）的圖片 observation。 */
+export const fakeSavedImage = (downloadedPath: string, occurredAt: number): ExternalObservation =>
+  fakeImageObservation({ n: FAKE_MESSAGE_NUMBER, contentInfo: { downloadedPath }, occurredAt, name: FAKE_PHOTO_NAME });
+export const FAKE_MESSAGE_ID = fakeMessageId(FAKE_MESSAGE_NUMBER);
+
+/** sweep：FAKE_SWEEP_MESSAGE_NUMBERS 中應列入的（queued、failed、expired），以及第二頁 cursor 在預期清單中的位置。 */
+export const FAKE_SWEEP_CANDIDATE_NUMBERS = [1, 2, 3];
+export const FAKE_SWEEP_CURSOR_INDEX = 1;
+
+/** getAttachment 讀成 expired 時，表內的狀態。 */
+export const EXPECTED_STORED_STATUS_QUEUED = 'queued';
+
+/** 官方快取收集：受管目錄與快取目錄的資料夾名稱、collectFromOfficialCache 的結果代碼。 */
+export const FAKE_ATTACHMENTS_DIR_NAME = 'attachments';
+export const FAKE_CACHE_DIR_NAME = 'cache';
+export const EXPECTED_COLLECT_READY = 'LOCAL_CACHE_READY';
+export const EXPECTED_COLLECT_NOT_CACHED = 'LOCAL_CACHE_NOT_CACHED';
