@@ -42,6 +42,8 @@ export interface SameNameChat {
   /** LINE 清單上的群組標記（LineUia 的 isGroup）；聊天室類型無法對應時為 null，不用來排除。 */
   isGroup: boolean | null;
   preview: PreviewExpectation;
+  /** 這個聊天室最新的純文字訊息（新到舊）：開啟後比對時，和它們相同的 Name 不能當成目標的證據。 */
+  recent: readonly ExpectedMessage[];
 }
 
 /** 系統從 DB 取得的預期值（F3〈同名聊天室〉第 1 項）。 */
@@ -175,8 +177,13 @@ export function expectedMessageNames(message: ExpectedMessage, format: ChatConte
   return message.senderName ? [`${message.senderName}${sep}${message.text}${sep}${time}`] : [];
 }
 
-/** 開啟後的比對：目標聊天室至少一則純文字訊息的預期 Name 和訊息清單某一項完全相同。 */
-export function verifyMessages(names: readonly string[], recent: readonly ExpectedMessage[], format: ChatContentFormat): boolean {
+/**
+ * 開啟後的比對：目標聊天室至少一則純文字訊息的預期 Name 和訊息清單某一項完全相同，而且這個 Name 不是任何其他同名聊天室
+ * 也會出現的 Name（兩邊都有同一分鐘的相同訊息時，不能用它分辨開著的是哪一個）。
+ */
+export function verifyMessages(names: readonly string[], expectation: Pick<ChatContentExpectation, 'recent' | 'others'>,
+  format: ChatContentFormat): boolean {
   const shown = new Set(names);
-  return recent.some((message) => expectedMessageNames(message, format).some((name) => shown.has(name)));
+  const shared = new Set(expectation.others.flatMap((other) => other.recent.flatMap((message) => expectedMessageNames(message, format))));
+  return expectation.recent.some((message) => expectedMessageNames(message, format).some((name) => shown.has(name) && !shared.has(name)));
 }

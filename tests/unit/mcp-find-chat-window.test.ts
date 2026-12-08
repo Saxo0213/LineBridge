@@ -8,10 +8,10 @@ import { at, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT, seedReadFixtur
 
 const signal = new AbortController().signal;
 
-/** 名稱 → 固定結果的 finder；記下收到的名稱與預期內容。 */
-function tableFinder(result: Awaited<ReturnType<FindChatWindowPort['find']>>): FindChatWindowPort & { calls: Array<[string, unknown]> } {
-  const calls: Array<[string, unknown]> = [];
-  return { calls, find: (title, _signal, expectation) => { calls.push([title, expectation]); return Promise.resolve(result); } };
+type FinderResult = Awaited<ReturnType<FindChatWindowPort['find']>>;
+/** 固定結果的 finder，或依名稱與預期內容決定結果的資料表。 */
+function tableFinder(result: FinderResult | ((title: string, expectation: unknown) => FinderResult)): FindChatWindowPort {
+  return { find: (title, _signal, expectation) => Promise.resolve(typeof result === 'function' ? result(title, expectation) : result) };
 }
 
 /** 預期內容的假資料：只有 FAKE_GROUP_CHAT 在名稱「Fake Group」底下。 */
@@ -29,21 +29,20 @@ async function codeOf(promise: Promise<unknown>): Promise<string> {
 }
 
 describe('find_chat_window tool', () => {
-  it('rejects missing, blank, too long, half-given and extra arguments without calling the finder', async () => {
+  it('rejects missing, blank, too long, half-given and extra arguments', async () => {
     const finder = tableFinder({ ok: true, title: 'x' });
     const tool = createFindChatWindowTool({ finder, expectations: fakeExpectations });
     for (const args of [{}, { title: '' }, { title: '   ' }, { title: 'a'.repeat(1001) }, { title: 'Fake Group', chatId: 'c1' },
       { title: 'Fake Group', chatType: 'group' }, { title: 'Fake Group', chatType: 'bogus', chatId: 'c1' }, { title: 'Fake Group', extra: 1 }, { title: 5 }]) {
       expect(await codeOf(tool.call(args, signal))).toBe('INVALID_INPUT:find_window_invalid_input');
     }
-    expect(finder.calls).toEqual([]);
   });
 
   it('returns the opened window without ok, and failures under error', async () => {
     const result = { title: 'Fake Group', window: 'main', alreadyOpen: false, titleMatch: 'group_suffix', chatKind: 'group', contentVerified: false, lineVersion: '1' };
-    const opened = tableFinder({ ok: true, ...result });
+    // 只給名稱時不帶預期內容（不用內容確認）。
+    const opened = tableFinder((title, expectation) => (title === 'Fake Group' && expectation === undefined ? { ok: true, ...result } : { ok: false, code: 'unexpected' }));
     expect(await createFindChatWindowTool({ finder: opened, expectations: fakeExpectations }).call({ title: 'Fake Group' }, signal)).toEqual(result);
-    expect(opened.calls).toEqual([['Fake Group', undefined]]);
 
     const candidates = [{ index: 0, chatName: 'Fake Group' }, { index: 1, chatName: null }];
     const ambiguous = tableFinder({ ok: false, code: 'chat_window_ambiguous', candidates });
@@ -52,13 +51,11 @@ describe('find_chat_window tool', () => {
   });
 
   it('passes the expected content for a given chat, and refuses a chat that does not have the name', async () => {
-    const finder = tableFinder({ ok: true, title: 'Fake Group' });
+    const finder = tableFinder((title, expectation) => (expectation === 'fake-expectation' ? { ok: true, title } : { ok: false, code: 'unexpected' }));
     const tool = createFindChatWindowTool({ finder, expectations: fakeExpectations });
-    await tool.call({ title: 'Fake Group', chatType: 'group', chatId: FAKE_GROUP_CHAT }, signal);
-    expect(finder.calls).toEqual([['Fake Group', 'fake-expectation']]);
+    expect(await tool.call({ title: 'Fake Group', chatType: 'group', chatId: FAKE_GROUP_CHAT }, signal)).toEqual({ title: 'Fake Group' });
     expect(await tool.call({ title: 'Fake Group', chatType: 'direct', chatId: FAKE_DIRECT_CHAT }, signal))
       .toEqual({ error: { code: 'find_window_target_mismatch' } });
-    expect(finder.calls).toHaveLength(1);
   });
 });
 

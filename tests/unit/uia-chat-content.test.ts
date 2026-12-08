@@ -27,7 +27,7 @@ function expectation(targetText: string | null, others: PreviewExpectation[] = [
   return {
     target: targetText === null ? { kind: 'unknown' } : { kind: 'text', text: targetText, occurredAt: localIso(7, 26) },
     targetIsGroup,
-    others: others.map((preview) => ({ isGroup: otherIsGroup, preview })),
+    others: others.map((preview) => ({ isGroup: otherIsGroup, preview, recent: [] })),
     recent: [],
   };
 }
@@ -136,9 +136,17 @@ describe('expectedMessageNames and verifyMessages (after opening)', () => {
   });
 
   it('passes when at least one message matches exactly', () => {
-    expect(verifyMessages(['2026年12月8日', 'Fake Person A, fake hello, 上午 7:26'], [own, other], F)).toBe(true);
-    expect(verifyMessages(['fake, reply, 下午 1:05'], [own], F)).toBe(true);
-    expect(verifyMessages(['Fake Person A, fake hello, 上午 7:27', 'fake, reply, 下午 1:05, 已編輯'], [own, other], F)).toBe(false);
-    expect(verifyMessages([], [own], F)).toBe(false);
+    const only = (recent: typeof own[]) => ({ recent, others: [] });
+    expect(verifyMessages(['2026年12月8日', 'Fake Person A, fake hello, 上午 7:26'], only([own, other]), F)).toBe(true);
+    expect(verifyMessages(['fake, reply, 下午 1:05'], only([own]), F)).toBe(true);
+    expect(verifyMessages(['Fake Person A, fake hello, 上午 7:27', 'fake, reply, 下午 1:05, 已編輯'], only([own, other]), F)).toBe(false);
+    expect(verifyMessages([], only([own]), F)).toBe(false);
+  });
+
+  it('ignores a match that another same-name chat would also show', () => {
+    const sameName = { isGroup: true, preview: { kind: 'none' as const }, recent: [other] };
+    expect(verifyMessages(['Fake Person A, fake hello, 上午 7:26'], { recent: [other], others: [sameName] }, F)).toBe(false);
+    expect(verifyMessages(['Fake Person A, fake hello, 上午 7:26', 'fake, reply, 下午 1:05'], { recent: [other, own], others: [sameName] }, F))
+      .toBe(true);
   });
 });

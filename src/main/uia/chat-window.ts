@@ -153,11 +153,13 @@ function failed(code: ChatWindowErrorCode, response: UiaResponse | null, extra: 
   return { ok: false, code, ...(cause ? { cause } : {}), ...extra, ...(lineVersion ? { lineVersion } : {}) };
 }
 
-type ChooseResult = { index: number } | { result: ChatWindowResult };
+/** 要開的候選；`itemName` 有值時 open_chat 只在那一列的 Name 和它完全相同時才 Invoke（綁定用內容確認過的那一列）。 */
+type ChooseResult = { index: number; itemName?: string } | { result: ChatWindowResult };
 
 function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse, expectation: ChatContentExpectation | undefined,
   format: ChatContentFormat): ChooseResult {
-  const listed = { candidates: publicCandidates(candidates) };
+  // 有指定聊天室（有預期值）時，錯誤一律不回傳候選清單：其他同名或名稱相近的聊天室可能是 hidden，連日期也不透露（F3〈同名聊天室〉第 2 項）。
+  const listed = expectation ? {} : { candidates: publicCandidates(candidates) };
   if (candidates.length === 0) return { result: failed('chat_window_not_found', found) };
   if (!expectation || (candidates.length === 1 && expectation.others.length === 0)) {
     const decision = decideCandidates(candidates, title);
@@ -166,11 +168,10 @@ function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse
   if (candidates.some((candidate) => candidate.itemName === null)) return { result: failed('chat_window_bad_response', found) };
   const decision = decideByContent(candidates.map((c) => ({ index: c.index, itemName: c.itemName ?? '', isGroup: c.isGroup })), title,
     expectation, format);
-  // 有指定聊天室時不回傳候選清單：其他同名聊天室可能是 hidden，連日期也不透露（T5.2 實機驗證）。
   if (decision.action === 'reject') return { result: failed(decision.code, found) };
   const chosen = candidates.find((candidate) => candidate.index === decision.index);
-  if (!chosen || chosen.chatName !== title) return { result: failed('chat_window_name_uncertain', found) };
-  return { index: decision.index };
+  if (!chosen || chosen.chatName !== title || chosen.itemName === null) return { result: failed('chat_window_name_uncertain', found) };
+  return { index: decision.index, itemName: chosen.itemName };
 }
 
 export function createChatWindowFinder(client: UiaClient, config: ChatWindowConfig): ChatWindowFinder {
@@ -184,7 +185,8 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       if ('result' in chosen) return chosen.result;
       const contentVerified = expectation !== undefined && !(candidates.length === 1 && expectation.others.length === 0);
 
-      const opened = await client.request('open_chat', { title, index: chosen.index, timeoutMs: config.openTimeoutMs, pollMs: config.pollMs }, signal);
+      const opened = await client.request('open_chat', { title, index: chosen.index, ...(chosen.itemName !== undefined ? { itemName: chosen.itemName } : {}),
+        timeoutMs: config.openTimeoutMs, pollMs: config.pollMs }, signal);
       const lineVersion = versionOf(opened) ?? versionOf(found) ?? null;
       let result: ChatWindowResult;
       if (!opened.ok) {
@@ -205,7 +207,7 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       if (!read.ok) return failed('chat_window_verify_failed', read);
       const names = Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
       if (!names) return failed('chat_window_bad_response', read);
-      if (!verifyMessages(names, expectation.recent, config.format)) {
+      if (!verifyMessages(names, expectation, config.format)) {
         // 沒有點開候選（已有同名的開著），開著的又不是目標：是另一個同名聊天室（F3〈同名聊天室〉第 3 項）。
         return result.alreadyOpen ? failed('chat_window_same_name_open', opened) : failed('chat_window_verify_failed', read);
       }

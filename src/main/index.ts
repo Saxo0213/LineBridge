@@ -448,15 +448,20 @@ async function startMcpServer(): Promise<void> {
     const isTarget = (t: { chatType: string; chatId: string }): boolean => t.chatType === target.chatType && t.chatId === target.chatId;
     const found = same.find(isTarget);
     if (!found) return null;
-    const messagesOf = (t: (typeof same)[number]): StoredMessage[] => queries.queryTargetMessageRows({
-      chatType: t.chatType, chatId: t.chatId, excludeKinds: ['event'], limit: UIA_CONFIG.expectationScanLimit,
+    const messagesOf = (t: (typeof same)[number], limit: number): StoredMessage[] => queries.queryTargetMessageRows({
+      chatType: t.chatType, chatId: t.chatId, excludeKinds: ['event'], limit,
     }).map(({ record }) => record);
-    const targetMessages = messagesOf(found);
+    const targetMessages = messagesOf(found, UIA_CONFIG.expectationScanLimit);
     const groupFlag = (chatType: string): boolean | null => UIA_CONFIG.listGroupFlag[chatType] ?? null;
     return {
       target: previewExpectation(targetMessages),
       targetIsGroup: groupFlag(found.chatType),
-      others: same.filter((t) => !isTarget(t)).map((t) => ({ isGroup: groupFlag(t.chatType), preview: previewExpectation(messagesOf(t)) })),
+      // 其他同名聊天室取到開啟後會讀的訊息數：開著的若是它們，畫面上可能出現的訊息都要排除（F3〈同名聊天室〉第 3 項）。
+      others: same.filter((t) => !isTarget(t)).map((t) => {
+        const messages = messagesOf(t, UIA_CONFIG.chatWindow.verifyItemCount);
+        return { isGroup: groupFlag(t.chatType), preview: previewExpectation(messages),
+          recent: recentTextMessages(messages, UIA_CONFIG.chatWindow.verifyItemCount) };
+      }),
       recent: recentTextMessages(targetMessages, UIA_CONFIG.recentTextMessages),
     };
   };

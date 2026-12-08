@@ -11,7 +11,8 @@
 //   version                                      環境檢查：LINE 版本白名單 + 結構檢查點
 //   find_chat {title, pollMs?}                   篩選切回「全部」後，聊天清單中第一欄等於 title 的所有候選
 //                                                （isGroup 只是清單上有「N人」欄的推測，open_chat 的 chatKind 才是確認）
-//   open_chat {index, title, timeoutMs?, pollMs?} 篩選切回「全部」、重新列舉、核對候選後 Invoke，再確認目前聊天室標題與 chatKind
+//   open_chat {index, title, itemName?, timeoutMs?, pollMs?} 篩選切回「全部」、重新列舉、核對候選後 Invoke，再確認目前聊天室標題與 chatKind
+//                                                （T5.2：有 itemName 時，該列的 Name 要和它完全相同才 Invoke，綁定開啟前用內容確認過的那一列）
 //   current_title                                目前開著的聊天室標題與 chatKind（主視窗與個別視窗 ChatWindow）
 //   read_messages {title, count?}                T5.2：標題相符的已開聊天室（剛好一個）訊息清單最後 count 項的 Name
 //                                                （F3〈同名聊天室〉：呼叫者用 DB 組出預期 Name 比對；不切篩選、不 Invoke、不送鍵）
@@ -536,7 +537,7 @@ internal static class LineUia {
   static Dictionary<string, object> RunLine(string command, Dictionary<string, object> request, Whitelist whitelist, string whitelistError) {
     if (command != "version" && command != "find_chat" && command != "open_chat" && command != "current_title" && command != "read_messages") throw new UiaFailure("uia_command_unknown");
     // 先檢查參數，參數不對就不碰 LINE。
-    string title = null;
+    string title = null, itemName = null;
     int index = 0, timeoutMs = 0, pollMs = 0, count = 0;
     if (command == "find_chat" || command == "open_chat") {
       title = RequireString(request, "title", MaxNameChars);
@@ -549,6 +550,7 @@ internal static class LineUia {
     if (command == "open_chat") {
       index = RequireInt(request, "index", 0, MaxListIndex);
       timeoutMs = OptionalInt(request, "timeoutMs", 500, 15000, 5000);
+      if (request.ContainsKey("itemName")) itemName = RequireString(request, "itemName", MaxRequestChars);
     }
     RequireWhitelist(whitelist, whitelistError);
     LineProcess line = DetectLine(whitelist.ProcessName);
@@ -565,7 +567,7 @@ internal static class LineUia {
       }
       // find_chat、open_chat 都先把篩選切回「全部」，兩次列舉的清單才一致，也不會漏掉同名候選。
       if (command == "find_chat") return FindChat(profile, EnsureAllFilter(profile, scene, line, pollMs), title, line.Version);
-      if (command == "open_chat") return OpenChat(profile, EnsureAllFilter(profile, scene, line, pollMs), line, index, title, timeoutMs, pollMs);
+      if (command == "open_chat") return OpenChat(profile, EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, timeoutMs, pollMs);
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       return CurrentTitle(profile, scene, line.Version);
     } catch (UiaFailure f) {
@@ -934,12 +936,13 @@ internal static class LineUia {
     return r;
   }
 
-  static Dictionary<string, object> OpenChat(Profile profile, Scene scene, LineProcess line, int index, string title, int timeoutMs, int pollMs) {
+  static Dictionary<string, object> OpenChat(Profile profile, Scene scene, LineProcess line, int index, string title, string itemName,
+      int timeoutMs, int pollMs) {
     // 清單是虛擬化的（uia-capabilities §4、§12.6）：用這次重新列舉的結果核對，不沿用 find_chat 時的元素。
     List<Node> items = ChatListItems(profile, scene);
     if (index >= items.Count) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
     Node item = items[index];
-    RequireOpenableCandidate(LiveName(item), title, profile, items.Count);
+    RequireOpenableCandidate(LiveName(item), title, itemName, profile, items.Count);
     object pattern;
     if (!item.HasInvoke || !item.Element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) throw new UiaFailure("uia_invoke_unavailable");
     // 開啟前已經有標題相符的聊天室開著（主視窗或個別視窗）：Invoke 後無法分辨相符的是這次開啟的候選，
@@ -950,7 +953,7 @@ internal static class LineUia {
     int preexisting = DecideBeforeOpen(TitleMatches(before, title, profile));
     if (preexisting >= 0) throw new UiaFailure("uia_open_title_preexisting").With("window", before[preexisting].Window);
     // Invoke 前最後再讀一次 Name 並完整核對：同一列可能已經換成別的聊天室。
-    RequireOpenableCandidate(LiveName(item), title, profile, items.Count);
+    RequireOpenableCandidate(LiveName(item), title, itemName, profile, items.Count);
     try {
       ((InvokePattern)pattern).Invoke();
     } catch (ElementNotAvailableException) {
@@ -988,7 +991,9 @@ internal static class LineUia {
 
   // 候選核對：Name 還是 title 的候選，而且聊天室名稱確定等於 title。名稱邊界不確定（chatName 為 null，例如「N人」欄前面
   // 還有欄位：可能是未命名群組的成員，也可能是含分隔字串的預覽）或名稱比 title 長 → 不 Invoke、不切換畫面。
-  static void RequireOpenableCandidate(string name, string title, Profile profile, int itemCount) {
+  // T5.2：有 itemName 時（呼叫者用預覽確認過那一列），Name 必須和它完全相同；同名聊天室換了位置或預覽變了都不 Invoke。
+  static void RequireOpenableCandidate(string name, string title, string itemName, Profile profile, int itemCount) {
+    if (itemName != null && name != itemName) throw new UiaFailure("uia_candidate_changed").With("itemCount", itemCount);
     ChatItemInfo candidate = ParseChatItem(name, title, profile.Format);
     if (candidate == null) throw new UiaFailure("uia_candidate_changed").With("itemCount", itemCount);
     if (candidate.ChatName != title) throw new UiaFailure("uia_candidate_name_mismatch");
