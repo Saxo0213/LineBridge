@@ -2,7 +2,7 @@
 // 傳輸（http-server.ts）只把解析後的 body 交給 `handleExternalJsonRpc`，不知道有哪些工具；工具清單由 src/main/index.ts 傳入。
 //
 // 照搬的部分：
-// - `McpErrorCode`、`McpDomainError`：D:\LINEJS\packages\database\src\mcp-token-repository.ts。
+// - `McpErrorCode`、`McpDomainError`：D:\LINEJS\packages\database\src\mcp-token-repository.ts（放在 contracts.ts，工具與 dispatcher 共用）。
 // - `mapErrorToJsonRpc`：D:\LINEJS\apps\desktop\src\main\services\mcp-service.ts 的 `McpService.mapErrorToJsonRpc`。
 //   對照表（代碼 → HTTP 狀態、JSON-RPC code）不變。刪除 `identity`（LINEJS 診斷用的 correlation id）；
 //   `options.onDiagnostic` 的 LINEJS 診斷物件改成 LineBridge 的錯誤代碼 `mcp_internal_error`（log 只記代碼）。
@@ -10,28 +10,7 @@
 //   照 mcp-service.ts `handleExternalJsonRpc` 的外部路徑。LINEJS 的帳號範圍、token 稽核、工具 scope 不搬（LineBridge 沒有 token）。
 // LineBridge 新寫：錯誤回應的 message 一律是代碼（ARCHITECTURE〈錯誤代碼〉），不回自由文字，也不帶回 client 傳入的內容。
 import type { RateLimiter } from '../system/index.js';
-
-export type McpErrorCode =
-  | 'MCP_INVALID_ACCOUNT_SCOPE'
-  | 'AUTH_INVALID'
-  | 'REVOKED'
-  | 'EXPIRED'
-  | 'SCOPE_DENIED'
-  | 'PERMISSION_DENIED'
-  | 'RATE_LIMITED'
-  | 'CONTROL_CHANGED'
-  | 'APPROVAL_REQUIRED'
-  | 'INVALID_INPUT';
-
-export class McpDomainError extends Error {
-  constructor(
-    public readonly code: McpErrorCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'McpDomainError';
-  }
-}
+import { McpDomainError, type McpTool, type McpToolDefinition } from './contracts.js';
 
 /**
  * dispatcher 的錯誤代碼（JSON-RPC error 的 message）：
@@ -50,19 +29,6 @@ export interface McpDispatchResult {
   httpStatus: number;
   /** null 表示只回 HTTP 狀態（notification）。 */
   body: Record<string, unknown> | null;
-}
-
-/** tools/list 回傳的工具定義（MCP tool 的 name、description、inputSchema）。 */
-export interface McpToolDefinition {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-}
-
-/** 一個工具：只做自己的事（ARCHITECTURE〈元件獨立原則〉），不做權限檢查。 */
-export interface McpTool {
-  definition: McpToolDefinition;
-  call(args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
 }
 
 /** 工具清單：由 src/main/index.ts 建立後傳入 dispatcher。 */

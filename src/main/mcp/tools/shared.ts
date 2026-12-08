@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import type { MessageQueryStore, TargetMessageQuery, TargetMessageRow } from '../../db/index.js';
 import { decodeMcpMessageCursor, encodeMcpMessageCursor, McpMessageKindSchema, type McpMessageRecord } from '../../../shared/mcp-schemas.js';
-import { McpDomainError } from '../dispatcher.js';
+import { McpDomainError } from '../contracts.js';
 
 /**
  * 讀取工具的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。

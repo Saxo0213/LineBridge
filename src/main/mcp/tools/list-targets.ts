@@ -5,7 +5,7 @@
 // LineBridge：結果只留注入的 isVisible 回 true 的聊天室（系統用來拿掉 F5 的 hidden），過濾後補足 limit 列。
 import { ChatTypeSchema } from '../../../shared/contracts/account.js';
 import { McpListTargetsInputSchema, type McpReadToolOutputUnion } from '../../../shared/mcp-schemas.js';
-import type { McpTool } from '../dispatcher.js';
+import type { McpTool } from '../contracts.js';
 import { collectVisible, numberMcpTargets, parseArguments, type ReadToolQueryDeps } from './shared.js';
 
 export const LIST_TARGETS_DEFINITION = {

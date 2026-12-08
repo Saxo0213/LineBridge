@@ -60,6 +60,8 @@ The user sets a level for each chat in the LineBridge dashboard. You cannot chan
 
 A call that the permission check refuses returns JSON-RPC error `-32003` with `data.code: "PERMISSION_DENIED"`. The `message` is the reason code. (An attachment of a chat that you cannot use gives `SCOPE_DENIED` instead; see section 2.)
 
+The reason code reaches you only over HTTP (for example Codex). Over the stdio bridge (for example Claude Code), a refused call arrives as error `-32000` with message `HTTP 403`, and the reason code is not included. Then tell the user that LineBridge refused the call because of a permission setting or the stop switch, and that the dashboard shows the level of each chat. A rate limit arrives as `HTTP 429`.
+
 | Code | Meaning | What to tell the user |
 |---|---|---|
 | `permission_hidden` | The chat is hidden | You cannot use this chat. The user can change its level in the dashboard |

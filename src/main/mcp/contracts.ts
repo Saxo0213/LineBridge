@@ -1,0 +1,39 @@
+// MCP 工具與 dispatcher 共用的介面（ARCHITECTURE〈模組化介面〉：使用的一方只依賴介面，不 import 對方的實作檔）。
+// 工具（mcp/tools/）與 dispatcher（mcp/dispatcher.ts）都從這裡取得工具契約與錯誤契約，彼此不 import。
+//
+// 照搬的部分：`McpErrorCode`、`McpDomainError`：D:\LINEJS\packages\database\src\mcp-token-repository.ts（原本在 dispatcher.ts，M3 里程碑審查移到這裡）。
+
+export type McpErrorCode =
+  | 'MCP_INVALID_ACCOUNT_SCOPE'
+  | 'AUTH_INVALID'
+  | 'REVOKED'
+  | 'EXPIRED'
+  | 'SCOPE_DENIED'
+  | 'PERMISSION_DENIED'
+  | 'RATE_LIMITED'
+  | 'CONTROL_CHANGED'
+  | 'APPROVAL_REQUIRED'
+  | 'INVALID_INPUT';
+
+export class McpDomainError extends Error {
+  constructor(
+    public readonly code: McpErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'McpDomainError';
+  }
+}
+
+/** tools/list 回傳的工具定義（MCP tool 的 name、description、inputSchema）。 */
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/** 一個工具：只做自己的事（ARCHITECTURE〈元件獨立原則〉），不做權限檢查。 */
+export interface McpTool {
+  definition: McpToolDefinition;
+  call(args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
+}

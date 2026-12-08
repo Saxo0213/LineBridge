@@ -1,7 +1,7 @@
 // 讀取工具對外的介面（F4〈工具〉的 5 個讀取工具；ARCHITECTURE〈模組化介面〉）。
 // 每個工具只查 F1 DB（透過注入的 MessageQueryStore），不做權限檢查（權限由 dispatcher 先問 policy，F4〈分工〉），
 // 不 import permissions；結果只用注入的判斷式 isVisible 過濾（系統用 F5 的 hidden 組出它）。工具彼此不互相呼叫。
-import type { McpTool } from '../dispatcher.js';
+import type { McpTool } from '../contracts.js';
 import { createListActiveChatsTool } from './list-active-chats.js';
 import { createListTargetsTool } from './list-targets.js';
 import { createQueryTargetMessagesTool } from './query-target-messages.js';

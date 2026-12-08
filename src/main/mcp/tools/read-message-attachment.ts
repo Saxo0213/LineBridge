@@ -21,7 +21,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { AttachmentStore } from '../../db/index.js';
 import { McpReadMessageAttachmentInputSchema, type McpReadMessageAttachmentOutput } from '../../../shared/mcp-schemas.js';
-import { McpDomainError, type McpTool } from '../dispatcher.js';
+import { McpDomainError, type McpTool } from '../contracts.js';
 import { parseArguments, type ReadToolErrorCode, type ReadToolQueryDeps } from './shared.js';
 
 export const READ_MESSAGE_ATTACHMENT_DEFINITION = {

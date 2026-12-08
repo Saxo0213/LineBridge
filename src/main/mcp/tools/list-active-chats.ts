@@ -7,7 +7,7 @@
 import { ChatTypeSchema } from '../../../shared/contracts/account.js';
 import { MCP_ACTIVE_CHATS_DEFAULT_LIMIT, McpListActiveChatsInputSchema, normalizeMcpTimeBound,
   type McpReadToolOutputUnion } from '../../../shared/mcp-schemas.js';
-import type { McpTool } from '../dispatcher.js';
+import type { McpTool } from '../contracts.js';
 import { collectVisible, invalidInput, MESSAGE_FILTER_JSON_PROPERTIES, messageFilterArgs, parseArguments,
   type ReadToolQueryDeps } from './shared.js';
 

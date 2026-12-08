@@ -5,7 +5,7 @@
 // LineBridge：結果只留注入的 isVisible 回 true 的聊天室的訊息（shared.ts queryMessagePage）。
 import { ChatTypeSchema } from '../../../shared/contracts/account.js';
 import { McpQueryTargetMessagesInputSchema, type McpReadToolOutputUnion } from '../../../shared/mcp-schemas.js';
-import type { McpTool } from '../dispatcher.js';
+import type { McpTool } from '../contracts.js';
 import { EVENT_ROW_GUIDANCE, parseArguments, pickMessageShape, queryMessagePage, type ReadToolQueryDeps } from './shared.js';
 
 export const QUERY_TARGET_MESSAGES_DEFINITION = {
