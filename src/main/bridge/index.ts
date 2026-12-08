@@ -6,6 +6,8 @@ export type { ExternalMonitorRuntime, ExternalMonitorRuntimeOptions, ExternalImp
   ExternalAttachmentHooks, ExternalMonitorRetryHooks } from './monitor.js';
 export { startOfficialLineSync } from './sync-start.js';
 export type { ExternalSourceStore, OfficialLineSyncDeps, OfficialSyncStart } from './sync-start.js';
+export { SyncSupervisor } from './supervisor.js';
+export type { SyncState, SyncStatus, SyncSupervisorConfig, SyncSupervisorDeps } from './supervisor.js';
 export { beginExternalImport } from './initial-import.js';
 export type { ExternalImportStart } from './initial-import.js';
 export { mainExternalSourceProbeAdmission } from './external-source-probe-admission.js';

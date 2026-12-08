@@ -9,12 +9,15 @@ import { AttachmentRepository, ExternalMonitorRepository, MetaRepository, migrat
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
-  DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService } from './bridge/index.js';
+  DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
   /** 讀取官方 LINE 目前登入帳號的期限。 */
   identityTimeoutMs: 60_000,
+  /** 自動重試：第一次等 30 秒，每次加倍，最長 10 分鐘（LINEJS MONITOR_RETRY_INITIAL_MS／MONITOR_RETRY_MAX_MS）。 */
+  retryInitialMs: 30_000,
+  retryMaxMs: 600_000,
   /** 同步失敗時的本機診斷檔名（只含代碼，LINEJS 放在 userData）。 */
   diagnosticFile: 'external-monitor-failure.json',
 } as const;
@@ -30,6 +33,8 @@ let settings: AppSettings = readSettings(paths.settingsFile);
 
 let database: DatabaseSync | null = null;
 let officialSync: ExternalMonitorRuntime | null = null;
+/** T2.5 自動重試與同步狀態。 */
+let syncSupervisor: SyncSupervisor | null = null;
 /** T2.4 附件收集與縮圖金鑰探測；結束時在 DB 關閉前停止。 */
 let attachments: AttachmentCollector | null = null;
 const thumbProbeAbort = new AbortController();
@@ -197,14 +202,34 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
   // LINEJS facade 啟動時：一次背景 sweep，重試 queued／failed／expired 的外部附件（T2.4 驗收 2）。
   attachments.startOfficialCacheSweep();
   let lastStage: string | null = null;
+  // T2.5：supervisor 和 runtime 互相需要對方，用 closure 取得已建立的 runtime。
+  const supervisor = new SyncSupervisor({
+    retryInitialMs: SYNC_CONFIG.retryInitialMs,
+    retryMaxMs: SYNC_CONFIG.retryMaxMs,
+    start: () => startOfficialLineSync({ runtime: runtime(), store: meta, beginImport: beginExternalImport,
+      identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs }),
+    resume: () => runtime().resumeExternalMonitor(meta.getSelectedExternalSource(), 'auto_retry'),
+    busy: () => runtime().state.closing || runtime().state.externalImportOwner !== null,
+    // syncStatus：T4.1 的 event bus 完成前先寫 log（只記狀態與代碼）。
+    onStatus: (status) => logger.info('sync', 'status', { state: status.state, code: syncLogCode(status.code, null),
+      retryInMs: status.retryInMs }),
+  });
+  syncSupervisor = supervisor;
+  const runtime = (): ExternalMonitorRuntime => {
+    if (!officialSync) throw new Error('sync_runtime_missing');
+    return officialSync;
+  };
   officialSync = createExternalMonitorRuntime({
     attachments,
+    retry: supervisor.retryHooks,
+    onDiagnostic: (diagnostic) => supervisor.observeDiagnostic(diagnostic),
     externalMonitor: new ExternalMonitorRepository(db),
     ...(importer ? { officialSnapshotImporter: importer } : {}),
     ...(importerFailure ? { officialSnapshotImporterFailure: importerFailure } : {}),
     createOfficialSnapshotImporter: createImporter,
     externalMonitorDiagnosticPath: join(paths.logsDir, SYNC_CONFIG.diagnosticFile),
     onProgress: (progress) => {
+      supervisor.observeProgress(progress);
       if (progress.stage === lastStage) return;
       lastStage = progress.stage;
       // 失敗階段的 message 通常是原因碼；LINEJS 的 fallback 是自由文字，轉成 sync_import_failed。
@@ -213,8 +238,7 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     },
     logger,
   });
-  const started = await startOfficialLineSync({ runtime: officialSync, store: meta, beginImport: beginExternalImport,
-    identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs });
+  const started = await supervisor.run();
   // 失敗時 message 可能是原因碼，也可能是 LINEJS 的英文說明；只有符合代碼格式的才記錄。
   logger.info('sync', 'start', started.ok ? { ok: true }
     : { ok: false, code: started.code, reason: syncLogCode(started.message, null), retryable: started.retryable });
@@ -298,6 +322,7 @@ if (!app.requestSingleInstanceLock()) {
     if (shuttingDown) return;
     shuttingDown = true;
     event.preventDefault();
+    syncSupervisor?.shutdown();
     thumbProbeAbort.abort();
     stopThumbProbe?.();
     void (officialSync?.shutdown() ?? Promise.resolve()).catch(() => undefined)

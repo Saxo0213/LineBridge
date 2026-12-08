@@ -71,6 +71,11 @@ export interface ExternalMonitorRuntimeOptions {
   onRoundComplete?(): void;
   attachments?: ExternalAttachmentHooks;
   retry?: ExternalMonitorRetryHooks;
+  /**
+   * LineBridge（取代 LINEJS options.audit.failure）：每次記錄診斷時同步呼叫，在 retry.schedule 之前。
+   * T2.5 supervisor 用 detail 判斷官方 LINE 沒有執行或 schema 變更。
+   */
+  onDiagnostic?(diagnostic: { stage: string; code: string; detail: string | null; phase: string | null }): void;
   logger?: Logger;
 }
 
@@ -121,6 +126,7 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
     const [, stage, code, detail, phase, producer] = args;
     options.logger?.warn('external-monitor', 'diagnostic', { stage, code, detail: detail ?? null, phase: phase ?? null,
       producer: producer ?? null, errorCode: errorCode ?? null });
+    try { options.onDiagnostic?.({ stage, code, detail: detail ?? null, phase: phase ?? null }); } catch { /* 通知失敗不影響監控 */ }
     await persistExternalMonitorDiagnostic(args[0], args[1], args[2], args[3], args[4], args[5]);
   }
 
