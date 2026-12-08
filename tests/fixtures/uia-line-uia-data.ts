@@ -207,6 +207,25 @@ export const SEND_KEEP_POLLING_CASE: ContractCase = {
   ],
   expected: repeat(4, { ok: true, result: null }),
 };
+/** 跨日後第一則：LINE 先插入日期分隔項目（zh-TW／ja「2026年12月9日」、ko、en）再插入訊息，項目數多兩項（M5 §4.A 實測）。 */
+const DATE_SEPARATORS = ['2026年12月9日', '2026년 12월 9일', 'December 9, 2026'];
+const DATE_SEPARATOR_LABEL = DATE_SEPARATORS[0];
+export const SEND_DATE_SEPARATOR_CASE: ContractCase = {
+  requests: [
+    ...DATE_SEPARATORS.map((label) => poll({ value: '', afterCount: 5, afterPrev2: SEND_BASE.beforeLast, afterPrev: label,
+      afterLast: `${TEXT}, 上午 9:01`, timedOut: false })),
+    poll({ value: '', beforeCount: 0, beforeLast: null, afterCount: 2, afterPrev2: null, afterPrev: DATE_SEPARATOR_LABEL,
+      afterLast: `${TEXT}, 上午 9:01`, timedOut: false }),
+    // 不是日期分隔、送鍵前的最後一項不在倒數第三、多了三項：都不算新增。
+    poll({ value: '', afterCount: 5, afterPrev2: SEND_BASE.beforeLast, afterPrev: 'Fake Person A, 插話, 上午 9:00', afterLast: `${TEXT}, 上午 9:01`,
+      timedOut: true }),
+    poll({ value: '', afterCount: 5, afterPrev2: 'Fake Person A, 更早, 上午 8:00', afterPrev: DATE_SEPARATOR_LABEL, afterLast: `${TEXT}, 上午 9:01`,
+      timedOut: true }),
+    poll({ value: '', afterCount: 6, afterPrev2: SEND_BASE.beforeLast, afterPrev: DATE_SEPARATOR_LABEL, afterLast: `${TEXT}, 上午 9:01`,
+      timedOut: true }),
+  ],
+  expected: [...repeat(4, SENT), ...repeat(3, UNKNOWN)],
+};
 export const SEND_FAILED_CASE: ContractCase = {
   requests: [poll({ value: TEXT, afterCount: 3, afterLast: SEND_BASE.beforeLast, timedOut: true })],
   expected: [FAILED],
@@ -252,6 +271,18 @@ export const MEDIA_INSERTED_CASE: ContractCase = {
       afterTail: [...eight.slice(1), mine, failedFile], watchDone: true }),
   ],
   expected: repeat(3, SENT),
+};
+/** 跨日後第一則圖片、檔案：日期分隔在新項目的前一格，項目數多兩項。 */
+export const MEDIA_DATE_SEPARATOR_CASE: ContractCase = {
+  requests: [
+    mediaPoll({ media: 'image', value: '', afterCount: 3, afterTail: [older, DATE_SEPARATOR_LABEL, mine], watchDone: true }),
+    mediaPoll({ media: 'file', value: '', beforeCount: 2, beforeTail: [older, failedFile], afterCount: 4,
+      afterTail: [older, DATE_SEPARATOR_LABEL, mine, failedFile], watchDone: true }),
+    // 日期分隔不在新項目前一格、沒有日期分隔：不算。
+    mediaPoll({ media: 'file', value: '', afterCount: 3, afterTail: [older, mine, DATE_SEPARATOR_LABEL], watchDone: true, timedOut: true }),
+    mediaPoll({ media: 'file', value: '', afterCount: 3, afterTail: [older, failedFile, mine], watchDone: true, timedOut: true }),
+  ],
+  expected: [...repeat(2, SENT), ...repeat(2, UNKNOWN)],
 };
 const TWO = { beforeCount: 2, beforeTail: [older, failedFile], timedOut: true, watchDone: true, media: 'file', value: '' };
 export const MEDIA_NOT_INSERTED_CASE: ContractCase = {

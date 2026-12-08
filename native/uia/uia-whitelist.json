@@ -18,7 +18,7 @@
       "chatKind": { "class": "LcImage", "oneToOne": ["撥號", "Call", "発信", "통화"], "group": ["開始通話", "Start a call", "音声通話・ビデオ通話", "음성/영상통화"] },
       "messageList": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView$" },
       "messageItem": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView/_$", "controlType": "Text" },
-      "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)(?:人| people|명)$", "timeLabel": "^(?:(?:上午|下午|午前|午後|오전|오후) \\d{1,2}:\\d{2}|\\d{1,2}:\\d{2} (?:AM|PM))$", "readLabel": "^(?:已讀|Read|既読|읽음)( \\d+)?$", "splitDateLabel": "^(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2}, \\d{4}$" },
+      "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)(?:人| people|명)$", "timeLabel": "^(?:(?:上午|下午|午前|午後|오전|오후) \\d{1,2}:\\d{2}|\\d{1,2}:\\d{2} (?:AM|PM))$", "readLabel": "^(?:已讀|Read|既読|읽음)( \\d+)?$", "splitDateLabel": "^(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2}, \\d{4}$", "dateSeparator": "^(?:\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{4}년 \\d{1,2}월 \\d{1,2}일|(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2}, \\d{4})$" },
       "chatTypes": { "direct": "personal", "group": "group", "room": "group", "community": "community", "thread": "community" },
       "chatTypeKinds": {
         "personal": { "listMemberCount": null, "listTrailingFields": 0 },

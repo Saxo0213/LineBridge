@@ -184,6 +184,7 @@ internal static partial class LineUia {
     public Regex TimeLabel;      // T5.3：訊息項目 Name 的時間欄（自己傳的訊息「內容, 時間[, 已讀]」）
     public Regex ReadLabel;      // T5.3：訊息項目 Name 的已讀欄
     public Regex SplitDateLabel; // T8.2：含分隔字串的日期欄（英文「December 8, 2026」）；沒有設定時為 null
+    public Regex DateSeparator;  // 訊息清單的日期分隔項目 Name（跨日後第一則訊息前 LINE 會先插入，例如「2026年12月9日」）；沒有設定時為 null
   }
 
   /// <summary>
@@ -283,6 +284,8 @@ internal static partial class LineUia {
         p.Format.ReadLabel = Rx(Str(f, "readLabel"));
         string splitDate = OptStr(f, "splitDateLabel");
         p.Format.SplitDateLabel = splitDate == null ? null : Rx(splitDate);
+        string dateSeparator = OptStr(f, "dateSeparator");
+        p.Format.DateSeparator = dateSeparator == null ? null : Rx(dateSeparator);
         p.ChatTypes = ChatTypeKinds(v);
         p.SendFileButton = Sel(Obj(v, "sendFileButton"));
         p.SendFileName = Names(v, "sendFileName");
@@ -576,7 +579,7 @@ internal static partial class LineUia {
       List<string> afterTail = null;
       if (request.TryGetValue("afterCount", out rawAfter) && rawAfter != null) {
         afterCount = RequireInt(request, "afterCount", 0, MaxListIndex);
-        afterTail = RequireTail(request, "afterTail", MediaTailSize + 1);
+        afterTail = RequireTail(request, "afterTail", MediaTailSize + 2);
       }
       bool[] flags = new bool[3];
       string[] flagNames = new string[] { "alertSeen", "watchDone", "timedOut" };
@@ -588,7 +591,7 @@ internal static partial class LineUia {
       Profile p = RequireProfile(whitelist, version);
       Dictionary<string, object> r = Ok();
       r["result"] = DecideMediaResult(value, media == "image" ? p.ImageDraftValue : null, beforeCount, beforeTail, afterCount, afterTail,
-        flags[0], flags[1], flags[2]);
+        flags[0], flags[1], flags[2], p.Format);
       return r;
     }
     if (command == "decide_send_result") {
@@ -600,13 +603,14 @@ internal static partial class LineUia {
       object rawAfter;
       int? afterCount = null;
       if (request.TryGetValue("afterCount", out rawAfter) && rawAfter != null) afterCount = RequireInt(request, "afterCount", 0, MaxListIndex);
+      string afterPrev2 = OptionalText(request, "afterPrev2");
       string afterPrev = OptionalText(request, "afterPrev");
       string afterLast = OptionalText(request, "afterLast");
       object rawTimedOut;
       if (!request.TryGetValue("timedOut", out rawTimedOut) || !(rawTimedOut is bool)) throw new UiaFailure("uia_argument_invalid").With("argument", "timedOut");
       Profile p = RequireProfile(whitelist, version);
       Dictionary<string, object> r = Ok();
-      r["result"] = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterPrev, afterLast, (bool)rawTimedOut, p.Format);
+      r["result"] = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterPrev2, afterPrev, afterLast, (bool)rawTimedOut, p.Format);
       return r;
     }
     if (command == "chat_kind") {
@@ -1059,12 +1063,19 @@ internal static partial class LineUia {
 
   // 該視窗訊息清單的項目數、最後一項與倒數第二項的 Name（沒有時為 null）。訊息清單要剛好一個。
   static int MessageSnapshot(Profile profile, WindowTree tree, out string prev, out string last) {
+    string prev2;
+    return MessageSnapshot(profile, tree, out prev2, out prev, out last);
+  }
+
+  // 同上，另外回傳倒數第三項的 Name（跨日的日期分隔判斷用）。
+  static int MessageSnapshot(Profile profile, WindowTree tree, out string prev2, out string prev, out string last) {
     List<Node> lists = tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.MessageList, n); });
     if (lists.Count != 1) throw new UiaFailure("uia_message_list_not_found").With("matched", lists.Count);
     var items = new List<Node>();
     foreach (Node child in lists[0].Children) if (Matches(profile.MessageItem, child)) items.Add(child);
     last = items.Count == 0 ? null : LiveName(items[items.Count - 1]);
     prev = items.Count < 2 ? null : LiveName(items[items.Count - 2]);
+    prev2 = items.Count < 3 ? null : LiveName(items[items.Count - 3]);
     return items.Count;
   }
 

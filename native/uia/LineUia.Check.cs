@@ -56,9 +56,17 @@ internal static partial class LineUia {
   /// 捲動或虛擬化換掉清單內容時，送鍵前的最後一項不會剛好在倒數第二項，不算新增（第 1 輪審查 P1-3）。
   /// 項目數不變時，「新增一項、最前面一項被移出」和「往下捲一格」無法區分，不算新增（回 unknown；第 2 輪審查 P1-3）。
   /// </summary>
-  internal static bool Appended(int beforeCount, string beforeLast, int afterCount, string afterPrev, string afterLast) {
-    if (afterLast == null || afterCount != beforeCount + 1) return false;
-    return String.Equals(afterPrev, beforeLast, StringComparison.Ordinal);
+  /// 跨日後的第一則：LINE 先插入一個日期分隔項目（Name 符合白名單 dateSeparator，例如「2026年12月9日」）再插入訊息，
+  /// 項目數多兩項。這時倒數第二項要是日期分隔、倒數第三項要是送鍵前的最後一項（測試電腦 M5 §4.A 實測，2026-12-09）。
+  internal static bool Appended(int beforeCount, string beforeLast, int afterCount, string afterPrev2, string afterPrev, string afterLast,
+      NameFormat format) {
+    if (afterLast == null) return false;
+    if (afterCount == beforeCount + 1) return String.Equals(afterPrev, beforeLast, StringComparison.Ordinal);
+    return afterCount == beforeCount + 2 && IsDateSeparator(afterPrev, format) && String.Equals(afterPrev2, beforeLast, StringComparison.Ordinal);
+  }
+
+  internal static bool IsDateSeparator(string name, NameFormat format) {
+    return name != null && format.DateSeparator != null && format.DateSeparator.IsMatch(name);
   }
 
   /// <summary>
@@ -84,10 +92,10 @@ internal static partial class LineUia {
   /// - failed：時限到了，輸入框還是 text。這只是「可能沒送出」：CheckResult 還要清空並觀察一段時間，確認清單沒有變化才回 failed。
   /// - unknown：時限到了，其他情況（輸入框空了但看不出新增的是這則、輸入框是別的文字、讀不到）。不重試。
   /// </summary>
-  internal static string DecideSendResult(string value, string text, int beforeCount, string beforeLast, int? afterCount, string afterPrev,
-      string afterLast, bool timedOut, NameFormat format) {
+  internal static string DecideSendResult(string value, string text, int beforeCount, string beforeLast, int? afterCount, string afterPrev2,
+      string afterPrev, string afterLast, bool timedOut, NameFormat format) {
     if (value != null && afterCount.HasValue && value.Length == 0
-        && Appended(beforeCount, beforeLast, afterCount.Value, afterPrev, afterLast) && IsOwnMessage(afterLast, text, format)) return "sent";
+        && Appended(beforeCount, beforeLast, afterCount.Value, afterPrev2, afterPrev, afterLast, format) && IsOwnMessage(afterLast, text, format)) return "sent";
     if (!timedOut) return null;
     return value != null && String.Equals(value, text, StringComparison.Ordinal) ? "failed" : "unknown";
   }
@@ -115,20 +123,20 @@ internal static partial class LineUia {
     InputTarget last = null;
     while (true) {
       bool timedOut = watch.ElapsedMilliseconds >= timeoutMs;
-      string value = null, afterPrev = null, afterLast = null;
+      string value = null, afterPrev2 = null, afterPrev = null, afterLast = null;
       int? afterCount = null;
       last = null;
       try {
         InputTarget t = LocateInput(profile, Observe(line, profile), title);
         value = InputValue(t);
-        afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterPrev, out afterLast);
+        afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterPrev2, out afterPrev, out afterLast);
         last = t;
       } catch (UiaFailure) {
         value = null;
       } catch (ElementNotAvailableException) {
         value = null;
       }
-      result = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterPrev, afterLast, timedOut, profile.Format);
+      result = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterPrev2, afterPrev, afterLast, timedOut, profile.Format);
       if (result != null) break;
       Thread.Sleep(pollMs);
     }
@@ -162,9 +170,14 @@ internal static partial class LineUia {
   /// 尾端有重複的 Name 時，載入舊訊息仍可能剛好吻合，F3 寫明。
   /// </summary>
   internal static bool InsertedOne(int beforeCount, List<string> beforeTail, int afterCount, List<string> afterTail) {
-    if (beforeTail == null || afterTail == null || afterCount != beforeCount + 1 || afterTail.Count != beforeTail.Count + 1) return false;
+    return InsertedAt(beforeCount, beforeTail, afterCount, afterTail) >= 0;
+  }
+
+  // InsertedOne 的插入位置（afterTail 的索引）；不是剛好插入一項時回 -1。
+  static int InsertedAt(int beforeCount, List<string> beforeTail, int afterCount, List<string> afterTail) {
+    if (beforeTail == null || afterTail == null || afterCount != beforeCount + 1 || afterTail.Count != beforeTail.Count + 1) return -1;
     // 快照要完整：尾端長度必須是 min(項目數, MediaTailSize)（第 2 輪審查 P2）。
-    if (beforeTail.Count != Math.Min(beforeCount, MediaTailSize)) return false;
+    if (beforeTail.Count != Math.Min(beforeCount, MediaTailSize)) return -1;
     // 插在最前面（skip = 0）和「往上捲動載入一則舊訊息」無法區分，不算（第 2 輪審查 P1）；清單原本是空的才允許。
     int lowest = beforeTail.Count == 0 ? 0 : 1;
     for (int skip = afterTail.Count - 1; skip >= lowest; skip--) {
@@ -174,7 +187,22 @@ internal static partial class LineUia {
         if (!String.Equals(afterTail[i], beforeTail[j], StringComparison.Ordinal)) { same = false; break; }
         j++;
       }
-      if (same) return true;
+      if (same) return skip;
+    }
+    return -1;
+  }
+
+  /// <summary>
+  /// 跨日後的第一則圖片、檔案（純函式）：項目數多兩項，afterTail（最後 beforeTail.Count + 2 項）去掉一個日期分隔項目後剛好插入一項，
+  /// 而且日期分隔就在新項目的前一格（Appended 的跨日規則，媒體版）。
+  /// </summary>
+  internal static bool InsertedOneAfterDateSeparator(int beforeCount, List<string> beforeTail, int afterCount, List<string> afterTail, NameFormat format) {
+    if (beforeTail == null || afterTail == null || afterCount != beforeCount + 2 || afterTail.Count != beforeTail.Count + 2) return false;
+    for (int k = 0; k < afterTail.Count; k++) {
+      if (!IsDateSeparator(afterTail[k], format) || beforeTail.Contains(afterTail[k])) continue;
+      var reduced = new List<string>(afterTail);
+      reduced.RemoveAt(k);
+      if (InsertedAt(beforeCount, beforeTail, afterCount - 1, reduced) == k) return true;
     }
     return false;
   }
@@ -187,9 +215,13 @@ internal static partial class LineUia {
   /// - 時限到了：圖片草稿還在輸入框是 failed（CheckMediaResult 還要清空並觀察），其他是 unknown。
   /// </summary>
   internal static string DecideMediaResult(string value, string draftValue, int beforeCount, List<string> beforeTail, int? afterCount,
-      List<string> afterTail, bool alertSeen, bool watchDone, bool timedOut) {
+      List<string> afterTail, bool alertSeen, bool watchDone, bool timedOut, NameFormat format) {
     if (alertSeen) return "failed";
-    if (value != null && value.Length == 0 && afterCount.HasValue && InsertedOne(beforeCount, beforeTail, afterCount.Value, afterTail)) {
+    // afterTail 是最後 beforeTail.Count + 2 項（跨日判斷用）；一般情況只看最後 beforeTail.Count + 1 項。
+    List<string> tail1 = afterTail == null || beforeTail == null || afterTail.Count < beforeTail.Count + 1 ? afterTail
+      : afterTail.GetRange(afterTail.Count - (beforeTail.Count + 1), beforeTail.Count + 1);
+    if (value != null && value.Length == 0 && afterCount.HasValue && (InsertedOne(beforeCount, beforeTail, afterCount.Value, tail1)
+        || InsertedOneAfterDateSeparator(beforeCount, beforeTail, afterCount.Value, afterTail, format))) {
       return watchDone ? "sent" : null;
     }
     if (!timedOut) return null;
@@ -226,7 +258,7 @@ internal static partial class LineUia {
         InputTarget t = LocateInput(profile, scene, title);
         value = InputValue(t);
         afterCount = MessageSnapshot(profile, t.Chat.Tree, out afterPrev, out afterLast);
-        afterTail = MessageTail(profile, t.Chat.Tree, beforeTail.Count + 1);
+        afterTail = MessageTail(profile, t.Chat.Tree, beforeTail.Count + 2);
         last = t;
       } catch (UiaFailure) {
         value = null;
@@ -234,7 +266,7 @@ internal static partial class LineUia {
         value = null;
       }
       result = DecideMediaResult(value, draftValue, beforeCount, beforeTail, afterCount, afterTail, alertSeen,
-        elapsed >= alertWatchMs, elapsed >= timeoutMs);
+        elapsed >= alertWatchMs, elapsed >= timeoutMs, profile.Format);
       if (result != null) break;
       Thread.Sleep(pollMs);
     }

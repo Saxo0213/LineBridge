@@ -41,6 +41,8 @@ import {
   MEDIA_ALERT_CASE,
   MEDIA_INCOMPLETE_CASE,
   MEDIA_INSERTED_CASE,
+  MEDIA_DATE_SEPARATOR_CASE,
+  SEND_DATE_SEPARATOR_CASE,
   MEDIA_INVALID_CASE,
   MEDIA_NOT_INSERTED_CASE,
   MEDIA_SENT_CASE,
@@ -284,6 +286,10 @@ describe('send result decision for one poll of the input box and the message lis
     expectPure(SEND_FAILED_CASE);
   });
 
+  it('takes a date separator plus the message (first message of a new day) as sent', () => {
+    expectPure(SEND_DATE_SEPARATOR_CASE);
+  });
+
   it('reports unknown at the time limit for any other state, and never sent when the list did not change', () => {
     expectPure(SEND_TIMEOUT_UNKNOWN_CASE);
   });
@@ -300,6 +306,10 @@ describe('image and file result decision for one poll (T6.3)', () => {
 
   it('takes an item inserted before failed items that stay at the end of the list as sent (T6.3 real test)', () => {
     expectPure(MEDIA_INSERTED_CASE);
+  });
+
+  it('takes a date separator right before the new item (first item of a new day) as sent', () => {
+    expectPure(MEDIA_DATE_SEPARATOR_CASE);
   });
 
   it('does not take a scrolled, replaced, older-loaded or two-item change as one inserted item', () => {
