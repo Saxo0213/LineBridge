@@ -1,0 +1,250 @@
+// F4〈系統元件〉dispatcher：處理 JSON-RPC 方法，依序組合速率限制、權限判斷（T3.2 接上）與工具。本身不做判斷。
+// 傳輸（http-server.ts）只把解析後的 body 交給 `handleExternalJsonRpc`，不知道有哪些工具；工具清單由 src/main/index.ts 傳入。
+//
+// 照搬的部分：
+// - `McpErrorCode`、`McpDomainError`：D:\LINEJS\packages\database\src\mcp-token-repository.ts。
+// - `mapErrorToJsonRpc`：D:\LINEJS\apps\desktop\src\main\services\mcp-service.ts 的 `McpService.mapErrorToJsonRpc`。
+//   對照表（代碼 → HTTP 狀態、JSON-RPC code）不變。刪除 `identity`（LINEJS 診斷用的 correlation id）；
+//   `options.onDiagnostic` 的 LINEJS 診斷物件改成 LineBridge 的錯誤代碼 `mcp_internal_error`（log 只記代碼）。
+// - 信封檢查、各方法的回應形狀、每個方法先過速率限制、tools/call 的結果形狀：
+//   照 mcp-service.ts `handleExternalJsonRpc` 的外部路徑。LINEJS 的帳號範圍、token 稽核、工具 scope 不搬（LineBridge 沒有 token）。
+// LineBridge 新寫：錯誤回應的 message 一律是代碼（ARCHITECTURE〈錯誤代碼〉），不回自由文字，也不帶回 client 傳入的內容。
+import type { RateLimiter } from '../system/index.js';
+
+export type McpErrorCode =
+  | 'MCP_INVALID_ACCOUNT_SCOPE'
+  | 'AUTH_INVALID'
+  | 'REVOKED'
+  | 'EXPIRED'
+  | 'SCOPE_DENIED'
+  | 'PERMISSION_DENIED'
+  | 'RATE_LIMITED'
+  | 'CONTROL_CHANGED'
+  | 'APPROVAL_REQUIRED'
+  | 'INVALID_INPUT';
+
+export class McpDomainError extends Error {
+  constructor(
+    public readonly code: McpErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'McpDomainError';
+  }
+}
+
+/**
+ * dispatcher 的錯誤代碼（JSON-RPC error 的 message）：
+ * - `mcp_invalid_request`：body 不是 JSON 物件（400，-32600）。
+ * - `mcp_invalid_envelope`：`jsonrpc` 不是 "2.0" 或沒有 `method`（400，-32600）。
+ * - `mcp_method_not_found`：不支援的方法（404，-32601）。
+ * - `mcp_unknown_tool`：tools/call 的工具不在清單中（400，-32602）。
+ * - `mcp_internal_error`：工具或元件拋出非 McpDomainError 的錯誤（500；回應沿用 LINEJS 的固定文字，只用 onDiagnostic 回報代碼）。
+ * 下層元件的代碼原樣放在 message：速率限制 `rate_limit_exceeded`（429，-32005）、權限判斷回傳的代碼（403，-32003）。
+ */
+export const MCP_DISPATCHER_ERROR_CODES = ['mcp_invalid_request', 'mcp_invalid_envelope', 'mcp_method_not_found', 'mcp_unknown_tool',
+  'mcp_internal_error'] as const;
+export type McpDispatcherErrorCode = typeof MCP_DISPATCHER_ERROR_CODES[number];
+
+export interface McpDispatchResult {
+  httpStatus: number;
+  /** null 表示只回 HTTP 狀態（notification）。 */
+  body: Record<string, unknown> | null;
+}
+
+/** tools/list 回傳的工具定義（MCP tool 的 name、description、inputSchema）。 */
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/** 一個工具：只做自己的事（ARCHITECTURE〈元件獨立原則〉），不做權限檢查。 */
+export interface McpTool {
+  definition: McpToolDefinition;
+  call(args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
+}
+
+/** 工具清單：由 src/main/index.ts 建立後傳入 dispatcher。 */
+export interface McpToolRegistry {
+  list(): McpToolDefinition[];
+  get(name: string): McpTool | null;
+}
+
+export function createToolRegistry(tools: readonly McpTool[]): McpToolRegistry {
+  const byName = new Map(tools.map((tool) => [tool.definition.name, tool] as const));
+  return {
+    list: () => tools.map((tool) => tool.definition),
+    get: (name) => byName.get(name) ?? null,
+  };
+}
+
+/** 權限判斷的結果；拒絕時 `code` 是權限元件自己的錯誤代碼。 */
+export type McpToolCallDecision = { allowed: true } | { allowed: false; code: string };
+
+/** 呼叫工具前的權限判斷（T3.2 由 F5 權限元件實作；沒有傳入時一律允許）。 */
+export interface McpToolCallGuard {
+  check(call: { toolName: string; arguments: Record<string, unknown> }, signal: AbortSignal): Promise<McpToolCallDecision>;
+}
+
+export interface McpDispatcherConfig {
+  /** initialize 回傳的 MCP protocol 版本。 */
+  protocolVersion: string;
+  serverInfo: { name: string; version: string };
+}
+
+export interface McpDispatcherDeps {
+  config: McpDispatcherConfig;
+  tools: McpToolRegistry;
+  rateLimiter: RateLimiter;
+  guard?: McpToolCallGuard;
+  /** 只收到代碼，不含 request 內容。 */
+  onDiagnostic?: (code: McpDispatcherErrorCode) => void;
+}
+
+export function mapErrorToJsonRpc(
+  id: string | number | null,
+  error: unknown,
+  onDiagnostic?: (code: McpDispatcherErrorCode) => void,
+): { httpStatus: number; body: Record<string, unknown> } {
+  if (error instanceof McpDomainError) {
+    if (error.code === 'AUTH_INVALID' || error.code === 'REVOKED' || error.code === 'EXPIRED') {
+      return {
+        httpStatus: 401,
+        body: {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32001, message: error.message, data: { code: error.code } },
+        },
+      };
+    }
+    if (error.code === 'SCOPE_DENIED' || error.code === 'PERMISSION_DENIED' || error.code === 'APPROVAL_REQUIRED') {
+      return {
+        httpStatus: 403,
+        body: {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32003, message: error.message, data: { code: error.code } },
+        },
+      };
+    }
+    if (error.code === 'CONTROL_CHANGED') {
+      return {
+        httpStatus: 409,
+        body: {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32009, message: 'Account control changed during the request; the client may retry.', data: { code: error.code } },
+        },
+      };
+    }
+    if (error.code === 'RATE_LIMITED') {
+      return {
+        httpStatus: 429,
+        body: {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32005, message: error.message, data: { code: error.code } },
+        },
+      };
+    }
+    if (error.code === 'INVALID_INPUT' || error.code === 'MCP_INVALID_ACCOUNT_SCOPE') {
+      return {
+        httpStatus: 400,
+        body: {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: error.message, data: { code: error.code } },
+        },
+      };
+    }
+  }
+  try { onDiagnostic?.('mcp_internal_error'); }
+  catch { /* Diagnostics cannot affect the response or disclose the exception. */ }
+  return {
+    httpStatus: 500,
+    body: {
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32603,
+        message: 'Internal MCP server error.',
+      },
+    },
+  };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+export class McpDispatcher {
+  constructor(private readonly deps: McpDispatcherDeps) {}
+
+  /** 傳輸呼叫的入口（http-server.ts 的 McpJsonRpcHandler）。 */
+  async handleExternalJsonRpc(rawPayload: unknown, parentSignal?: AbortSignal): Promise<McpDispatchResult> {
+    if (!isPlainObject(rawPayload)) {
+      return { httpStatus: 400, body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'mcp_invalid_request' } } };
+    }
+    const rpc = rawPayload as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
+    const id = typeof rpc.id === 'string' || typeof rpc.id === 'number' || rpc.id === null ? rpc.id : null;
+    if (rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
+      return { httpStatus: 400, body: { jsonrpc: '2.0', id, error: { code: -32600, message: 'mcp_invalid_envelope' } } };
+    }
+    const signal = parentSignal ?? new AbortController().signal;
+
+    try {
+      switch (rpc.method) {
+        case 'initialize':
+          this.admit();
+          return { httpStatus: 200, body: { jsonrpc: '2.0', id, result: {
+            protocolVersion: this.deps.config.protocolVersion,
+            capabilities: { tools: { listChanged: false } },
+            serverInfo: { ...this.deps.config.serverInfo },
+          } } };
+        case 'notifications/initialized':
+          this.admit();
+          return { httpStatus: 202, body: null };
+        case 'ping':
+          this.admit();
+          return { httpStatus: 200, body: { jsonrpc: '2.0', id, result: {} } };
+        case 'tools/list':
+          this.admit();
+          return { httpStatus: 200, body: { jsonrpc: '2.0', id, result: { tools: this.deps.tools.list() } } };
+        case 'tools/call':
+          return await this.callTool(id, rpc.params, signal);
+        default:
+          return { httpStatus: 404, body: { jsonrpc: '2.0', id, error: { code: -32601, message: 'mcp_method_not_found' } } };
+      }
+    } catch (error) {
+      return mapErrorToJsonRpc(id, error, this.deps.onDiagnostic);
+    }
+  }
+
+  /** 速率限制（F4〈送出規則〉全域每分鐘次數）：每個方法都先過這一關（LINEJS executeLocalClientRead 的 rateLimiter）。 */
+  private admit(): void {
+    if (!this.deps.rateLimiter.tryAcquire()) throw new McpDomainError('RATE_LIMITED', 'rate_limit_exceeded');
+  }
+
+  /** tools/call：速率限制 → 找工具 → 權限判斷 → 工具。 */
+  private async callTool(id: string | number | null, rawParams: unknown, signal: AbortSignal): Promise<McpDispatchResult> {
+    const params = isPlainObject(rawParams) ? (rawParams as { name?: unknown; arguments?: unknown }) : {};
+    this.admit();
+    const tool = typeof params.name === 'string' ? this.deps.tools.get(params.name) : null;
+    if (!tool) {
+      return { httpStatus: 400, body: { jsonrpc: '2.0', id, error: { code: -32602, message: 'mcp_unknown_tool' } } };
+    }
+    const args = isPlainObject(params.arguments) ? params.arguments : {};
+    if (this.deps.guard) {
+      const decision = await this.deps.guard.check({ toolName: tool.definition.name, arguments: args }, signal);
+      if (!decision.allowed) throw new McpDomainError('PERMISSION_DENIED', decision.code);
+    }
+    const output = await tool.call(args, signal);
+    const isError = !!output && typeof output === 'object' && 'error' in output;
+    return { httpStatus: 200, body: { jsonrpc: '2.0', id, result: {
+      content: [{ type: 'text', text: JSON.stringify(output) }],
+      structuredContent: output,
+      isError,
+    } } };
+  }
+}

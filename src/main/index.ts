@@ -3,13 +3,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
-import { isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
+import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { AttachmentRepository, ExternalMonitorRepository, MetaRepository, migrate, openDatabase, type DatabaseSync } from './db/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
+import { createToolRegistry, McpDispatcher, McpHttpServer } from './mcp/index.js';
+import { SlidingWindowRateLimiter } from './system/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -29,6 +31,20 @@ const SYNC_CONFIG = {
   diagnosticFile: 'external-monitor-failure.json',
 } as const;
 
+/**
+ * F4 MCP server 的設定值（T3.1）。port 來自 settings.mcpPort；timeout、body 上限、socket 上限沿用照搬的 LINEJS 常數。
+ * log 代碼：mcp_start_failed（啟動失敗且沒有 errno 代碼）、mcp_transport_failed（傳輸層例外，http-server 的 onDiagnostic）。
+ */
+const MCP_CONFIG = {
+  /** 全域 rate limit：每分鐘 60 次（F4〈送出規則〉）。 */
+  rateLimit: { limit: 60, windowMs: 60_000 },
+  /** initialize 回傳的 protocol 版本（LINEJS 外部路徑的值）。 */
+  protocolVersion: '2024-11-05',
+  serverName: 'linebridge',
+  /** 使用送出 timeout（605 秒）的工具；其他 request 5 秒（F4〈Transport〉）。 */
+  sendToolNames: ['send_to_target'],
+} as const;
+
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
 // 所有資料都放在 %LOCALAPPDATA%\LineBridge，程式資料夾不寫入任何東西（SPEC §4）。
@@ -46,6 +62,8 @@ let syncSupervisor: SyncSupervisor | null = null;
 let attachments: AttachmentCollector | null = null;
 const thumbProbeAbort = new AbortController();
 let stopThumbProbe: (() => void) | null = null;
+/** T3.1 MCP HTTP server；結束時在 DB 關閉前停止。 */
+let mcpServer: McpHttpServer | null = null;
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
@@ -316,6 +334,29 @@ function startThumbKeyProbe(db: DatabaseSync, meta: MetaRepository, buildTrust: 
   stopThumbProbe = buildTrust.onChange(runThumbProbe);
 }
 
+/**
+ * T3.1：組裝 MCP（F4〈Transport〉〈系統元件〉）。傳輸只綁 127.0.0.1；dispatcher、速率限制、工具清單在這裡建立後傳入。
+ * T3.1 還沒有工具（T3.3 加入讀取工具），權限判斷在 T3.2 接上。log 只記代碼與 port，不記 request 內容。
+ */
+async function startMcpServer(): Promise<void> {
+  const dispatcher = new McpDispatcher({
+    config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
+    tools: createToolRegistry([]),
+    rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),
+    onDiagnostic: (code) => logger.warn('mcp', 'failed', { code }),
+  });
+  // settings 是預設 port 時不指定 port，讓照搬的 start() 在 EADDRINUSE 時改用隨機 port（F4〈Transport〉、LINEJS mcpHttpPort 未設定的行為）。
+  const server = new McpHttpServer(dispatcher, {
+    unref: true,
+    sendToolNames: MCP_CONFIG.sendToolNames,
+    onDiagnostic: () => logger.warn('mcp', 'failed', { code: 'mcp_transport_failed' }),
+    ...(settings.mcpPort === DEFAULT_MCP_PORT ? {} : { port: settings.mcpPort }),
+  });
+  mcpServer = server;
+  await server.start();
+  logger.info('mcp', 'listening', { port: server.status().port });
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -332,12 +373,15 @@ if (!app.requestSingleInstanceLock()) {
     if (shuttingDown) return;
     shuttingDown = true;
     event.preventDefault();
+    // T3.1：先停止 MCP（不再收新的 request、中止進行中的 request），DB 關閉前等它結束。
+    const mcpStopped = (mcpServer?.shutdown() ?? Promise.resolve()).catch(() => undefined);
     syncSupervisor?.shutdown();
     thumbProbeAbort.abort();
     stopThumbProbe?.();
     void (officialSync?.shutdown() ?? Promise.resolve()).catch(() => undefined)
       // T2.4：附件收集在 DB 關閉前停止（LINEJS stopAttachmentService；最多等 30 秒）。
-      .then(() => attachments?.shutdown()).catch(() => undefined).finally(() => {
+      .then(() => attachments?.shutdown()).catch(() => undefined).then(() => mcpStopped).finally(() => {
+      mcpServer = null;
       attachments = null;
       officialSync = null;
       database?.close();
@@ -349,6 +393,10 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     logger.info('app', 'started', { version: app.getVersion() });
     database = openAppDatabase();
+    // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。
+    startMcpServer().catch((err: unknown) => {
+      logger.error('mcp', 'start failed', { code: syncLogCode((err as NodeJS.ErrnoException).code, 'mcp_start_failed') });
+    });
     const locale = resolveLocale();
     mainWindow = createWindow(locale);
     tray = createTray(locale);
