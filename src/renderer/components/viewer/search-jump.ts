@@ -1,6 +1,5 @@
 // T7.3 搜尋結果跳轉（LineBridge 新增；審查 T7.3 第 1、2 輪 P2）。
 import type { ViewerMessage } from '../../../shared/ipc-contract.js';
-import { chronological } from './message-format.js';
 
 // 排序和 DB 分頁的 cursor 一樣用 (occurredAt, messageId)：比已載入最新的一則還新（或沒有任何已載入訊息）時，要從最新一頁往回讀；
 // 否則從 cursor 往前分頁。
@@ -18,7 +17,16 @@ export function isNewerThanLoaded(result: { occurredAt: string; messageId: strin
  */
 export function mergeJumpPages(current: ViewerMessage[], pages: ViewerMessage[], newer: boolean): ViewerMessage[] {
   const unique = [...new Map(pages.map((item) => [item.messageId, item])).values()];
-  if (newer) return chronological(unique);
+  if (newer) return byCursorOrder(unique);
   const known = new Set(current.map((item) => item.messageId));
-  return chronological([...unique.filter((item) => !known.has(item.messageId)), ...current]);
+  return byCursorOrder([...unique.filter((item) => !known.has(item.messageId)), ...current]);
+}
+
+/**
+ * 由舊到新，排序和 DB 分頁的 cursor 一樣用 (occurredAt, messageId)（審查 T7.3 第 3 輪 P2）。
+ * 頁面是從新往舊收集的，只比時間（chronological）時，跨頁的同時間訊息會排成頁面順序。
+ */
+function byCursorOrder(messages: ViewerMessage[]): ViewerMessage[] {
+  return [...messages].sort((left, right) => left.occurredAt.localeCompare(right.occurredAt)
+    || (left.messageId < right.messageId ? -1 : left.messageId > right.messageId ? 1 : 0));
 }

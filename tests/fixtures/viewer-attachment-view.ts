@@ -61,6 +61,7 @@ function fakeMessage(index: number): ViewerMessage {
     deletedAtSource: false, recalledContent: null, recalledKind: null, edited: null, attachments: [],
   };
 }
+const sameTime = (index: number): ViewerMessage => ({ ...fakeMessage(index), occurredAt: '2026-01-01T00:00:00.000Z' });
 const range = (from: number, to: number): ViewerMessage[] => Array.from({ length: to - from + 1 }, (_, offset) => fakeMessage(from + offset));
 const ids = (from: number, to: number): string[] => range(from, to).map((item) => item.messageId);
 /** 每頁由舊到新，頁面從最新往回。 */
@@ -74,6 +75,9 @@ export const FAKE_JUMP_MERGE_CASES: Array<{ name: string; current: ViewerMessage
   // 從 cursor 往前：接在已載入最舊那一則之前，不重複。
   { name: 'older target', current: range(151, 225), pages: pages([76, 150], [1, 75]), newer: false, expected: ids(1, 225) },
   { name: 'older target, overlap', current: range(151, 225), pages: pages([140, 160]), newer: false, expected: ids(140, 225) },
+  // 同一時間的訊息跨兩頁：依 (occurredAt, messageId) 排，不是頁面順序。
+  { name: 'same time across pages', current: [], pages: [sameTime(3), sameTime(4), sameTime(1), sameTime(2)], newer: true,
+    expected: [sameTime(1), sameTime(2), sameTime(3), sameTime(4)].map((item) => item.messageId) },
 ];
 
 /** viewer:retryAttachment：collector 回傳的結果 → IPC 結果。 */

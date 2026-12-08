@@ -11,6 +11,7 @@
 // - 上方的聊天室內搜尋（ChatSearch）；點結果時往前載入，直到找到那則訊息，捲動過去並短暫標示。
 // - 300 則的顯示視窗與附件狀態輪詢。LINEJS 由 main 推送 refreshRevision 觸發重讀；LineBridge 還沒有事件推送（T6），
 //   改成選中的聊天室定期分頁重讀全部已載入的訊息，收回、編輯、reaction、附件狀態的變更都會反映。
+//   新訊息多到接不上已載入的範圍時，改用讀到的最新一段取代時間軸（不留缺口）。
 // 版面、class 名稱、泡泡分組（run）、日期分隔、收回／刪除／編輯標示、系統事件與內容卡片的判斷照搬。
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { VIEWER_PAGE_LIMIT_MAX, type ViewerConversation, type ViewerMessage, type ViewerSearchResult } from '../../../shared/ipc-contract.js';
@@ -185,9 +186,9 @@ export function Conversations() {
         const fresh: ViewerMessage[] = [];
         let pageCursor: string | null = null;
         let olderCursorWhenEmpty: string | null = null;
-        // 已載入的訊息最多分幾頁讀回（加 1 頁容納這段期間的新訊息）。
-        const maxPages = Math.ceil(Math.max(loaded.length, 1) / VIEWER_PAGE_LIMIT_MAX) + 1;
-        for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+        // 讀到已載入最舊的那一則（範圍接上）為止，最多 JUMP_MAX_PAGES 頁（審查 T7.3 第 3 輪 P2：新訊息多於一頁時不能停在中間）。
+        let connected = !oldestId;
+        for (let pageIndex = 0; pageIndex < JUMP_MAX_PAGES; pageIndex += 1) {
           const limit = oldestId ? VIEWER_PAGE_LIMIT_MAX : PAGE_SIZE;
           const page = await api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: pageCursor, limit });
           if (!alive || generation !== requestGeneration.current || version !== timelineVersion.current || jumping.current) return;
@@ -195,11 +196,22 @@ export function Conversations() {
           // 頁內由舊到新：讀到已載入最舊的那一則時，只取它之後的部分，不把更舊的歷史帶進來。
           const boundary = oldestId ? page.messages.findIndex((item) => item.messageId === oldestId) : -1;
           fresh.push(...(boundary >= 0 ? page.messages.slice(boundary) : page.messages));
-          if (!oldestId || !page.olderCursor || boundary >= 0) break;
           pageCursor = page.olderCursor;
+          // 沒有更舊的頁：讀到的已經涵蓋到最早，mergeRefreshed 只取已載入範圍以內與更新的部分，也是連續的。
+          if (boundary >= 0 || !page.olderCursor) connected = true;
+          if (!oldestId || connected) break;
         }
         const node = timeline.current;
         const atBottom = nearBottom.current || (node ? node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX : false);
+        if (!connected) {
+          // 新訊息太多、接不上已載入的範圍：改用讀到的這一段（最新 → 往回）取代時間軸，cursor 接在最後一頁之後，不留缺口。
+          timelineVersion.current += 1;
+          anchor.current = null;
+          if (atBottom) { nearBottom.current = true; jumpToBottom.current = true; }
+          setMessages(mergeJumpPages([], fresh, true));
+          setCursor(pageCursor);
+          return;
+        }
         // 原本沒有訊息：這次讀到的就是第一頁，cursor 從這一頁接下去。
         if (!oldestId && fresh.length > 0) setCursor(olderCursorWhenEmpty);
         setMessages((current) => {
@@ -388,7 +400,7 @@ export function Conversations() {
       captureAnchor();
       setMessages((current) => chronological([...page.messages.filter((item) => !current.some((existing) => existing.messageId === item.messageId)), ...current]));
       setCursor(page.olderCursor);
-    } catch { if (generation === requestGeneration.current) { anchor.current = null; setLoadFailed(true); } }
+    } catch { if (generation === requestGeneration.current && version === timelineVersion.current) { anchor.current = null; setLoadFailed(true); } }
     finally {
       if (olderRequest.current === generation) olderRequest.current = null;
       if (generation === requestGeneration.current) setLoadingOlder(false);
