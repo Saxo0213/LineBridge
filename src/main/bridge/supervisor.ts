@@ -16,13 +16,16 @@ export const MONITOR_RETRY_CODES: ReadonlySet<string> = new Set([
   'external_monitor_reader_startup_failed', 'external_monitor_unknown',
 ]);
 
-/** 官方 DB 結構變更：bridge 的 schema 代碼（build-trust-session.ts SCHEMA_FAILURE_CODES 加上 mid_or_schema_mismatch）。 */
-export const SCHEMA_CHANGED_DETAILS: ReadonlySet<string> = new Set([
-  'source_schema_unsupported', 'snapshot_database_header_invalid', 'mid_or_schema_mismatch',
-]);
+/** LineBridge 新增的狀態分類（由組裝點傳入，ARCHITECTURE〈模組化介面〉）。 */
+export interface SyncClassification {
+  /** 官方 DB 結構變更的下層代碼：停止同步，不重試。 */
+  schemaChangedDetails: ReadonlySet<string>;
+  /** 官方 LINE 沒有執行時 bridge 回報的下層代碼。 */
+  lineNotRunningDetails: ReadonlySet<string>;
+}
 
-/** 官方 LINE 沒有執行時 bridge 回報的代碼。 */
-export const LINE_NOT_RUNNING_DETAIL = 'process_missing';
+/** 代碼格式：`code` 或 `code:phase:detail`（小寫加底線）。不符合的（自由文字）不當成代碼。 */
+const CODE_PATTERN = /^[a-z][a-z0-9_]{0,63}(:[a-z][a-z0-9_]{0,63}){0,3}$/;
 
 /**
  * 同步狀態（syncStatus 事件的內容）。錯誤代碼清單（ARCHITECTURE〈錯誤代碼〉）：
@@ -45,6 +48,7 @@ export interface SyncSupervisorConfig {
   retryInitialMs: number;
   /** 等待時間的上限（LINEJS MONITOR_RETRY_MAX_MS）。 */
   retryMaxMs: number;
+  classification: SyncClassification;
 }
 
 export interface SyncSupervisorDeps extends SyncSupervisorConfig {
@@ -71,19 +75,26 @@ function codeParts(code: string | null | undefined): string[] {
  * 依失敗代碼決定狀態與是否重試。
  * - `monitorCode` 是監控的代碼（LINEJS 的 retry 判斷用這個），`detail` 是下層原因碼。
  */
-export function classifySyncFailure(monitorCode: string | null, detail: string | null): { state: SyncState; retry: boolean } {
+export function classifySyncFailure(monitorCode: string | null, detail: string | null,
+  classification: SyncClassification): { state: SyncState; retry: boolean } {
   const parts = [...codeParts(monitorCode), ...codeParts(detail)];
-  if (parts.some((part) => SCHEMA_CHANGED_DETAILS.has(part))) return { state: 'schema_changed', retry: false };
+  if (parts.some((part) => classification.schemaChangedDetails.has(part))) return { state: 'schema_changed', retry: false };
   if (!monitorCode || !MONITOR_RETRY_CODES.has(monitorCode)) return { state: 'stopped', retry: false };
-  return { state: parts.includes(LINE_NOT_RUNNING_DETAIL) ? 'waiting_for_line' : 'retrying', retry: true };
+  return { state: parts.some((part) => classification.lineNotRunningDetails.has(part)) ? 'waiting_for_line' : 'retrying', retry: true };
 }
 
-/** 啟動結果的狀態。`OFFICIAL_IDENTITY_UNAVAILABLE` 的 message 是下層代碼。 */
-export function classifyStartFailure(result: Extract<OfficialSyncStart, { ok: false }>): { state: SyncState; retry: boolean } {
-  const parts = codeParts(result.message);
-  if (parts.some((part) => SCHEMA_CHANGED_DETAILS.has(part))) return { state: 'schema_changed', retry: false };
+/** 啟動失敗的代碼：message 符合代碼格式時是下層代碼（例如 `OFFICIAL_IDENTITY_UNAVAILABLE` 的 reader 原因碼），否則用 result.code。 */
+export function startFailureCode(result: Extract<OfficialSyncStart, { ok: false }>): string {
+  return CODE_PATTERN.test(result.message) ? result.message : result.code;
+}
+
+/** 啟動結果的狀態。 */
+export function classifyStartFailure(result: Extract<OfficialSyncStart, { ok: false }>,
+  classification: SyncClassification): { state: SyncState; retry: boolean } {
+  const parts = codeParts(startFailureCode(result));
+  if (parts.some((part) => classification.schemaChangedDetails.has(part))) return { state: 'schema_changed', retry: false };
   if (!result.retryable) return { state: 'stopped', retry: false };
-  return { state: parts.includes(LINE_NOT_RUNNING_DETAIL) ? 'waiting_for_line' : 'retrying', retry: true };
+  return { state: parts.some((part) => classification.lineNotRunningDetails.has(part)) ? 'waiting_for_line' : 'retrying', retry: true };
 }
 
 export class SyncSupervisor {
@@ -104,7 +115,7 @@ export class SyncSupervisor {
     clear: () => this.clearTimer(),
     resetDelay: () => { this.delayMs = this.deps.retryInitialMs; },
     schedule: (code) => {
-      const decision = classifySyncFailure(code ?? null, this.lastDetail);
+      const decision = classifySyncFailure(code ?? null, this.lastDetail, this.deps.classification);
       const fullCode = code ? (this.lastDetail ? `${code}:${this.lastDetail}` : code) : null;
       this.lastDetail = null;
       if (this.closing || !decision.retry) {
@@ -132,9 +143,10 @@ export class SyncSupervisor {
     if (this.status === null) this.publish({ state: 'starting', code: null, retryInMs: null });
     const result = await this.deps.start();
     if (result.ok || this.closing) return result;
-    const decision = classifyStartFailure(result);
-    if (decision.retry) this.arm(() => { void this.run(); }, decision.state, result.message || result.code);
-    else this.publish({ state: decision.state, code: result.message || result.code, retryInMs: null });
+    const decision = classifyStartFailure(result, this.deps.classification);
+    const code = startFailureCode(result);
+    if (decision.retry) this.arm(() => { void this.run(); }, decision.state, code);
+    else this.publish({ state: decision.state, code, retryInMs: null });
     return result;
   }
 

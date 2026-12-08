@@ -18,6 +18,13 @@ const SYNC_CONFIG = {
   /** 自動重試：第一次等 30 秒，每次加倍，最長 10 分鐘（LINEJS MONITOR_RETRY_INITIAL_MS／MONITOR_RETRY_MAX_MS）。 */
   retryInitialMs: 30_000,
   retryMaxMs: 600_000,
+  /** 同步狀態的分類（F1〈錯誤處理〉）：bridge 的下層代碼。 */
+  classification: {
+    /** 官方 DB 結構變更（build-trust-session.ts SCHEMA_FAILURE_CODES 加上 mid_or_schema_mismatch）：停止同步。 */
+    schemaChangedDetails: new Set(['source_schema_unsupported', 'snapshot_database_header_invalid', 'mid_or_schema_mismatch']),
+    /** 官方 LINE 沒有執行。 */
+    lineNotRunningDetails: new Set(['process_missing']),
+  },
   /** 同步失敗時的本機診斷檔名（只含代碼，LINEJS 放在 userData）。 */
   diagnosticFile: 'external-monitor-failure.json',
 } as const;
@@ -206,6 +213,7 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
   const supervisor = new SyncSupervisor({
     retryInitialMs: SYNC_CONFIG.retryInitialMs,
     retryMaxMs: SYNC_CONFIG.retryMaxMs,
+    classification: SYNC_CONFIG.classification,
     start: () => startOfficialLineSync({ runtime: runtime(), store: meta, beginImport: beginExternalImport,
       identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs }),
     resume: () => runtime().resumeExternalMonitor(meta.getSelectedExternalSource(), 'auto_retry'),
