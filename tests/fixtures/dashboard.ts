@@ -107,3 +107,7 @@ export const FAKE_NEW_POLL = { type: 'syncPolled', seq: 11, at: '2026-12-08T02:0
 export const FAKE_OLD_STATUS = { type: 'syncStatus', seq: 12, state: 'monitoring', code: null, retryInMs: null } as const satisfies DashboardEvent;
 export const FAKE_NEW_STATUS = { type: 'syncStatus', seq: 13, state: 'schema_changed', code: 'source_schema_unsupported',
   retryInMs: null } as const satisfies DashboardEvent;
+export const FAKE_OLD_PROGRESS = { type: 'syncProgress', seq: 14, stage: 'counting_rows', copiedBytes: null, totalBytes: null,
+  committedRows: '0', eligibleRows: null } as const satisfies DashboardEvent;
+export const FAKE_NEW_PROGRESS = { type: 'syncProgress', seq: 15, stage: 'importing_history', copiedBytes: null, totalBytes: null,
+  committedRows: '40', eligibleRows: '80' } as const satisfies DashboardEvent;

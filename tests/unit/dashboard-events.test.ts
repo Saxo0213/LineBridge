@@ -6,7 +6,8 @@ import { dashboardEventForRenderer, forwardDashboardEvents } from '../../src/mai
 import { IPC_CHANNELS } from '../../src/shared/ipc-contract.ts';
 import { INITIAL_DASHBOARD_EVENT_STATE, reduceDashboardEvent, type DashboardAction } from '../../src/renderer/hooks/useDashboardEvents.ts';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../../src/shared/dashboard-sync.ts';
-import { FAKE_DASHBOARD_EVENTS, FAKE_NEW_POLL, FAKE_NEW_STATUS, FAKE_OLD_POLL, FAKE_OLD_STATUS, FAKE_PENDING_B,
+import { FAKE_DASHBOARD_EVENTS, FAKE_NEW_POLL, FAKE_NEW_PROGRESS, FAKE_NEW_STATUS, FAKE_OLD_POLL, FAKE_OLD_PROGRESS, FAKE_OLD_STATUS,
+  FAKE_PENDING_B,
   FAKE_SYNC_SNAPSHOT_AFTER_EVENTS } from '../fixtures/dashboard.ts';
 
 /** 所有排列（到達順序）。 */
@@ -82,16 +83,17 @@ describe('dashboard state in the renderer', () => {
   });
 
   it('ends with the newest values whatever order the events and the snapshots arrive in', () => {
-    const olderSnapshot = [FAKE_OLD_POLL, FAKE_OLD_STATUS].reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT);
-    const newerSnapshot = [FAKE_NEW_POLL, FAKE_NEW_STATUS].reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT);
-    const actions: DashboardAction[] = [FAKE_OLD_POLL, FAKE_NEW_POLL, FAKE_OLD_STATUS, FAKE_NEW_STATUS,
+    // 兩個快照的欄位版本交錯：舊快照有新的 progress，新快照有舊的 progress。
+    const olderSnapshot = [FAKE_OLD_POLL, FAKE_OLD_STATUS, FAKE_NEW_PROGRESS].reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT);
+    const newerSnapshot = [FAKE_NEW_POLL, FAKE_NEW_STATUS, FAKE_OLD_PROGRESS].reduce(reduceSyncSnapshot, INITIAL_SYNC_SNAPSHOT);
+    const actions: DashboardAction[] = [FAKE_OLD_POLL, FAKE_NEW_POLL, FAKE_OLD_STATUS, FAKE_NEW_STATUS, FAKE_OLD_PROGRESS, FAKE_NEW_PROGRESS,
       { type: 'syncSnapshot', snapshot: olderSnapshot }, { type: 'syncSnapshot', snapshot: newerSnapshot }];
     const results = new Set(permutations(actions).map((order) => JSON.stringify(order.reduce(reduceDashboardEvent, INITIAL_DASHBOARD_EVENT_STATE).sync)));
     expect([...results].map((value) => JSON.parse(value) as unknown)).toEqual([{
       status: { state: 'schema_changed', code: 'source_schema_unsupported', retryInMs: null },
       lastPollAt: '2026-12-08T02:00:00.000Z',
-      progress: null,
-      versions: { status: 13, lastPollAt: 11, progress: 0 },
+      progress: { stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '40', eligibleRows: '80' },
+      versions: { status: 13, lastPollAt: 11, progress: 15 },
     }]);
   });
 
