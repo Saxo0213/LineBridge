@@ -157,6 +157,62 @@ describe('chat kind from the title bar call button', () => {
   });
 });
 
+describe('open_chat decision over the open chats whose title matches', () => {
+  const decide = (opened: { match: string; chatKind: string }[]) => ({ command: 'decide_opened', opened });
+
+  it('accepts a single exact match whatever the chat kind, and a group suffix only for a group', () => {
+    const responses = pure([
+      decide([{ match: 'exact', chatKind: 'one_to_one' }]),
+      decide([{ match: 'exact', chatKind: 'unknown' }]),
+      decide([{ match: 'group_suffix', chatKind: 'group' }]),
+    ]);
+    expect(responses).toEqual([
+      { ok: true, chosen: 0 },
+      { ok: true, chosen: 0 },
+      { ok: true, chosen: 0 },
+    ]);
+  });
+
+  it('waits when nothing matches yet or the group call button is not shown yet', () => {
+    const responses = pure([decide([]), decide([{ match: 'group_suffix', chatKind: 'unknown' }])]);
+    expect(responses).toEqual([
+      { ok: true, chosen: null },
+      { ok: true, chosen: null },
+    ]);
+  });
+
+  it('refuses a 1:1 whose name ends with an N人 field', () => {
+    expect(pure([decide([{ match: 'group_suffix', chatKind: 'one_to_one' }])])).toEqual([
+      { ok: false, code: 'uia_chat_kind_mismatch' },
+    ]);
+  });
+
+  it('refuses when more than one open chat matches, so another window cannot stand in for the candidate', () => {
+    const responses = pure([
+      decide([
+        { match: 'group_suffix', chatKind: 'group' },
+        { match: 'group_suffix', chatKind: 'one_to_one' },
+      ]),
+      decide([
+        { match: 'exact', chatKind: 'one_to_one' },
+        { match: 'exact', chatKind: 'one_to_one' },
+      ]),
+    ]);
+    expect(responses).toEqual([
+      { ok: false, code: 'uia_open_title_ambiguous', matched: 2 },
+      { ok: false, code: 'uia_open_title_ambiguous', matched: 2 },
+    ]);
+  });
+
+  it('rejects a malformed opened list', () => {
+    const responses = pure([{ command: 'decide_opened' }, decide([{ match: 'none', chatKind: 'group' }])]);
+    expect(responses).toEqual([
+      { ok: false, code: 'uia_argument_invalid', argument: 'opened' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'opened' },
+    ]);
+  });
+});
+
 describe('request and response contract', () => {
   it('answers one JSON line per non-blank request and echoes the id', () => {
     const responses = pure([

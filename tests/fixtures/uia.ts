@@ -32,6 +32,7 @@ export const UIA_ERROR_CODES = [
   'uia_invoke_unavailable',
   'uia_invoke_failed',
   'uia_open_title_mismatch',
+  'uia_open_title_ambiguous',
   'uia_chat_kind_mismatch',
   'uia_chat_not_open',
   'uia_title_not_found',
