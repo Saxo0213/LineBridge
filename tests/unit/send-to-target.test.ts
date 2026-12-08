@@ -61,7 +61,17 @@ interface SetupOptions {
   failLogState?: string;
   /** 狀態檢查時把聊天室權限改成這個等級（模擬排隊期間使用者改了權限）。 */
   levelDuringQueue?: 'read' | 'confirm' | 'auto';
+  /** 參數檢查之後（等待核准期間）DB 的聊天室名稱變了：之後的預期內容查詢回 null。 */
+  titleChangedAfterPrecheck?: boolean;
 }
+
+/**
+ * 假的預期內容：DB 裡最新一則的文字。假的 LINE 畫面最新一則一開始和 DB 相同，送出後換成剛送出的文字，DB 不會同步
+ * （T5.5 實機：同一批的第 2 則送出前，剛送出的那則還不在 DB）。找聊天室窗只在兩者相同時成功。
+ */
+interface FakeExpectation { latest: string }
+const DB_LATEST = 'Fake DB latest';
+const LOG_FAILURE = { ok: false, code: 'send_log_write_failed', cause: 'ERR_SQLITE_ERROR' };
 
 function setup(options: SetupOptions = {}) {
   const db = openDatabase(':memory:');
@@ -77,14 +87,29 @@ function setup(options: SetupOptions = {}) {
   const logger = createSendLogger(sendLog);
   const log = {
     nextRequestedAt: () => logger.nextRequestedAt(),
-    record: (entry: Parameters<typeof logger.record>[0]) => (entry.state === options.failLogState ? { ok: false } : logger.record(entry)),
+    record: (entry: Parameters<typeof logger.record>[0]) => (entry.state === options.failLogState ? LOG_FAILURE : logger.record(entry)),
   };
   const broker = createApprovalBroker({ store: pending, config: { timeoutMs: 600_000 }, setTimer: () => 0, clearTimer: () => undefined });
   const matchTitle = options.matchTitle ?? TITLE;
-  const tool = createSendToTargetTool<{ title: string }>({
+  let lineLatest = DB_LATEST;
+  let lookups = 0;
+  const tool = createSendToTargetTool<FakeExpectation>({
     ...fakePorts,
-    expectations: (title) => (title === matchTitle ? { title } : null),
-    findWindow: () => Promise.resolve(options.windowFailure ? { ok: false, ...options.windowFailure } : { ok: true }),
+    checkResult: async (title, text, before, abort) => {
+      const checked = await fakePorts.checkResult(title, text, before, abort);
+      if (checked.ok && checked.result === 'sent') lineLatest = text;
+      return checked;
+    },
+    expectations: (title) => {
+      lookups += 1;
+      if (title !== matchTitle || (options.titleChangedAfterPrecheck && lookups > 1)) return null;
+      return { latest: DB_LATEST };
+    },
+    findWindow: (_title, _abort, expectation) => {
+      if (options.windowFailure) return Promise.resolve({ ok: false, ...options.windowFailure });
+      return Promise.resolve(expectation.latest === lineLatest ? { ok: true } : { ok: false, code: 'chat_window_content_mismatch' });
+    },
+    withSent: (_expectation, text) => ({ latest: text }),
     checkState: () => {
       if (options.levelDuringQueue) permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, options.levelDuringQueue);
       return Promise.resolve({ ok: true });
@@ -234,19 +259,42 @@ describe('send_to_target results and send_log', () => {
     ] } });
   });
 
-  it('sends nothing when queued cannot be written', async () => {
+  it('sends nothing when queued cannot be written, and keeps the lower code', async () => {
     const ctx = setup({ failLogState: 'queued' });
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
-    expect(output(await ctx.call(args(['Fake sent 1', 'Fake sent 2']))).structuredContent).toEqual({ error: { code: 'send_log_write_failed' } });
+    expect(output(await ctx.call(args(['Fake sent 1', 'Fake sent 2']))).structuredContent).toEqual({ error: {
+      code: 'send_log_write_failed', cause: 'ERR_SQLITE_ERROR', results: [
+        { index: 0, state: 'failed', code: 'send_log_write_failed' }, { index: 1, state: 'failed', code: 'send_log_write_failed' },
+      ] } });
     expect(ctx.logRows()).toEqual([]);
   });
 
-  it('reports the real results with send_log_write_failed when a result cannot be written', async () => {
+  it('reports the real results with send_log_write_failed and the lower code when a result cannot be written', async () => {
     const ctx = setup({ failLogState: 'sent' });
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
     expect(output(await ctx.call(args(['Fake sent 1']))).structuredContent)
-      .toEqual({ error: { code: 'send_log_write_failed', results: [{ index: 0, state: 'sent' }] } });
+      .toEqual({ error: { code: 'send_log_write_failed', cause: 'ERR_SQLITE_ERROR', results: [{ index: 0, state: 'sent' }] } });
     expect(ctx.logRows()).toEqual([['Fake sent 1', 'queued', null]]);
+  });
+
+  it('sends the next items of a batch although the DB does not have the item just sent yet (T5.5 實機 B)', async () => {
+    const ctx = setup();
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    expect(output(await ctx.call(args(['Fake sent 1', 'Fake sent 2', 'Fake sent 1']))).structuredContent)
+      .toEqual({ results: [{ index: 0, state: 'sent' }, { index: 1, state: 'sent' }, { index: 2, state: 'sent' }] });
+  });
+
+  it('logs each item as failed when the chat name changed while waiting, and reports a failed write', async () => {
+    const changed = setup({ titleChangedAfterPrecheck: true });
+    changed.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    expect(output(await changed.call(args(['Fake sent 1']))).structuredContent)
+      .toEqual({ error: { code: 'send_target_mismatch', results: [{ index: 0, state: 'failed', code: 'send_target_mismatch' }] } });
+    expect(changed.logRows()).toEqual([['Fake sent 1', 'failed', 'send_target_mismatch']]);
+
+    const unlogged = setup({ titleChangedAfterPrecheck: true, failLogState: 'failed' });
+    unlogged.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    expect(output(await unlogged.call(args(['Fake sent 1']))).structuredContent).toEqual({ error: {
+      code: 'send_log_write_failed', cause: 'ERR_SQLITE_ERROR', results: [{ index: 0, state: 'failed', code: 'send_target_mismatch' }] } });
   });
 
   it('refuses a title that is not the name of that chat before any approval', async () => {

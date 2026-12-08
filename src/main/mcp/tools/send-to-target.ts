@@ -137,9 +137,23 @@ export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts {
   };
   log: {
     nextRequestedAt(): number;
+    /** 寫入失敗時回紀錄元件的代碼與下層代碼。 */
     record(entry: { chatType: string; chatId: string; text: string | null; requestedAt: number; state: SendLogState; error?: string | null }):
-      { ok: boolean };
+      { ok: boolean; code?: string; cause?: string };
   };
+  /**
+   * 同一批剛送出一則後，把它加進預期內容（uia 的 withSentMessage）。剛送出的訊息還沒同步進 DB，下一則開啟聊天室時的
+   * 內容比對要用它（T5.5 實機：第 2 則回 chat_window_content_mismatch）。sentAt 是這一項開始與結束的時刻（ISO）。
+   */
+  withSent(expectation: Expectation, text: string, sentAt: readonly string[]): Expectation;
+  now?: () => number;
+}
+
+type LogFailure = { code: string; cause?: string };
+
+function logFailureOf(written: { ok: boolean; code?: string; cause?: string }): LogFailure | null {
+  if (written.ok) return null;
+  return { code: written.code ?? 'send_log_write_failed', ...(written.cause ? { cause: written.cause } : {}) };
 }
 
 export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expectation>): McpTool {
@@ -168,42 +182,64 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       const { title, chatType, chatId, items } = parsed.value;
       const target = { chatType, chatId };
       const approved = context?.approved === true;
+      const now = deps.now ?? Date.now;
       const entries = items.map((item) => ({ text: item.text, requestedAt: deps.log.nextRequestedAt() }));
-      const record = (entry: { text: string; requestedAt: number }, state: SendLogState, error: string | null = null): boolean =>
-        deps.log.record({ ...target, text: entry.text, requestedAt: entry.requestedAt, state, error }).ok;
-      const expectation = deps.expectations(title, target);
+      // 第一個寫入失敗（紀錄元件的代碼與下層代碼，T5.5 第 2 輪審查 P2）。
+      let logFailure: LogFailure | null = null;
+      const record = (entry: { text: string; requestedAt: number }, state: SendLogState, error: string | null = null): boolean => {
+        const failure = logFailureOf(deps.log.record({ ...target, text: entry.text, requestedAt: entry.requestedAt, state, error }));
+        if (failure && !logFailure) logFailure = failure;
+        return failure === null;
+      };
+      // 紀錄寫不進去時，外層代碼是 send_log_write_failed，cause 是紀錄元件的代碼，附上每一項的實際結果（已送出的不可以重送）。
+      const logIncomplete = (results: unknown[]) => {
+        const failure = logFailure as LogFailure | null;
+        return { error: { code: 'send_log_write_failed', ...(failure?.cause ? { cause: failure.cause } : {}), results } };
+      };
+
+      let expectation = deps.expectations(title, target);
       if (expectation === null) {
         // precheck 之後（等待核准期間）DB 的聊天室名稱變了。每一項都寫一筆 send_log（F4〈送出規則〉）：沒有排進佇列，直接記 failed。
-        for (const entry of entries) record(entry, 'failed', 'send_target_mismatch');
-        return { error: { code: 'send_target_mismatch' } };
+        const results = entries.map((entry, index) => {
+          record(entry, 'failed', 'send_target_mismatch');
+          return { index, state: 'failed' as const, code: 'send_target_mismatch' };
+        });
+        return logFailure ? logIncomplete(results) : { error: { code: 'send_target_mismatch', results } };
       }
 
       // queued 寫不進去：一項都不送（沒有紀錄就送出，事後無法對帳；T5.5 第 1 輪審查 P2）。已寫入 queued 的項目補記 failed。
       const queued = entries.map((entry) => record(entry, 'queued'));
       if (queued.some((ok) => !ok)) {
-        entries.forEach((entry, index) => { if (queued[index]) record(entry, 'failed', 'send_log_write_failed'); });
-        return { error: { code: 'send_log_write_failed' } };
+        const results = entries.map((entry, index) => {
+          if (queued[index]) record(entry, 'failed', 'send_log_write_failed');
+          return { index, state: 'failed' as const, code: 'send_log_write_failed' };
+        });
+        return logIncomplete(results);
       }
       // 一項開始後用不會中止的 signal 跑完（見檔頭）；連線中斷只影響還沒開始的項目。
       const itemSignal = new AbortController().signal;
       const details: (ItemResult | null)[] = entries.map(() => null);
       const states = await deps.queue.run(entries, async (entry, index) => {
-        const result = await sendOne(deps, title, target, entry.text, expectation, approved, itemSignal);
+        const current = expectation as Expectation;
+        const startedAt = new Date(now()).toISOString();
+        const result = await sendOne(deps, title, target, entry.text, current, approved, itemSignal);
         details[index] = result;
+        if (result.state === 'sent') {
+          const endedAt = new Date(now()).toISOString();
+          expectation = deps.withSent(current, entry.text, startedAt === endedAt ? [endedAt] : [startedAt, endedAt]);
+        }
         return result.state;
       }, signal);
 
-      let logged = true;
       const results = states.map((state, index) => {
         const detail = details[index];
         const code = state === 'skipped' ? 'send_queue_skipped' : detail?.code;
         const cause = state === 'skipped' ? undefined : detail?.cause;
         const entry = entries[index];
-        if (entry && !record(entry, state, logError(code, cause))) logged = false;
+        if (entry) record(entry, state, logError(code, cause));
         return { index, state, ...(code ? { code } : {}), ...(cause ? { cause } : {}) };
       });
-      // 結果寫不進 send_log：照實回報每一項的實際結果（已送出的不可以重送），外層代碼標明紀錄不完整。
-      if (!logged) return { error: { code: 'send_log_write_failed', results } };
+      if (logFailure) return logIncomplete(results);
       return results.every((result) => result.state === 'sent') ? { results } : { error: { code: 'send_incomplete', results } };
     },
   };

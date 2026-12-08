@@ -19,7 +19,7 @@ import { approvalLogState, createSendLogger, createSendQueue, SlidingWindowRateL
 import { createApprovalBroker, createPermissionGuard, createSendRecheck, isVisible, targetFromArguments, type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
 import { collectPlainTexts, createChatWindowFinder, createResultChecker, createSendAction, createStateChecker, createUiaClient,
-  previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
+  previewExpectation, recentTextMessages, withSentMessage, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -455,7 +455,7 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     timeoutMs: SEND_CONFIG.uiaRequestTimeoutMs,
   });
   const logger_: SendLogger = createSendLogger(new SendLogRepository(db));
-  const record = (entry: Parameters<SendLogger['record']>[0]): { ok: boolean } => {
+  const record = (entry: Parameters<SendLogger['record']>[0]): ReturnType<SendLogger['record']> => {
     // 不是 queued／sent 的項目（UIA 失敗、權限拒絕、核准未通過…）寫一般 log：只記狀態與代碼（含下層代碼），不記文字或聊天室。
     if (entry.state !== 'queued' && entry.state !== 'sent') logger.warn('send', 'item', { state: entry.state, code: entry.error ?? null });
     const written = logger_.record(entry);
@@ -487,6 +487,7 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     pressEnter: (title, text, signal) => sendAction.pressEnter(title, text, signal),
     checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
     recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG),
+    withSent: withSentMessage,
     queue: createSendQueue(SEND_CONFIG.queue),
     log,
   });
