@@ -33,6 +33,7 @@ const CODE_PATTERN = /^[a-z][a-z0-9_]{0,63}(:[a-z][a-z0-9_]{0,63}){0,3}$/;
  * - retrying：暫時性失敗，依退避間隔重試。
  * - schema_changed：官方 DB 結構變更，停止同步，不重試（需要更新 LineBridge）。
  * - stopped：需要使用者處理的失敗，停止同步，不重試。
+ * - sync_import_failed：失敗階段沒有代碼（LINEJS 的英文 fallback）時的 `code`。
  * `code` 是下層代碼（例如 `external_monitor_reader_failed:process_missing`），沒有時為 null。
  */
 export type SyncState = 'starting' | 'importing' | 'monitoring' | 'waiting_for_line' | 'retrying' | 'schema_changed' | 'stopped';
@@ -52,8 +53,8 @@ export interface SyncSupervisorConfig {
 }
 
 export interface SyncSupervisorDeps extends SyncSupervisorConfig {
-  /** 讀取官方 LINE 帳號後啟動匯入或監控（startOfficialLineSync）。 */
-  start(): Promise<OfficialSyncStart>;
+  /** 讀取官方 LINE 帳號後啟動匯入或監控（startOfficialLineSync）。signal 在 shutdown 時中止。 */
+  start(signal: AbortSignal): Promise<OfficialSyncStart>;
   /** LINEJS resumeExternalMonitor('auto_retry')。 */
   resume(): Promise<void>;
   /** LINEJS 計時器的檢查：closing 或 externalImportOwner 存在時不重試。 */
@@ -88,6 +89,11 @@ export function startFailureCode(result: Extract<OfficialSyncStart, { ok: false 
   return CODE_PATTERN.test(result.message) ? result.message : result.code;
 }
 
+/** 失敗階段的代碼：message 符合代碼格式時用它，否則（LINEJS 的英文 fallback）用 `sync_import_failed`。 */
+export function failedStageCode(message: string | null): string {
+  return message !== null && CODE_PATTERN.test(message) ? message : 'sync_import_failed';
+}
+
 /** 啟動結果的狀態。 */
 export function classifyStartFailure(result: Extract<OfficialSyncStart, { ok: false }>,
   classification: SyncClassification): { state: SyncState; retry: boolean } {
@@ -104,6 +110,10 @@ export class SyncSupervisor {
   private closing = false;
   private lastDetail: string | null = null;
   private status: SyncStatus | null = null;
+  /** shutdown 時中止進行中的啟動（帳號讀取）。 */
+  private readonly abort = new AbortController();
+  /** 進行中的啟動；shutdown 等它結束後才回傳（M2 里程碑審查：關閉 DB 前要等帳號讀取清理完）。 */
+  private inFlight: Promise<OfficialSyncStart> | null = null;
 
   constructor(deps: SyncSupervisorDeps) {
     this.deps = deps;
@@ -131,17 +141,40 @@ export class SyncSupervisor {
     this.lastDetail = diagnostic.detail;
   }
 
-  /** createExternalMonitorRuntime 的 onProgress：匯入中／監控中。失敗由 schedule 處理。 */
-  observeProgress(progress: { stage: string }): void {
+  /** createExternalMonitorRuntime 的 onProgress：匯入中／監控中；失敗見 observeFailure。 */
+  observeProgress(progress: { stage: string; message?: string | null }): void {
     if (progress.stage === 'monitoring') this.publish({ state: 'monitoring', code: null, retryInMs: null });
-    else if (progress.stage !== 'failed' && progress.stage !== 'complete') this.publish({ state: 'importing', code: null, retryInMs: null });
+    else if (progress.stage === 'failed') this.observeFailure(progress.message ?? null);
+    else if (progress.stage !== 'complete') this.publish({ state: 'importing', code: null, retryInMs: null });
+  }
+
+  /**
+   * 失敗階段（M2 里程碑審查）：初次匯入遇到不是 ExternalMonitorDiagnosticFailure 的錯誤（例如 `reader_source_unsupported:…`）時，
+   * LINEJS 以 schedule(null) 結束、不重試，狀態會停在匯入中。這裡依 failed 的 message（`code` 或 `code:detail`）補上停止的狀態。
+   * 會重試的代碼交給 schedule 處理；schedule 已經發布重試或停止狀態時不覆蓋。
+   */
+  private observeFailure(message: string | null): void {
+    const state = this.status?.state;
+    if (state !== 'starting' && state !== 'importing' && state !== 'monitoring') return;
+    const code = failedStageCode(message);
+    const [monitorCode = null, ...rest] = codeParts(code);
+    const decision = classifySyncFailure(monitorCode, rest.length > 0 ? rest.join(':') : null, this.deps.classification);
+    if (decision.retry) return;
+    this.publish({ state: decision.state, code, retryInMs: null });
   }
 
   /** 啟動同步；失敗時依代碼決定重試或停止。 */
   async run(): Promise<OfficialSyncStart> {
     if (this.closing) return { ok: false, code: 'SERVICE_CLOSING', message: 'Service is closing.', retryable: false };
     if (this.status === null) this.publish({ state: 'starting', code: null, retryInMs: null });
-    const result = await this.deps.start();
+    const pending = this.deps.start(this.abort.signal);
+    this.inFlight = pending;
+    let result: OfficialSyncStart;
+    try {
+      result = await pending;
+    } finally {
+      if (this.inFlight === pending) this.inFlight = null;
+    }
     if (result.ok || this.closing) return result;
     const decision = classifyStartFailure(result, this.deps.classification);
     const code = startFailureCode(result);
@@ -150,9 +183,12 @@ export class SyncSupervisor {
     return result;
   }
 
-  shutdown(): void {
+  /** 停止重試、中止進行中的啟動，等它結束（不論成功或失敗）。 */
+  async shutdown(): Promise<void> {
     this.closing = true;
     this.clearTimer();
+    this.abort.abort();
+    await this.inFlight?.catch(() => undefined);
   }
 
   private arm(action: () => void, state: SyncState, code: string | null): void {

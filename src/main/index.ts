@@ -58,6 +58,9 @@ let database: DatabaseSync | null = null;
 let officialSync: ExternalMonitorRuntime | null = null;
 /** T2.5 自動重試與同步狀態。 */
 let syncSupervisor: SyncSupervisor | null = null;
+/** 同步的啟動工作（建立 importer、讀取帳號）；結束時中止並等它結束，再停止同步與關閉 DB（M2 里程碑審查）。 */
+let syncStarting: Promise<void> | null = null;
+const syncStartAbort = new AbortController();
 /** T2.4 附件收集與縮圖金鑰探測；結束時在 DB 關閉前停止。 */
 let attachments: AttachmentCollector | null = null;
 const thumbProbeAbort = new AbortController();
@@ -224,6 +227,7 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     importerFailure = externalMonitorBootstrapReason(err);
     logger.warn('sync', 'reader bootstrap failed', { reason: importerFailure ?? null });
   }
+  if (syncStartAbort.signal.aborted) return;
   const thumbKeys = createThumbKeys(meta, buildTrust);
   attachments = createAttachmentCollector(db, meta, thumbKeys);
   // LINEJS facade 啟動時：一次背景 sweep，重試 queued／failed／expired 的外部附件（T2.4 驗收 2）。
@@ -234,8 +238,8 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     retryInitialMs: SYNC_CONFIG.retryInitialMs,
     retryMaxMs: SYNC_CONFIG.retryMaxMs,
     classification: SYNC_CONFIG.classification,
-    start: () => startOfficialLineSync({ runtime: runtime(), store: meta, beginImport: beginExternalImport,
-      identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs }),
+    start: (signal) => startOfficialLineSync({ runtime: runtime(), store: meta, beginImport: beginExternalImport,
+      identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs, signal }),
     resume: () => runtime().resumeExternalMonitor(meta.getSelectedExternalSource(), 'auto_retry'),
     busy: () => runtime().state.closing || runtime().state.externalImportOwner !== null,
     // syncStatus：T4.1 的 event bus 完成前先寫 log（只記狀態與代碼）。
@@ -270,6 +274,7 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
   // 失敗時 message 可能是原因碼，也可能是 LINEJS 的英文說明；只有符合代碼格式的才記錄。
   logger.info('sync', 'start', started.ok ? { ok: true }
     : { ok: false, code: started.code, reason: syncLogCode(started.message, null), retryable: started.retryable });
+  if (syncStartAbort.signal.aborted) return;
   startThumbKeyProbe(db, meta, buildTrust, thumbKeys, officialSync, attachments);
 }
 
@@ -375,10 +380,13 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault();
     // T3.1：先停止 MCP（不再收新的 request、中止進行中的 request），DB 關閉前等它結束。
     const mcpStopped = (mcpServer?.shutdown() ?? Promise.resolve()).catch(() => undefined);
-    syncSupervisor?.shutdown();
+    // M2 里程碑審查：中止啟動中的工作（建立 importer、讀取帳號）並等它結束，再停止已建立的匯入或監控。
+    syncStartAbort.abort();
+    const syncStartStopped = Promise.all([syncStarting ?? Promise.resolve(), syncSupervisor?.shutdown() ?? Promise.resolve()])
+      .catch(() => undefined);
     thumbProbeAbort.abort();
     stopThumbProbe?.();
-    void (officialSync?.shutdown() ?? Promise.resolve()).catch(() => undefined)
+    void syncStartStopped.then(() => officialSync?.shutdown()).catch(() => undefined)
       // T2.4：附件收集在 DB 關閉前停止（LINEJS stopAttachmentService；最多等 30 秒）。
       .then(() => attachments?.shutdown()).catch(() => undefined).then(() => mcpStopped).finally(() => {
       mcpServer = null;
@@ -401,7 +409,7 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow = createWindow(locale);
     tray = createTray(locale);
     if (database) {
-      startOfficialSync(database).catch((err: unknown) => {
+      syncStarting = startOfficialSync(database).catch((err: unknown) => {
         logger.error('sync', 'start failed', { code: syncLogCode((err as Error).message, 'sync_start_failed') });
       });
     }

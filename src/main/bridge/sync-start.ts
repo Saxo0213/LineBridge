@@ -20,6 +20,8 @@ export interface OfficialLineSyncDeps {
   beginImport: typeof beginExternalImport;
   /** 讀取官方 LINE 帳號的期限（毫秒），由設定傳入。 */
   identityTimeoutMs: number;
+  /** 關閉時中止帳號讀取（M2 里程碑審查）。 */
+  signal: AbortSignal;
 }
 
 /** 錯誤代碼清單（ARCHITECTURE〈錯誤代碼〉）：本元件自己的代碼，加上 beginExternalImport 的代碼。 */
@@ -27,13 +29,18 @@ export type OfficialSyncStart =
   | ExternalImportStart
   | { ok: false; code: 'OFFICIAL_IDENTITY_UNAVAILABLE'; message: string; retryable: boolean };
 
+const CLOSING: OfficialSyncStart = { ok: false, code: 'SERVICE_CLOSING', message: 'Service is closing.', retryable: false };
+
 export async function startOfficialLineSync(deps: OfficialLineSyncDeps): Promise<OfficialSyncStart> {
+  if (deps.signal.aborted) return CLOSING;
   const importer = await deps.runtime.ensureOfficialSnapshotImporter();
+  if (deps.signal.aborted) return CLOSING;
   if (!importer?.readOfficialIdentity) {
     return { ok: false, code: 'EXTERNAL_IMPORT_UNAVAILABLE', message: 'LINE history import is not available in this build.', retryable: false };
   }
   let failureCode = 'reader_identity_failed';
-  const identity = await importer.readOfficialIdentity({ signal: AbortSignal.timeout(deps.identityTimeoutMs) }).catch((error: unknown) => {
+  const signal = AbortSignal.any([AbortSignal.timeout(deps.identityTimeoutMs), deps.signal]);
+  const identity = await importer.readOfficialIdentity({ signal }).catch((error: unknown) => {
     // 只保留 reader 的原因碼（例如 reader_inventory_failed），不保留其他文字。
     const message = error instanceof Error ? error.message : '';
     if (/^[a-z][a-z0-9_]{0,63}$/.test(message)) failureCode = message;
@@ -43,6 +50,8 @@ export async function startOfficialLineSync(deps: OfficialLineSyncDeps): Promise
     }
     return null;
   });
+  // 關閉中：帳號讀取已中止，不再讀 DB 或啟動匯入。
+  if (deps.signal.aborted) return CLOSING;
   if (!identity || identity.status !== 'supported') {
     return { ok: false, code: 'OFFICIAL_IDENTITY_UNAVAILABLE', message: identity?.status === 'unsupported' ? identity.errorCode : failureCode, retryable: true };
   }

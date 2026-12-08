@@ -1,7 +1,7 @@
 // T2.5 supervisor：只測資料輸入輸出（退避間隔、失敗代碼的分類）。計時器不測（ASTRA_REVIEW §2.5）。
 import { describe, expect, it } from 'vitest';
-import { classifyStartFailure, classifySyncFailure, nextRetryDelay, startFailureCode, type SyncClassification }
-  from '../../src/main/bridge/supervisor.js';
+import { classifyStartFailure, classifySyncFailure, failedStageCode, nextRetryDelay, startFailureCode, SyncSupervisor,
+  type SyncClassification, type SyncStatus } from '../../src/main/bridge/supervisor.js';
 
 const classification: SyncClassification = {
   schemaChangedDetails: new Set(['source_schema_unsupported', 'snapshot_database_header_invalid', 'mid_or_schema_mismatch']),
@@ -55,6 +55,40 @@ describe('classifyStartFailure', () => {
   it('stops when the result is not retryable', () => {
     expect(classifyStartFailure({ ok: false, code: 'EXTERNAL_IMPORT_UNAVAILABLE', retryable: false,
       message: 'LINE history import is not available in this build.' }, classification)).toEqual({ state: 'stopped', retry: false });
+  });
+});
+
+describe('failedStageCode', () => {
+  it('keeps a code-shaped failed message and replaces free text', () => {
+    expect(failedStageCode('source_schema_unsupported')).toBe('source_schema_unsupported');
+    expect(failedStageCode('external_monitor_reader_failed:process_missing')).toBe('external_monitor_reader_failed:process_missing');
+    expect(failedStageCode('LINE import failed.')).toBe('sync_import_failed');
+    expect(failedStageCode(null)).toBe('sync_import_failed');
+  });
+});
+
+describe('SyncSupervisor failed stage', () => {
+  // 只餵進度資料，看發布的狀態；這些情況都不排程重試，沒有計時器。
+  function statusesAfter(progress: { stage: string; message: string | null }[]): SyncStatus[] {
+    const statuses: SyncStatus[] = [];
+    const supervisor = new SyncSupervisor({ retryInitialMs: 1, retryMaxMs: 1, classification,
+      start: () => Promise.resolve({ ok: true }), resume: () => Promise.resolve(), busy: () => false,
+      onStatus: (status) => statuses.push(status) });
+    for (const item of progress) supervisor.observeProgress(item);
+    return statuses;
+  }
+  it('reports schema_changed when an import stops on an unsupported schema', () => {
+    expect(statusesAfter([{ stage: 'importing_history', message: null }, { stage: 'failed', message: 'source_schema_unsupported' }]))
+      .toEqual([{ state: 'importing', code: null, retryInMs: null },
+        { state: 'schema_changed', code: 'source_schema_unsupported', retryInMs: null }]);
+  });
+  it('reports stopped with sync_import_failed for a failure without a code', () => {
+    expect(statusesAfter([{ stage: 'importing_history', message: null }, { stage: 'failed', message: 'LINE import failed.' }]).at(-1))
+      .toEqual({ state: 'stopped', code: 'sync_import_failed', retryInMs: null });
+  });
+  it('leaves a retryable failure to the retry schedule', () => {
+    expect(statusesAfter([{ stage: 'monitoring', message: null }, { stage: 'failed', message: 'external_monitor_database_failed' }]))
+      .toEqual([{ state: 'monitoring', code: null, retryInMs: null }]);
   });
 });
 
