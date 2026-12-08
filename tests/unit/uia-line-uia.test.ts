@@ -266,7 +266,7 @@ describe('send result decision for one poll of the input box and the message lis
   it('reports sent when the input is empty and my text was appended as the last item', () => {
     const responses = pure([
       poll({ value: '', afterCount: 4, ...appended, afterLast: `${text}, 上午 9:01`, timedOut: false }),
-      poll({ value: '', afterCount: 3, ...appended, afterLast: `${text}, 下午 12:01, 已讀`, timedOut: false }),
+      poll({ value: '', afterCount: 4, ...appended, afterLast: `${text}, 下午 12:01, 已讀`, timedOut: false }),
       poll({ value: '', beforeCount: 0, beforeLast: null, afterCount: 1, afterPrev: null, afterLast: `${text}, 上午 9:01`, timedOut: false }),
     ]);
     expect(responses).toEqual(Array.from({ length: 3 }, () => ({ ok: true, result: 'sent' })));
@@ -280,12 +280,15 @@ describe('send result decision for one poll of the input box and the message lis
     expect(responses).toEqual([{ ok: true, result: 'unknown' }, { ok: true, result: 'unknown' }]);
   });
 
-  it('does not take a shrunk or scrolled list as a new item', () => {
+  it('does not take a shrunk, scrolled or same-length list as a new item', () => {
     const responses = pure([
       poll({ value: '', afterCount: 2, afterPrev: 'Fake Person A, 更早, 上午 8:00', afterLast: `${text}, 上午 8:30`, timedOut: true }),
       poll({ value: '', afterCount: 3, afterPrev: 'Fake Person A, 更早, 上午 8:00', afterLast: `${text}, 上午 8:30`, timedOut: true }),
+      // 等長清單往下捲一格：[A, B, C] → [B, C, D]，D 是以前傳過的同一段文字（第 2 輪審查 P1-3 的重現資料）。
+      poll({ value: '', afterCount: 3, ...appended, afterLast: `${text}, 上午 9:01`, timedOut: true }),
+      poll({ value: '', afterCount: 5, ...appended, afterLast: `${text}, 上午 9:01`, timedOut: true }),
     ]);
-    expect(responses).toEqual([{ ok: true, result: 'unknown' }, { ok: true, result: 'unknown' }]);
+    expect(responses).toEqual(Array.from({ length: 4 }, () => ({ ok: true, result: 'unknown' })));
   });
 
   it('keeps polling before the time limit while the result is not clear', () => {

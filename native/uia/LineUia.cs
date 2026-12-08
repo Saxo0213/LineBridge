@@ -1234,14 +1234,13 @@ internal static class LineUia {
   }
 
   /// <summary>
-  /// 訊息清單是否在最後「新增」了一項（純函式）：項目數沒有變少；送鍵前的最後一項現在是倒數第二項（往前移了一格）；
-  /// 而且項目數增加，或最後一項和送鍵前不同（清單項目數有上限時，新增一項後數量不變）。
+  /// 訊息清單是否在最後「新增」了一項（純函式）：項目數剛好多一項，而且送鍵前的最後一項現在是倒數第二項（往前移了一格）。
   /// 捲動或虛擬化換掉清單內容時，送鍵前的最後一項不會剛好在倒數第二項，不算新增（第 1 輪審查 P1-3）。
+  /// 項目數不變時，「新增一項、最前面一項被移出」和「往下捲一格」無法區分，不算新增（回 unknown；第 2 輪審查 P1-3）。
   /// </summary>
   internal static bool Appended(int beforeCount, string beforeLast, int afterCount, string afterPrev, string afterLast) {
-    if (afterLast == null || afterCount < beforeCount) return false;
-    if (!String.Equals(afterPrev, beforeLast, StringComparison.Ordinal)) return false;
-    return afterCount > beforeCount || !String.Equals(afterLast, beforeLast, StringComparison.Ordinal);
+    if (afterLast == null || afterCount != beforeCount + 1) return false;
+    return String.Equals(afterPrev, beforeLast, StringComparison.Ordinal);
   }
 
   /// <summary>

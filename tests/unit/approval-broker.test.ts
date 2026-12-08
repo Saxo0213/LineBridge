@@ -1,30 +1,40 @@
 // T5.4 核准元件與 PendingSendRepository：給定請求與決定，斷言回傳結果與 pending_sends 的資料列（in-memory DB，只用假資料）。
-// 逾時用注入的計時器表示「時限已到」（立即觸發），不用假時鐘、不等真實時間（ASTRA_REVIEW §2.5）。
+// 期限用注入的現在時刻（資料）表示，計時器永遠不觸發；不用假時鐘、不模擬計時回呼（ASTRA_REVIEW §2.5，T5.4 第 1 輪審查 P2）。
+// 計時器真的到期的情況由 verify:approval 驗收腳本以真實時間執行。
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/main/db/connection.ts';
 import { migrate } from '../../src/main/db/migrate.ts';
 import { PendingSendRepository } from '../../src/main/db/repositories/pending-sends.ts';
-import { createApprovalBroker, type ApprovalDeps, type PendingSendView } from '../../src/main/permissions/index.ts';
+import { createApprovalBroker, type ApprovalStore, type PendingSendView } from '../../src/main/permissions/index.ts';
 import { FAKE_DIRECT } from '../fixtures/permissions.ts';
 
 const ITEMS = [{ type: 'text', text: 'Fake text' }];
 const REQUEST = { chatType: FAKE_DIRECT.chatType, chatId: FAKE_DIRECT.chatId, items: ITEMS };
 const NOW = 1_700_000_000_000;
+const TIMEOUT = 600_000;
 
 /** 時限永遠不到的計時器。 */
 const never = { setTimer: () => 0, clearTimer: () => undefined };
-/** 時限已經到了的計時器（下一個 microtask 觸發）。 */
-const elapsed = { setTimer: (callback: () => void) => { queueMicrotask(callback); return 0; }, clearTimer: () => undefined };
 
-function setup(timer: Pick<ApprovalDeps, 'setTimer' | 'clearTimer'> = never) {
+function setup(clock: { now: number } = { now: NOW }, wrap: (store: PendingSendRepository) => ApprovalStore = (store) => store) {
   const db = openDatabase(':memory:');
   migrate(db);
   const store = new PendingSendRepository(db);
   let next = 0;
-  const broker = createApprovalBroker({ store, config: { timeoutMs: 600_000 }, now: () => NOW, newId: () => `pending-${++next}`, ...timer });
+  const broker = createApprovalBroker({ store: wrap(store), config: { timeoutMs: TIMEOUT }, now: () => clock.now,
+    newId: () => `pending-${++next}`, ...never });
   const created: PendingSendView[] = [];
   broker.onPendingSendCreated((view) => created.push(view));
   return { store, broker, created };
+}
+
+/** 決定時寫入失敗的 store（建立、查詢照常）。 */
+function failingDecide(store: PendingSendRepository): ApprovalStore {
+  return {
+    create: (entry) => { store.create(entry); },
+    decide: () => { throw Object.assign(new Error('disk full'), { code: 'ERR_SQLITE_ERROR' }); },
+    listPending: () => store.listPending(),
+  };
 }
 
 describe('approval broker', () => {
@@ -51,19 +61,61 @@ describe('approval broker', () => {
     expect(store.get('pending-1')).toMatchObject({ state: 'rejected' });
   });
 
-  it('expires when the time limit passes, and it can no longer be approved', async () => {
-    const { store, broker } = setup(elapsed);
-    expect(await broker.request(REQUEST, new AbortController().signal)).toEqual({ outcome: 'expired', id: 'pending-1', code: 'approval_expired' });
-    expect(store.get('pending-1')).toMatchObject({ state: 'expired', decidedAt: NOW });
+  it('expires instead of approving once the time limit has passed, and it can no longer be approved', async () => {
+    const clock = { now: NOW };
+    const { store, broker } = setup(clock);
+    const waiting = broker.request(REQUEST, new AbortController().signal);
+    clock.now = NOW + TIMEOUT;
+    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_expired' });
+    expect(await waiting).toEqual({ outcome: 'expired', id: 'pending-1', code: 'approval_expired' });
+    expect(store.get('pending-1')).toMatchObject({ state: 'expired', decidedAt: NOW + TIMEOUT });
     expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_not_pending' });
   });
 
-  it('treats a dropped connection as cancelled and stores it as expired', async () => {
-    const { store, broker } = setup();
+  it('approves just before the time limit', async () => {
+    const clock = { now: NOW };
+    const { broker } = setup(clock);
+    const waiting = broker.request(REQUEST, new AbortController().signal);
+    clock.now = NOW + TIMEOUT - 1;
+    expect(broker.approve('pending-1')).toEqual({ ok: true });
+    expect(await waiting).toEqual({ outcome: 'approved', id: 'pending-1' });
+  });
+
+  it('treats an already dropped connection as cancelled, stores it as expired, and never announces it', async () => {
+    const { store, broker, created } = setup();
     const controller = new AbortController();
     controller.abort();
     expect(await broker.request(REQUEST, controller.signal)).toEqual({ outcome: 'cancelled', id: 'pending-1', code: 'approval_cancelled' });
     expect(store.get('pending-1')).toMatchObject({ state: 'expired' });
+    expect(created).toEqual([]);
+    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_not_pending' });
+  });
+
+  it('treats a connection dropped while waiting as cancelled', async () => {
+    const { store, broker } = setup();
+    const controller = new AbortController();
+    const waiting = broker.request(REQUEST, controller.signal);
+    controller.abort();
+    expect(await waiting).toEqual({ outcome: 'cancelled', id: 'pending-1', code: 'approval_cancelled' });
+    expect(store.get('pending-1')).toMatchObject({ state: 'expired' });
+  });
+
+  it('ends the wait with the lower code when a cancel cannot be written, and refuses a later approval', async () => {
+    const { store, broker } = setup({ now: NOW }, failingDecide);
+    const controller = new AbortController();
+    const waiting = broker.request(REQUEST, controller.signal);
+    controller.abort();
+    expect(await waiting).toEqual({ outcome: 'error', code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
+    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_not_pending' });
+    expect(broker.listPending()).toEqual([]);
+    expect(store.get('pending-1')).toMatchObject({ state: 'pending' });
+  });
+
+  it('ends the wait when an approval cannot be written', async () => {
+    const { broker } = setup({ now: NOW }, failingDecide);
+    const waiting = broker.request(REQUEST, new AbortController().signal);
+    expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
+    expect(await waiting).toEqual({ outcome: 'error', code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
   });
 
   it('refuses to decide an unknown id', () => {
@@ -81,11 +133,11 @@ describe('approval broker', () => {
 
   it('reports a failed write without waiting', async () => {
     const broker = createApprovalBroker({
-      store: { create: () => { throw new Error('disk full'); }, decide: () => false, listPending: () => [] },
-      config: { timeoutMs: 600_000 },
+      store: { create: () => { throw Object.assign(new Error('disk full'), { code: 'ERR_SQLITE_ERROR' }); }, decide: () => false, listPending: () => [] },
+      config: { timeoutMs: TIMEOUT },
       ...never,
     });
-    expect(await broker.request(REQUEST, new AbortController().signal)).toEqual({ outcome: 'error', code: 'approval_store_failed' });
+    expect(await broker.request(REQUEST, new AbortController().signal)).toEqual({ outcome: 'error', code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
   });
 });
 
