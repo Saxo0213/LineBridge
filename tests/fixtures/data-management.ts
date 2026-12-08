@@ -1,5 +1,6 @@
 // T4.4 資料管理與 MCP client 設定的假資料：假的資料目錄內容、假的設定計畫。不含任何真實使用者資料或設定。
 import type { McpClientConfigPlan, SettingsLocaleInput } from '../../src/shared/ipc-contract.ts';
+import type { Locale } from '../../src/shared/i18n/index.ts';
 import { FAKE_BRIDGE_PATH, FAKE_NODE_COMMAND, FAKE_PORT } from './client-config.ts';
 
 /** 假的資料目錄內容（相對路徑 → 內容）。 */
@@ -38,7 +39,9 @@ export const FAKE_BAD_LOCALE_INPUTS: readonly unknown[] = [
 
 /** setLocale 的預期結果與 onError 紀錄。 */
 export const EXPECTED_LOCALE_OK = { ok: true, value: null } as const;
-export const EXPECTED_LOCALE_SET: readonly string[] = [FAKE_LOCALE_INPUT.locale];
+/** 假的設定儲存體的初始內容（語言還沒決定）與寫入後的預期內容。 */
+export const FAKE_INITIAL_SETTINGS: { readonly locale: Locale | null } = { locale: null };
+export const EXPECTED_LOCALE_SET: { readonly locale: Locale | null } = { locale: FAKE_LOCALE_INPUT.locale };
 export const EXPECTED_LOCALE_INVALID = { ok: false, code: 'dashboard_invalid_input', cause: null } as const;
 /** 寫入 settings 失敗時假錯誤帶的 errno 代碼，以及預期結果。 */
 export const FAKE_LOCALE_WRITE_ERRNO = 'EACCES';

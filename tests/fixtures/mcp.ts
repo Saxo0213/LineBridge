@@ -53,10 +53,10 @@ export function fakeInvalidInputError(): McpDomainError {
 }
 
 /** T8.1 dispatcher 交給 describeError 的錯誤代碼（FAKE_DOMAIN_ERROR_TOOL 拋出的那一個）。 */
-export const EXPECTED_DESCRIBED_CODES: readonly string[] = ['INVALID_INPUT'];
-
 /** T8.1 假的錯誤說明文字（依介面語言產生的說明由測試替身回傳這段固定文字）。 */
 export const FAKE_ERROR_DESCRIPTION = 'Fake description for the error code.';
+/** 假的說明表：只有 INVALID_INPUT 有說明，其他代碼沒有。 */
+export const FAKE_DESCRIPTIONS_BY_CODE: Readonly<Record<string, string>> = { INVALID_INPUT: FAKE_ERROR_DESCRIPTION };
 
 type ExpectedHttpResult = { httpStatus: number; body: Record<string, unknown> };
 

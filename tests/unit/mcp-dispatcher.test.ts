@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createToolRegistry, McpDispatcher, McpDomainError, mapErrorToJsonRpc, type McpDispatcherErrorCode, type McpTool,
   type McpToolCallGuard } from '../../src/main/mcp/index.ts';
 import { SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
-import { EXPECTED_DESCRIBED_CODES, FAKE_DOMAIN_ERROR_TOOL, FAKE_ECHO_TOOL, FAKE_ERROR_DESCRIPTION, FAKE_MCP_CONFIG, FAKE_REFUSING_TOOL,
+import { FAKE_DESCRIPTIONS_BY_CODE, FAKE_DOMAIN_ERROR_TOOL, FAKE_ECHO_TOOL, FAKE_ERROR_DESCRIPTION, FAKE_MCP_CONFIG, FAKE_REFUSING_TOOL,
   FAKE_SILENT_DESCRIBERS, FAKE_THROWING_TOOL, RPC_BAD_ENVELOPE, RPC_INITIALIZE, RPC_INITIALIZED, RPC_PING, RPC_TOOLS_LIST,
   RPC_UNKNOWN_METHOD, expectedDescribedInvalidInput, expectedInternalError, expectedUndescribedInvalidInput, fakeInvalidInputError,
   rpcToolsCall } from '../fixtures/mcp.ts';
@@ -172,15 +172,14 @@ describe('mapErrorToJsonRpc description (T8.1)', () => {
   });
 
   it('passes the error code to the describer through the dispatcher', async () => {
-    const asked: string[] = [];
+    // 說明表只有 INVALID_INPUT：回應帶說明，表示傳給 describer 的是這個代碼。
     const d = new McpDispatcher({
       config: FAKE_MCP_CONFIG,
       tools: createToolRegistry([FAKE_DOMAIN_ERROR_TOOL]),
       rateLimiter: new SlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 }),
-      describeError: (code) => { asked.push(code); return FAKE_ERROR_DESCRIPTION; },
+      describeError: (code) => FAKE_DESCRIPTIONS_BY_CODE[code] ?? null,
     });
     await d.handleExternalJsonRpc(RPC_INITIALIZE);
     expect(await d.handleExternalJsonRpc(rpcToolsCall(FAKE_DOMAIN_ERROR_TOOL.definition.name, {}, 7))).toEqual(expectedDescribedInvalidInput(7));
-    expect(asked).toEqual(EXPECTED_DESCRIBED_CODES);
   });
 });

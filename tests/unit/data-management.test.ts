@@ -9,7 +9,7 @@ import { createDataIpcHandlers, type DataIpcDeps, type DataIpcMcpClients } from 
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths.ts';
 import type { McpClientConfigPlan } from '../../src/shared/ipc-contract.ts';
 import type { Locale } from '../../src/shared/i18n/index.ts';
-import { EXPECTED_LOCALE_INVALID, EXPECTED_LOCALE_OK, EXPECTED_LOCALE_SET, EXPECTED_LOCALE_WRITE_ERRORS, EXPECTED_LOCALE_WRITE_FAILED,
+import { FAKE_INITIAL_SETTINGS, EXPECTED_LOCALE_INVALID, EXPECTED_LOCALE_OK, EXPECTED_LOCALE_SET, EXPECTED_LOCALE_WRITE_ERRORS, EXPECTED_LOCALE_WRITE_FAILED,
   FAKE_BAD_LOCALE_INPUTS, FAKE_CLAUDE_PLAN, FAKE_CODEX_PLAN, FAKE_DATA_DIR, FAKE_DATA_FILES, FAKE_LOCALE_INPUT,
   FAKE_LOCALE_WRITE_ERRNO } from '../fixtures/data-management.ts';
 import { fakeCodedError } from '../fixtures/errors.ts';
@@ -79,11 +79,12 @@ describe('clear data request', () => {
   });
 });
 
-interface FakeDeps { deps: DataIpcDeps; cleared: number[]; applied: McpClientConfigPlan[]; locales: Locale[]; errors: unknown[] }
+interface FakeDeps { deps: DataIpcDeps; cleared: number[]; applied: McpClientConfigPlan[]; settings: { locale: Locale | null }; errors: unknown[] }
 
 function fakeDeps(overrides: Partial<DataIpcDeps> = {}, mcp: Partial<DataIpcMcpClients> = {}): FakeDeps {
   const cleared: number[] = [];
-  const locales: Locale[] = [];
+  /** 假的設定儲存體：setLocale 寫入後的設定內容。 */
+  const settings: { locale: Locale | null } = { ...FAKE_INITIAL_SETTINGS };
   const applied: McpClientConfigPlan[] = [];
   const mcpClients: DataIpcMcpClients = {
     preview: (client) => Promise.resolve({ ok: true, plan: client === 'claude' ? FAKE_CLAUDE_PLAN : FAKE_CODEX_PLAN }),
@@ -92,8 +93,8 @@ function fakeDeps(overrides: Partial<DataIpcDeps> = {}, mcp: Partial<DataIpcMcpC
   };
   return {
     deps: { dataDir: FAKE_DATA_DIR, clearItems: ['linebridge.db', 'attachments'], openFolder: () => Promise.resolve(''),
-      requestClear: () => { cleared.push(1); }, mcpClients, setLocale: (locale) => { locales.push(locale); }, ...overrides },
-    cleared, applied, locales, errors: [],
+      requestClear: () => { cleared.push(1); }, mcpClients, setLocale: (locale) => { settings.locale = locale; }, ...overrides },
+    cleared, applied, settings, errors: [],
   };
 }
 
@@ -169,13 +170,13 @@ describe('data IPC', () => {
   it('sets the interface language', () => {
     const fake = fakeDeps();
     expect(createDataIpcHandlers(fake.deps).setLocale(FAKE_LOCALE_INPUT)).toEqual(EXPECTED_LOCALE_OK);
-    expect(fake.locales).toEqual(EXPECTED_LOCALE_SET);
+    expect(fake.settings).toEqual(EXPECTED_LOCALE_SET);
   });
 
   it.each(FAKE_BAD_LOCALE_INPUTS)('rejects the language input %j without changing it', (input) => {
     const fake = fakeDeps();
     expect(createDataIpcHandlers(fake.deps).setLocale(input)).toEqual(EXPECTED_LOCALE_INVALID);
-    expect(fake.locales).toEqual([]);
+    expect(fake.settings).toEqual(FAKE_INITIAL_SETTINGS);
   });
 
   it('reports a failed language write with the lower errno code', () => {
