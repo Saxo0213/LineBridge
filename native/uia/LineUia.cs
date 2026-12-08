@@ -428,22 +428,24 @@ internal static class LineUia {
     string prefix = title + f.Separator;
     if (!name.StartsWith(prefix, StringComparison.Ordinal)) return null;
     string[] fields = name.Substring(prefix.Length).Split(new string[] { f.Separator }, StringSplitOptions.None);
+    int last = fields.Length - 1;
+    // T8.2：英文介面的日期「December 8, 2026」本身含分隔字串，佔兩欄。先決定日期佔幾欄，再判斷未讀數：
+    // 最後兩欄合起來符合 SplitDateLabel，而且前面至少還有一欄 → 日期佔兩欄。
+    string splitDate = f.SplitDateLabel != null && fields.Length >= 3
+      ? fields[last - 1] + f.Separator + fields[last] : null;
+    int dateSpan = splitDate != null && f.SplitDateLabel.IsMatch(splitDate) ? 2 : 1;
     int start = 0;
-    if (fields.Length >= 3) {
+    // 未讀數欄後面至少還要有一欄預覽和日期欄
+    if (fields.Length - dateSpan >= 2) {
       int? unread = CountOf(f.UnreadCount, fields[0]);
       if (unread.HasValue) { info.UnreadCount = unread; start = 1; }
     }
     int memberAt = -1;
-    for (int i = start; i < fields.Length; i++) {
+    for (int i = start; i < fields.Length - (dateSpan - 1); i++) {
       int? members = CountOf(f.MemberCount, fields[i]);
       if (members.HasValue) { info.MemberCount = members; memberAt = i; break; }
     }
-    int last = fields.Length - 1;
-    // T8.2：英文介面的日期「December 8, 2026」本身含分隔字串，佔兩欄。最後兩欄合起來符合 SplitDateLabel 時當成一個日期欄
-    // （前面至少還有一欄預覽，而且不是「N人」欄）。
-    string splitDate = f.SplitDateLabel != null && fields.Length - start >= 3 && memberAt < last - 1
-      ? fields[last - 1] + f.Separator + fields[last] : null;
-    if (splitDate != null && f.SplitDateLabel.IsMatch(splitDate)) info.DateLabel = splitDate;
+    if (dateSpan == 2) info.DateLabel = splitDate;
     else if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];
     // 聊天室名稱：沒有「N人」欄，或「N人」欄緊接在 title（與未讀數）後面 → 名稱就是 title。
     // 「N人」欄前面還有其他欄位 → 那些欄位可能是未命名群組的成員（T5.1 同名實測：第一個成員和 title 同名的未命名群組），

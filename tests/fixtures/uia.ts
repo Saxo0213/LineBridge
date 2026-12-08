@@ -188,6 +188,18 @@ export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expe
       dateLabel: 'December 7, 2026' },
   },
   {
+    label: 'en: a numeric preview before a two-field date is a preview, not an unread count',
+    title: 'Fake Person A',
+    name: 'Fake Person A, 123, December 8, 2026',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', dateLabel: 'December 8, 2026' },
+  },
+  {
+    label: 'en: unread count, numeric preview and a two-field date',
+    title: 'Fake Person A',
+    name: 'Fake Person A, 2, 123, December 8, 2026',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Person A', unreadCount: 2, dateLabel: 'December 8, 2026' },
+  },
+  {
     label: 'en: a time label stays one field',
     title: 'Fake Person A',
     name: 'Fake Person A, fake preview text, 3:09 PM',
@@ -273,3 +285,8 @@ export const OWN_MESSAGE_SUFFIXES: readonly string[] = [
 ];
 /** 不是時間欄或已讀欄的結尾：送出結果判斷不能當成自己的訊息。 */
 export const NOT_OWN_MESSAGE_SUFFIXES: readonly string[] = ['PM 3:09', '3:09PM', '15:09', '오후 3:09, Readed', '3:09 PM, 既読済'];
+/** OWN／NOT_OWN_MESSAGE_SUFFIXES 各自的預期回應（順序對應）。 */
+export const EXPECTED_OWN_SUFFIX_RESPONSES = OWN_MESSAGE_SUFFIXES.map(() => ({ ok: true, result: 'sent' }));
+export const EXPECTED_NOT_OWN_SUFFIX_RESPONSES = NOT_OWN_MESSAGE_SUFFIXES.map(() => ({ ok: true, result: 'unknown' }));
+/** Name 清單不合格的白名單：check_version 的預期回應。 */
+export const EXPECTED_WHITELIST_INVALID_RESPONSES = [{ ok: false, code: 'uia_whitelist_invalid' }];

@@ -10,6 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CHAT_ITEM_CASES,
   CHAT_KIND_CASES,
+  EXPECTED_NOT_OWN_SUFFIX_RESPONSES,
+  EXPECTED_OWN_SUFFIX_RESPONSES,
+  EXPECTED_WHITELIST_INVALID_RESPONSES,
   LINE_UIA_EXE,
   MEASURED_VERSION,
   NOT_OWN_MESSAGE_SUFFIXES,
@@ -92,7 +95,7 @@ describe('version whitelist decision', () => {
   it.each(invalidNameWhitelists(readFileSync(REAL_WHITELIST, 'utf8')))('refuses a whitelist with %s', (label, json) => {
     const file = join(scratch, `invalid-names-${label.replace(/\W+/g, '-')}.json`);
     writeFileSync(file, json);
-    expect(pure([{ command: 'check_version', version: MEASURED_VERSION }], file)).toEqual([{ ok: false, code: 'uia_whitelist_invalid' }]);
+    expect(pure([{ command: 'check_version', version: MEASURED_VERSION }], file)).toEqual(EXPECTED_WHITELIST_INVALID_RESPONSES);
   });
 });
 
@@ -287,13 +290,13 @@ describe('send result decision for one poll of the input box and the message lis
   it('reports sent for my message with the time and read labels of every UI language', () => {
     const responses = pure(OWN_MESSAGE_SUFFIXES.map((suffix) =>
       poll({ value: '', afterCount: 4, ...appended, afterLast: `${text}, ${suffix}`, timedOut: false })));
-    expect(responses).toEqual(OWN_MESSAGE_SUFFIXES.map(() => ({ ok: true, result: 'sent' })));
+    expect(responses).toEqual(EXPECTED_OWN_SUFFIX_RESPONSES);
   });
 
   it('does not take other suffixes as a time or read label', () => {
     const responses = pure(NOT_OWN_MESSAGE_SUFFIXES.map((suffix) =>
       poll({ value: '', afterCount: 4, ...appended, afterLast: `${text}, ${suffix}`, timedOut: true })));
-    expect(responses).toEqual(NOT_OWN_MESSAGE_SUFFIXES.map(() => ({ ok: true, result: 'unknown' })));
+    expect(responses).toEqual(EXPECTED_NOT_OWN_SUFFIX_RESPONSES);
   });
 
   it('does not take an incoming message that starts with the text as mine', () => {
