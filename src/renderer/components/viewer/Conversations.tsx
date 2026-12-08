@@ -23,7 +23,7 @@ import { ChatSearch } from './ChatSearch.js';
 import { FileAttachmentCard } from './FileAttachmentCard.js';
 import { ImageLightbox } from './ImageLightbox.js';
 import { LineMediaImage } from './LineMediaImage.js';
-import { isNewerThanLoaded, mergeJumpPages } from './search-jump.js';
+import { byCursorOrder, isNewerThanLoaded, mergeJumpPages } from './search-jump.js';
 import { MessageReactions } from './MessageReactions.js';
 import { renderMessageText } from './MessageText.js';
 import {
@@ -65,7 +65,8 @@ function mergeRefreshed(current: ViewerMessage[], fresh: ViewerMessage[]): Viewe
     return next;
   });
   if (byId.size === 0) return changed ? kept : current;
-  return chronological([...kept, ...byId.values()]);
+  // 依 (occurredAt, messageId) 排，同時間跨頁的訊息才和 cursor 順序一致（審查 T7.3 第 4 輪 P2）。
+  return byCursorOrder([...kept, ...byId.values()]);
 }
 
 /** Scrolls to the bottom and records the resulting offset so the scroll handler can tell our own pin from a reader's scroll. */
@@ -186,9 +187,11 @@ export function Conversations() {
         const fresh: ViewerMessage[] = [];
         let pageCursor: string | null = null;
         let olderCursorWhenEmpty: string | null = null;
-        // 讀到已載入最舊的那一則（範圍接上）為止，最多 JUMP_MAX_PAGES 頁（審查 T7.3 第 3 輪 P2：新訊息多於一頁時不能停在中間）。
+        // 讀到已載入最舊的那一則（範圍接上）為止（審查 T7.3 第 3 輪 P2：新訊息多於一頁時不能停在中間）。
+        // 頁數上限 = 已載入的訊息需要的頁數 + JUMP_MAX_PAGES 頁的新訊息（第 4 輪 P2：沒有新訊息時一定接得上，不會移除正在看的歷史）。
         let connected = !oldestId;
-        for (let pageIndex = 0; pageIndex < JUMP_MAX_PAGES; pageIndex += 1) {
+        const maxPages = Math.ceil(loaded.length / VIEWER_PAGE_LIMIT_MAX) + JUMP_MAX_PAGES;
+        for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
           const limit = oldestId ? VIEWER_PAGE_LIMIT_MAX : PAGE_SIZE;
           const page = await api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: pageCursor, limit });
           if (!alive || generation !== requestGeneration.current || version !== timelineVersion.current || jumping.current) return;

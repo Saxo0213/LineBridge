@@ -25,8 +25,9 @@ export function mergeJumpPages(current: ViewerMessage[], pages: ViewerMessage[],
 /**
  * 由舊到新，排序和 DB 分頁的 cursor 一樣用 (occurredAt, messageId)（審查 T7.3 第 3 輪 P2）。
  * 頁面是從新往舊收集的，只比時間（chronological）時，跨頁的同時間訊息會排成頁面順序。
+ * 跳轉併入與定期重讀（Conversations.tsx 的 mergeRefreshed）共用。
  */
-function byCursorOrder(messages: ViewerMessage[]): ViewerMessage[] {
+export function byCursorOrder(messages: ViewerMessage[]): ViewerMessage[] {
   return [...messages].sort((left, right) => left.occurredAt.localeCompare(right.occurredAt)
     || (left.messageId < right.messageId ? -1 : left.messageId > right.messageId ? 1 : 0));
 }

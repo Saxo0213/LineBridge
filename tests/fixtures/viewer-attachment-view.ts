@@ -80,6 +80,10 @@ export const FAKE_JUMP_MERGE_CASES: Array<{ name: string; current: ViewerMessage
     expected: [sameTime(1), sameTime(2), sameTime(3), sameTime(4)].map((item) => item.messageId) },
 ];
 
+/** 定期重讀併入時的排序：已載入與重讀到的頁面（同一時間）→ 依 (occurredAt, messageId) 由舊到新。 */
+export const FAKE_CURSOR_ORDER_INPUT: ViewerMessage[] = [sameTime(1), sameTime(2), sameTime(5), sameTime(6), sameTime(3), sameTime(4)];
+export const FAKE_CURSOR_ORDER_EXPECTED: string[] = [1, 2, 3, 4, 5, 6].map((index) => sameTime(index).messageId);
+
 /** viewer:retryAttachment：collector 回傳的結果 → IPC 結果。 */
 export const FAKE_RETRY_IPC_INPUT = { attachmentId: ATT_QUEUED } as const;
 export const FAKE_RETRY_IPC_CASES: Array<{ collected: ViewerRetryResult; expected: unknown }> = [

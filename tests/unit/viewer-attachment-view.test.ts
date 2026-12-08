@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { createViewerIpcHandlers, type ViewerAttachmentActions } from '../../src/main/ipc/index.ts';
 import { attachmentActions, formatAttachmentSize, retryResultTextKey } from '../../src/renderer/components/viewer/attachment-view.ts';
 import type { ViewerRetryResult } from '../../src/shared/ipc-contract.ts';
-import { isNewerThanLoaded, mergeJumpPages } from '../../src/renderer/components/viewer/search-jump.ts';
-import { FAKE_ATTACHMENT_ACTION_CASES, FAKE_JUMP_DIRECTION_CASES, FAKE_JUMP_MERGE_CASES, FAKE_RETRY_FAILED_RESULT, FAKE_RETRY_INVALID_INPUTS, FAKE_RETRY_INVALID_RESULT, FAKE_RETRY_IPC_CASES,
+import { byCursorOrder, isNewerThanLoaded, mergeJumpPages } from '../../src/renderer/components/viewer/search-jump.ts';
+import { FAKE_ATTACHMENT_ACTION_CASES, FAKE_CURSOR_ORDER_EXPECTED, FAKE_CURSOR_ORDER_INPUT,FAKE_JUMP_DIRECTION_CASES, FAKE_JUMP_MERGE_CASES, FAKE_RETRY_FAILED_RESULT, FAKE_RETRY_INVALID_INPUTS, FAKE_RETRY_INVALID_RESULT, FAKE_RETRY_IPC_CASES,
   FAKE_RETRY_IPC_INPUT, FAKE_RETRY_TEXT_CASES, FAKE_RETRY_THROWN_CODE, FAKE_RETRY_UNAVAILABLE_RESULT, FAKE_SIZE_CASES,
   FAKE_SIZE_LOCALE } from '../fixtures/viewer-attachment-view.ts';
 
@@ -41,6 +41,12 @@ describe('isNewerThanLoaded', () => {
 describe('mergeJumpPages', () => {
   it.each(FAKE_JUMP_MERGE_CASES)('$name', ({ current, pages, newer, expected }) => {
     expect(mergeJumpPages(current, pages, newer).map((item) => item.messageId)).toEqual(expected);
+  });
+});
+
+describe('byCursorOrder', () => {
+  it('orders messages with the same time by message id', () => {
+    expect(byCursorOrder(FAKE_CURSOR_ORDER_INPUT).map((item) => item.messageId)).toEqual(FAKE_CURSOR_ORDER_EXPECTED);
   });
 });
 
