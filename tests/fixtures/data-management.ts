@@ -36,6 +36,15 @@ export const FAKE_BAD_LOCALE_INPUTS: readonly unknown[] = [
   'en',
 ];
 
+/** setLocale 的預期結果與 onError 紀錄。 */
+export const EXPECTED_LOCALE_OK = { ok: true, value: null } as const;
+export const EXPECTED_LOCALE_SET: readonly string[] = [FAKE_LOCALE_INPUT.locale];
+export const EXPECTED_LOCALE_INVALID = { ok: false, code: 'dashboard_invalid_input', cause: null } as const;
+/** 寫入 settings 失敗時假錯誤帶的 errno 代碼，以及預期結果。 */
+export const FAKE_LOCALE_WRITE_ERRNO = 'EACCES';
+export const EXPECTED_LOCALE_WRITE_FAILED = { ok: false, code: 'dashboard_write_failed', cause: FAKE_LOCALE_WRITE_ERRNO } as const;
+export const EXPECTED_LOCALE_WRITE_ERRORS: readonly unknown[] = [['dashboard_write_failed', FAKE_LOCALE_WRITE_ERRNO]];
+
 export const FAKE_CODEX_PLAN: McpClientConfigPlan = {
   client: 'codex',
   filePath: 'C:\\FakeUser\\.codex\\config.toml',

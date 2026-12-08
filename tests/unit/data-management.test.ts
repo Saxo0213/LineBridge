@@ -9,8 +9,9 @@ import { createDataIpcHandlers, type DataIpcDeps, type DataIpcMcpClients } from 
 import { resolveAppPaths, type AppPaths } from '../../src/main/paths.ts';
 import type { McpClientConfigPlan } from '../../src/shared/ipc-contract.ts';
 import type { Locale } from '../../src/shared/i18n/index.ts';
-import { FAKE_BAD_LOCALE_INPUTS, FAKE_CLAUDE_PLAN, FAKE_CODEX_PLAN, FAKE_DATA_DIR, FAKE_DATA_FILES,
-  FAKE_LOCALE_INPUT } from '../fixtures/data-management.ts';
+import { EXPECTED_LOCALE_INVALID, EXPECTED_LOCALE_OK, EXPECTED_LOCALE_SET, EXPECTED_LOCALE_WRITE_ERRORS, EXPECTED_LOCALE_WRITE_FAILED,
+  FAKE_BAD_LOCALE_INPUTS, FAKE_CLAUDE_PLAN, FAKE_CODEX_PLAN, FAKE_DATA_DIR, FAKE_DATA_FILES, FAKE_LOCALE_INPUT,
+  FAKE_LOCALE_WRITE_ERRNO } from '../fixtures/data-management.ts';
 import { fakeCodedError } from '../fixtures/errors.ts';
 
 let root: string | null = null;
@@ -167,21 +168,21 @@ describe('data IPC', () => {
 
   it('sets the interface language', () => {
     const fake = fakeDeps();
-    expect(createDataIpcHandlers(fake.deps).setLocale(FAKE_LOCALE_INPUT)).toEqual({ ok: true, value: null });
-    expect(fake.locales).toEqual([FAKE_LOCALE_INPUT.locale]);
+    expect(createDataIpcHandlers(fake.deps).setLocale(FAKE_LOCALE_INPUT)).toEqual(EXPECTED_LOCALE_OK);
+    expect(fake.locales).toEqual(EXPECTED_LOCALE_SET);
   });
 
   it.each(FAKE_BAD_LOCALE_INPUTS)('rejects the language input %j without changing it', (input) => {
     const fake = fakeDeps();
-    expect(createDataIpcHandlers(fake.deps).setLocale(input)).toEqual({ ok: false, code: 'dashboard_invalid_input', cause: null });
+    expect(createDataIpcHandlers(fake.deps).setLocale(input)).toEqual(EXPECTED_LOCALE_INVALID);
     expect(fake.locales).toEqual([]);
   });
 
   it('reports a failed language write with the lower errno code', () => {
-    const fake = fakeDeps({ setLocale: () => { throw fakeCodedError('EACCES'); } });
+    const fake = fakeDeps({ setLocale: () => { throw fakeCodedError(FAKE_LOCALE_WRITE_ERRNO); } });
     const errors: unknown[] = [];
     const handlers = createDataIpcHandlers(fake.deps, { onError: (code, cause) => errors.push([code, cause]) });
-    expect(handlers.setLocale(FAKE_LOCALE_INPUT)).toEqual({ ok: false, code: 'dashboard_write_failed', cause: 'EACCES' });
-    expect(errors).toEqual([['dashboard_write_failed', 'EACCES']]);
+    expect(handlers.setLocale(FAKE_LOCALE_INPUT)).toEqual(EXPECTED_LOCALE_WRITE_FAILED);
+    expect(errors).toEqual(EXPECTED_LOCALE_WRITE_ERRORS);
   });
 });

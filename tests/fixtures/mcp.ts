@@ -1,5 +1,6 @@
 // T3.1 MCP 測試的假資料：JSON-RPC request、假工具定義。不含任何真實聊天內容。
 import { McpDomainError, type McpDispatcherConfig, type McpTool } from '../../src/main/mcp/index.ts';
+import { fakeCodedError } from './errors.ts';
 
 export const FAKE_MCP_CONFIG: McpDispatcherConfig = {
   protocolVersion: '2024-11-05',
@@ -46,23 +47,41 @@ export const FAKE_DOMAIN_ERROR_TOOL: McpTool = {
   call: () => Promise.reject(new McpDomainError('INVALID_INPUT', 'fake_code')),
 };
 
+/** T8.1 假的 domain error（INVALID_INPUT，message 是 fake_code）。 */
+export function fakeInvalidInputError(): McpDomainError {
+  return new McpDomainError('INVALID_INPUT', 'fake_code');
+}
+
+/** T8.1 dispatcher 交給 describeError 的錯誤代碼（FAKE_DOMAIN_ERROR_TOOL 拋出的那一個）。 */
+export const EXPECTED_DESCRIBED_CODES: readonly string[] = ['INVALID_INPUT'];
+
 /** T8.1 假的錯誤說明文字（依介面語言產生的說明由測試替身回傳這段固定文字）。 */
 export const FAKE_ERROR_DESCRIPTION = 'Fake description for the error code.';
 
-/** describeError 有回傳說明時，INVALID_INPUT 的預期 body（message 仍是代碼，data 多了 description）。 */
-export function expectedDescribedInvalidInput(id: number): Record<string, unknown> {
-  return { jsonrpc: '2.0', id, error: { code: -32602, message: 'fake_code', data: { code: 'INVALID_INPUT', description: FAKE_ERROR_DESCRIPTION } } };
+type ExpectedHttpResult = { httpStatus: number; body: Record<string, unknown> };
+
+/** describeError 有回傳說明時，INVALID_INPUT 的預期結果（message 仍是代碼，data 多了 description）。 */
+export function expectedDescribedInvalidInput(id: number): ExpectedHttpResult {
+  return { httpStatus: 400,
+    body: { jsonrpc: '2.0', id, error: { code: -32602, message: 'fake_code', data: { code: 'INVALID_INPUT', description: FAKE_ERROR_DESCRIPTION } } } };
 }
 
-/** describeError 沒有說明（回 null 或拋出）時的預期 body：和沒有 describeError 時相同。 */
-export function expectedUndescribedInvalidInput(id: number): Record<string, unknown> {
-  return { jsonrpc: '2.0', id, error: { code: -32602, message: 'fake_code', data: { code: 'INVALID_INPUT' } } };
+/** describeError 沒有說明（回 null、空字串或拋出）時的預期結果：和沒有 describeError 時相同。 */
+export function expectedUndescribedInvalidInput(id: number): ExpectedHttpResult {
+  return { httpStatus: 400, body: { jsonrpc: '2.0', id, error: { code: -32602, message: 'fake_code', data: { code: 'INVALID_INPUT' } } } };
 }
 
-/** 非 McpDomainError 的預期 body：500，不加說明。 */
-export function expectedInternalError(id: number): Record<string, unknown> {
-  return { jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal MCP server error.' } };
+/** 非 McpDomainError 的預期結果：500，不加說明。 */
+export function expectedInternalError(id: number): ExpectedHttpResult {
+  return { httpStatus: 500, body: { jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal MCP server error.' } } };
 }
+
+/** 不產生說明的 describeError：回 null、回空字串、拋出。 */
+export const FAKE_SILENT_DESCRIBERS: readonly [string, (code: string) => string | null][] = [
+  ['returns null', () => null],
+  ['returns an empty text', () => ''],
+  ['throws', () => { throw fakeCodedError(); }],
+];
 
 /** 大於 64 KiB 的 JSON body（ping 加上填充字串）。 */
 export function oversizedBody(): string {
