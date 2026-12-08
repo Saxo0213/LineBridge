@@ -100,12 +100,15 @@ describe('approval broker', () => {
     expect(store.get('pending-1')).toMatchObject({ state: 'expired' });
   });
 
-  it('ends the wait with the lower code when a cancel cannot be written, and refuses a later approval', async () => {
+  it('ends the wait with the lower code when a cancel cannot be written, announces it as failed, and refuses a later approval', async () => {
     const { store, broker } = setup({ now: NOW }, failingDecide);
+    const decided: unknown[] = [];
+    broker.onPendingSendDecided((event) => decided.push(event));
     const controller = new AbortController();
     const waiting = broker.request(REQUEST, controller.signal);
     controller.abort();
     expect(await waiting).toEqual({ outcome: 'error', code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' });
+    expect(decided).toEqual([{ id: 'pending-1', state: 'failed' }]);
     expect(broker.approve('pending-1')).toEqual({ ok: false, code: 'approval_not_pending' });
     expect(broker.listPending()).toEqual([]);
     expect(store.get('pending-1')).toMatchObject({ state: 'pending' });

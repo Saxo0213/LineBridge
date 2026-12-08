@@ -66,6 +66,11 @@ export type ApprovalDecideResult = { ok: true }
   | { ok: false; code: 'approval_not_pending' | 'approval_expired' }
   | { ok: false; code: 'approval_store_failed'; cause?: string };
 
+export interface PendingSendDecided {
+  id: string;
+  state: 'approved' | 'rejected' | 'expired' | 'failed';
+}
+
 export interface ApprovalRequest {
   chatType: string;
   chatId: string;
@@ -84,7 +89,8 @@ export interface ApprovalBroker {
   expireOrphans(): string[];
   /** 訂閱事件；回傳取消訂閱的函式。 */
   onPendingSendCreated(listener: (pending: PendingSendView) => void): () => void;
-  onPendingSendDecided(listener: (decided: { id: string; state: 'approved' | 'rejected' | 'expired' }) => void): () => void;
+  /** 等待結束時通知（給儀表板移除卡片）。failed＝寫 pending_sends 失敗而結束等待（DB 那一筆可能還是 pending，重啟時 expireOrphans 處理）。 */
+  onPendingSendDecided(listener: (decided: PendingSendDecided) => void): () => void;
 }
 
 interface Waiter {
@@ -111,7 +117,7 @@ export function createApprovalBroker(deps: ApprovalDeps): ApprovalBroker {
   const clearTimer = deps.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   const waiters = new Map<string, Waiter>();
   const createdListeners = new Set<(pending: PendingSendView) => void>();
-  const decidedListeners = new Set<(decided: { id: string; state: 'approved' | 'rejected' | 'expired' }) => void>();
+  const decidedListeners = new Set<(decided: PendingSendDecided) => void>();
 
   /**
    * 把等待中的那一筆決定成 `state`，通知等待者並結束等待。
@@ -133,6 +139,8 @@ export function createApprovalBroker(deps: ApprovalDeps): ApprovalBroker {
     if (!changed) {
       const failed = { code: 'approval_store_failed' as const, cause: cause ?? 'approval_not_pending' };
       waiter.settle({ outcome: 'error', ...failed });
+      // 儀表板要移除這張卡片；DB 沒有改成功，所以用 failed，不說成 expired（第 2 輪審查 P2）。
+      for (const listener of decidedListeners) listener({ id, state: 'failed' });
       return { ok: false, ...failed };
     }
     waiter.settle(outcome);
