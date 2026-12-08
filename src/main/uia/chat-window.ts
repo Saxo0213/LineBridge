@@ -21,9 +21,10 @@ import type { UiaClient, UiaResponse } from './uia-client.js';
  * 找聊天室窗的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。
  * - `chat_window_not_found`：清單沒有這個名稱的聊天室（cause：uia_chat_not_found）。
  * - `chat_window_ambiguous`：同名候選超過一個，而且沒有預期值（回傳 candidates）。
- * - `chat_window_name_uncertain`：只有一個候選，但名稱不確定等於參數（回傳 candidates）。
- * - `chat_window_content_unverifiable`：要用訊息內容確認，但目標聊天室最新一則一般訊息不是純文字（回傳 candidates）。
- * - `chat_window_content_mismatch`：預覽比對不是剛好一個候選相符，或相符的候選也符合其他同名聊天室（回傳 candidates）。
+ * - `chat_window_name_uncertain`：只有一個候選，但名稱不確定等於參數（沒有預期值時回傳 candidates）。
+ * - `chat_window_content_unverifiable`：要用訊息內容確認，但目標聊天室最新一則一般訊息不是純文字。
+ * - `chat_window_content_mismatch`：預覽比對不是剛好一個候選相符，或相符的候選也符合其他同名聊天室。
+ *   有預期值（呼叫者指定聊天室）時，所有錯誤都不回傳 candidates（F3〈同名聊天室〉第 2 項）。
  * - `chat_window_verify_failed`：開啟後訊息清單沒有任何一則和目標聊天室的訊息相符；聊天室已開啟，但不能當成目標聊天室（cause：read_messages 失敗時的代碼）。
  * - `chat_window_same_name_open`：要用訊息內容確認，open_chat 因已有標題相符的聊天室開著而沒有點開候選，而開著的那個比對失敗：
  *   它是另一個同名聊天室（cause：uia_open_title_preexisting）。使用者先在 LINE 切到別的聊天室再試。
