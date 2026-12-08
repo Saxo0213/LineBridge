@@ -298,6 +298,14 @@ export function invalidChatTypeWhitelists(realWhitelistJson: string): [string, s
       p['chatTypeKinds'] = { personal: { listMemberCount: null }, group: { listMemberCount: '^(\\d+)人$', listTrailingFields: 0 } };
       p['chatTypes'] = { direct: 'personal', group: 'group' };
     }),
+    variant('listMemberFirst that is not a boolean', (p) => {
+      p['chatTypeKinds'] = { community: { listMemberCount: '^(\\d+)$', listTrailingFields: 1, listMemberFirst: 'yes' } };
+      p['chatTypes'] = { community: 'community' };
+    }),
+    variant('listMemberFirst without a member count pattern', (p) => {
+      p['chatTypeKinds'] = { personal: { listMemberCount: null, listTrailingFields: 0, listMemberFirst: true } };
+      p['chatTypes'] = { direct: 'personal' };
+    }),
     variant('a member count pattern without a number group', (p) => {
       p['chatTypeKinds'] = { personal: { listMemberCount: '^\\d+人$', listTrailingFields: 0 } };
       p['chatTypes'] = { direct: 'personal' };
@@ -323,6 +331,27 @@ export const CHAT_TYPE_ITEM_CASES: { label: string; chatType: string; title: str
     chatType: 'community',
     title: 'Fake Community C',
     name: 'Fake Community C, 2, 84, fake preview, 上午 9:41, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, unreadCount: 2, dateLabel: '上午 9:41' },
+  },
+  {
+    label: 'community: a numeric field in the preview is not the member count',
+    chatType: 'community',
+    title: 'Fake Community C',
+    name: 'Fake Community C, 84, fake preview, 123, 2026年12月8日, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, dateLabel: '2026年12月8日' },
+  },
+  {
+    label: 'community: a preview made only of digits is not the member count',
+    chatType: 'community',
+    title: 'Fake Community C',
+    name: 'Fake Community C, 84, 123, 2026年12月8日, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, dateLabel: '2026年12月8日' },
+  },
+  {
+    label: 'community: unread count, member count and a preview with the separator and a number',
+    chatType: 'community',
+    title: 'Fake Community C',
+    name: 'Fake Community C, 2, 84, fake preview, 456, 上午 9:41, fake community description',
     expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, unreadCount: 2, dateLabel: '上午 9:41' },
   },
   {

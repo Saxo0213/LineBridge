@@ -23,7 +23,7 @@
       "chatTypeKinds": {
         "personal": { "listMemberCount": null, "listTrailingFields": 0 },
         "group": { "listMemberCount": "^(\\d+)(?:人| people|명)$", "listTrailingFields": 0 },
-        "community": { "listMemberCount": "^(\\d+)$", "listTrailingFields": 1 }
+        "community": { "listMemberCount": "^(\\d+)$", "listTrailingFields": 1, "listMemberFirst": true }
       },
       "sendFileButton": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/LcButton$", "controlType": "Button", "sameClassIndex": 0 },
       "sendFileName": ["傳送檔案", "Send file", "ファイル送信", "파일 전송"],

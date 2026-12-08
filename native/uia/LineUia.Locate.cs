@@ -49,15 +49,22 @@ internal static partial class LineUia {
       if (unread.HasValue) { info.UnreadCount = unread; start = 1; }
     }
     int memberAt = -1;
-    for (int i = start; i < fields.Length - (dateSpan - 1); i++) {
-      int? members = CountOf(memberCount, fields[i]);
-      if (members.HasValue) { info.MemberCount = members; memberAt = i; break; }
-    }
-    // T9.2：社群的人數欄是純數字（「名稱, 84, 預覽, 日期, 說明」），和未讀數同格式。第一欄被當成未讀數、後面又沒有人數欄時，
-    // 第一欄是人數。nameFormat 與群組的人數欄有「人」，不會和未讀數同時成立，這段不影響。
-    if (memberAt < 0 && start == 1) {
-      int? members = CountOf(memberCount, fields[0]);
-      if (members.HasValue) { info.UnreadCount = null; info.MemberCount = members; memberAt = 0; start = 0; }
+    if (kind != null && kind.ListMemberFirst) {
+      // T9.2：人數欄只在名稱後面第一欄，或未讀數後面（社群「名稱, [未讀數, ]N, 預覽, 日期, 說明」；人數和未讀數都是純數字）。
+      // 預覽一定在人數欄之後：「未讀數, 人數」要後面還有預覽欄與日期欄才成立，否則第一欄就是人數。
+      // 預覽裡的數字欄不會被當成人數（第 1 輪審查 P2）。
+      info.UnreadCount = null;
+      start = 0;
+      int? unread = CountOf(f.UnreadCount, fields[0]);
+      int? second = fields.Length - dateSpan >= 3 ? CountOf(memberCount, fields[1]) : null;
+      int? first = fields.Length - dateSpan >= 1 ? CountOf(memberCount, fields[0]) : null;
+      if (unread.HasValue && second.HasValue) { info.UnreadCount = unread; info.MemberCount = second; memberAt = 1; start = 1; }
+      else if (first.HasValue) { info.MemberCount = first; memberAt = 0; }
+    } else {
+      for (int i = start; i < fields.Length - (dateSpan - 1); i++) {
+        int? members = CountOf(memberCount, fields[i]);
+        if (members.HasValue) { info.MemberCount = members; memberAt = i; break; }
+      }
     }
     if (dateSpan == 2) info.DateLabel = splitDate;
     else if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];

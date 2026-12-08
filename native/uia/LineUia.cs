@@ -193,6 +193,7 @@ internal static partial class LineUia {
   internal sealed class ChatTypeKind {
     public Regex ListMemberCount;    // 人數欄（第 1 組是數字）；這個種類沒有人數欄時為 null（解析時仍用 nameFormat 辨認其他聊天室的「N人」）
     public int ListTrailingFields;   // 日期欄之後多出的欄數（社群的說明）
+    public bool ListMemberFirst;     // 人數欄只在名稱後面第一欄或未讀數後面（社群：人數和未讀數同格式，不往後找）
   }
 
   internal sealed class Profile {
@@ -344,6 +345,7 @@ internal static partial class LineUia {
     /// <summary>
     /// T9.2 chatTypes（DB chatType → 種類名稱）與 chatTypeKinds（種類名稱 → listMemberCount、listTrailingFields）。
     /// 兩個都不能是空的；chatTypes 對應到的種類都要在 chatTypeKinds 裡。listMemberCount 是 null 表示沒有人數欄。
+    /// listMemberFirst（可省略，預設 false）：人數欄只在名稱或未讀數後面，要有 listMemberCount。
     /// </summary>
     static Dictionary<string, ChatTypeKind> ChatTypeKinds(Dictionary<string, object> v) {
       Dictionary<string, object> types = Obj(v, "chatTypes");
@@ -358,6 +360,12 @@ internal static partial class LineUia {
         kind.ListMemberCount = member == null ? null : CountRx(member);
         kind.ListTrailingFields = OptInt(k, "listTrailingFields");
         if (kind.ListTrailingFields < 0) throw Invalid();
+        object memberFirst;
+        if (k.TryGetValue("listMemberFirst", out memberFirst)) {
+          if (!(memberFirst is bool)) throw Invalid();
+          kind.ListMemberFirst = (bool)memberFirst;
+        }
+        if (kind.ListMemberFirst && kind.ListMemberCount == null) throw Invalid();
         parsed[entry.Key] = kind;
       }
       var result = new Dictionary<string, ChatTypeKind>(StringComparer.Ordinal);
