@@ -13,6 +13,7 @@
       "chatTitleButtonClass": "LcButton",
       "filterButton": { "chain": "^AllInOneWindow/LcTitleBar/TabBar/LcScrollArea/QWidget/LcWidget/TabButton/LcCheckBox$" },
       "filterAllName": "全部",
+      "draftInput": { "chain": "^AllInOneWindow/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/AutoSuggestTextArea$" },
       "chatKind": { "class": "LcImage", "oneToOne": "撥號", "group": "開始通話" },
       "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$" },
       "checkpoints": [

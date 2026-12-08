@@ -18,8 +18,9 @@
 //
 // T5.1 限制：不送出、不碰輸入框、不開選單、不切分頁。唯一的 Invoke 對象是聊天清單項目
 // （白名單 chatListItem 選到的 Button），屬於 uia-capabilities.md §0 的 U 類操作。
-// 唯一的按鍵是 find_chat／open_chat 前，對聊天清單篩選「全部」鈕 SetFocus 後按一次空白鍵，把篩選切回「全部」
-// （research-filter-group.md A：篩選狀態讀不出來，UIA Invoke 不會切換）。按鍵前後都確認焦點在這顆鈕上。
+// 唯一的按鍵是 find_chat／open_chat 前，對聊天清單篩選「全部」鈕 SetFocus 後用 PostMessage 送一次空白鍵到 LINE 主視窗，
+// 把篩選切回「全部」（research-filter-group.md A、research-filter-bound.md：篩選狀態讀不出來，綁定元素的方法都不會切換）。
+// 送鍵前確認焦點在這顆鈕上，送鍵前後比對輸入框 Value（只比對，不讀出、不寫回）。
 // 定位只用 ClassName 鏈與樹狀位置（F3〈元素路徑〉）；Name 只用來比對聊天室名稱，以及比對白名單列出的 LINE 介面固定文字
 // （篩選鈕「全部」、標題列通話鈕「撥號／開始通話」）。
 using System;
@@ -50,7 +51,7 @@ internal static class LineUia {
     "uia_structure_mismatch",       // 白名單檢查點失敗（回應帶 failed、checkpoints）
     "uia_chat_tab_not_active",      // 不在「聊天」分頁（主視窗沒有 MainChatPanel）
     "uia_filter_not_found",         // 找不到聊天清單篩選「全部」鈕，或不只一個（回應帶 matched）
-    "uia_filter_switch_failed",     // 無法確認焦點在「全部」鈕上（LINE 不在前景或焦點被移走），篩選沒有切回「全部」
+    "uia_filter_switch_failed",     // 送鍵前焦點不在「全部」鈕（不送鍵）；或送鍵後焦點不在「全部」、主視窗輸入框 Value 改變（帶 draftChanged）
     "uia_chat_not_found",           // 聊天清單沒有同名候選
     "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
     "uia_candidate_name_mismatch",  // open_chat：候選的聊天室名稱（chatName）不等於 title，不 Invoke（回應帶 chatName）
@@ -116,6 +117,7 @@ internal static class LineUia {
     public string ChatTitleButtonClass;
     public Selector FilterButton;     // 聊天清單篩選鈕（全部／好友／群組）
     public string FilterAllName;      // 「全部」鈕的 Name（LINE 介面固定文字）
+    public Selector DraftInput;       // 輸入框（只在切篩選前後比對 Value 是否改變）
     public string ChatKindClass;      // 標題列通話鈕的 ClassName
     public string ChatKindOneToOne;   // 1:1 的通話鈕 Name
     public string ChatKindGroup;      // 群組的通話鈕 Name
@@ -158,6 +160,7 @@ internal static class LineUia {
         p.ChatTitleButtonClass = Str(v, "chatTitleButtonClass");
         p.FilterButton = Sel(Obj(v, "filterButton"));
         p.FilterAllName = Str(v, "filterAllName");
+        p.DraftInput = Sel(Obj(v, "draftInput"));
         Dictionary<string, object> kind = Obj(v, "chatKind");
         p.ChatKindClass = Str(kind, "class");
         p.ChatKindOneToOne = Str(kind, "oneToOne");
@@ -587,11 +590,13 @@ internal static class LineUia {
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
-  const byte VkSpace = 0x20;
-  const uint KeyEventKeyUp = 0x0002;
+  const uint WmKeyDown = 0x0100;
+  const uint WmKeyUp = 0x0101;
+  const int VkSpace = 0x20;
+  const int SpaceDownLParam = 0x00390001;            // repeat 1、scan code 0x39
+  const int SpaceUpLParam = unchecked((int)0xC0390001); // 加上 previous-state 與 transition 位元
 
   sealed class LineProcess {
     public readonly HashSet<int> ProcessIds = new HashSet<int>();
@@ -809,34 +814,59 @@ internal static class LineUia {
     if (!scene.Main.Nodes.Exists(delegate (Node n) { return profile.ChatsTab.IsMatch(n.Chain); })) throw new UiaFailure("uia_chat_tab_not_active");
   }
 
-  // 把聊天清單篩選切回「全部」，回傳切換後重新取得的畫面。篩選狀態讀不出來（IsSelected 只跟著焦點走），
-  // UIA Invoke 也不會切換，所以一律對「全部」鈕 SetFocus 後按空白鍵（research-filter-group.md A，已在測試電腦驗證）。
-  // 按鍵前確認前景視窗屬於 LINE 而且焦點在「全部」鈕上，空白鍵才不會落到其他地方；按完再確認一次。
+  // 把聊天清單篩選切回「全部」，回傳切換後重新取得的畫面。
+  // 篩選狀態讀不出來（IsSelected 只跟著焦點走）；UIA Invoke、SelectionItem.Select、MSAA DoDefaultAction 都不會切換，
+  // PostMessage 滑鼠訊息會被 Qt 忽略（research-filter-group.md A、research-filter-bound.md）。
+  // 可行的是對「全部」SetFocus，再用 PostMessage 把空白鍵送到 LINE 主視窗 hwnd：按鍵只進 LINE 主視窗，不經過全域輸入，
+  // 不會落到其他程式或個別聊天視窗。剩下的空窗是「確認焦點」到「Qt 處理按鍵」之間 LINE 主視窗內部的焦點改變
+  // （例如使用者剛好點了輸入框），所以：送鍵前確認焦點在「全部」；送鍵前後比對主視窗輸入框的 Value（只比對，不輸出、
+  // 不寫回），有變化就回 uia_filter_switch_failed + draftChanged；送鍵後焦點不在「全部」也回 uia_filter_switch_failed。
   static Scene EnsureAllFilter(Profile profile, Scene scene, LineProcess line, int settleMs) {
     RequireChatsTab(profile, scene);
     List<Node> buttons = scene.Main.Nodes.FindAll(delegate (Node n) { return Matches(profile.FilterButton, n) && LiveName(n) == profile.FilterAllName; });
     if (buttons.Count != 1) throw new UiaFailure("uia_filter_not_found").With("matched", buttons.Count);
     AutomationElement all = buttons[0].Element;
+    IntPtr window = MainWindowHandle(scene, line);
     try {
-      scene.Main.Nodes[0].Element.SetFocus();
       all.SetFocus();
     } catch (InvalidOperationException) {
       throw new UiaFailure("uia_filter_switch_failed");
     }
-    if (!FocusedOn(all, line)) throw new UiaFailure("uia_filter_switch_failed");
-    keybd_event(VkSpace, 0, 0, UIntPtr.Zero);
-    keybd_event(VkSpace, 0, KeyEventKeyUp, UIntPtr.Zero);
+    List<string> draftsBefore = MainDrafts(profile, scene);
+    if (!all.Current.HasKeyboardFocus) throw new UiaFailure("uia_filter_switch_failed");
+    if (!PostMessageW(window, WmKeyDown, (IntPtr)VkSpace, (IntPtr)SpaceDownLParam)) throw new UiaFailure("uia_filter_switch_failed");
+    PostMessageW(window, WmKeyUp, (IntPtr)VkSpace, (IntPtr)SpaceUpLParam);
     Thread.Sleep(settleMs);
-    if (!FocusedOn(all, line)) throw new UiaFailure("uia_filter_switch_failed");
     Scene after = Observe(line, profile);
+    if (!SameDrafts(draftsBefore, MainDrafts(profile, after))) throw new UiaFailure("uia_filter_switch_failed").With("draftChanged", true);
+    if (!all.Current.HasKeyboardFocus) throw new UiaFailure("uia_filter_switch_failed");
     CheckStructure(profile, after);
     return after;
   }
 
-  static bool FocusedOn(AutomationElement e, LineProcess line) {
+  // 主視窗的 hwnd，並確認屬於 LINE 程序（PostMessage 只送到這個視窗）。
+  static IntPtr MainWindowHandle(Scene scene, LineProcess line) {
+    IntPtr window = new IntPtr(scene.Main.Nodes[0].Element.Current.NativeWindowHandle);
     uint pid;
-    GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-    return line.ProcessIds.Contains((int)pid) && e.Current.HasKeyboardFocus;
+    if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0 || !line.ProcessIds.Contains((int)pid)) throw new UiaFailure("uia_filter_switch_failed");
+    return window;
+  }
+
+  // 主視窗裡輸入框（白名單 draftInput）的 Value，只用來比對送鍵前後是否相同；不回傳、不寫回。
+  static List<string> MainDrafts(Profile profile, Scene scene) {
+    var drafts = new List<string>();
+    foreach (Node n in scene.Main.Nodes.FindAll(delegate (Node x) { return Matches(profile.DraftInput, x); })) {
+      object pattern;
+      if (!n.Element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) throw new UiaFailure("uia_filter_switch_failed");
+      drafts.Add(((ValuePattern)pattern).Current.Value ?? "");
+    }
+    return drafts;
+  }
+
+  static bool SameDrafts(List<string> before, List<string> after) {
+    if (before.Count != after.Count) return false;
+    for (int i = 0; i < before.Count; i++) if (!String.Equals(before[i], after[i], StringComparison.Ordinal)) return false;
+    return true;
   }
 
   static Dictionary<string, object> FindChat(Profile profile, Scene scene, string title, string version) {
