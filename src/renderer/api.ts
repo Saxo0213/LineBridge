@@ -11,16 +11,16 @@ declare global {
 
 export const lineBridge = (): LineBridgeApi => window.lineBridge;
 
-/** IPC 回傳失敗代碼時丟出，畫面只依代碼顯示固定文字。 */
+/** IPC 回傳失敗代碼時丟出，畫面只依代碼顯示固定文字；下層代碼保留在 cause。 */
 export class ViewerIpcError extends Error {
-  constructor(readonly code: ViewerIpcErrorCode) {
-    super(code);
+  constructor(readonly code: ViewerIpcErrorCode, cause: string | null = null) {
+    super(code, cause === null ? undefined : { cause });
   }
 }
 
 async function unwrap<T>(result: Promise<ViewerIpcResult<T>>): Promise<T> {
   const settled = await result;
-  if (!settled.ok) throw new ViewerIpcError(settled.code);
+  if (!settled.ok) throw new ViewerIpcError(settled.code, settled.cause);
   return settled.value;
 }
 
@@ -29,17 +29,21 @@ export interface ViewerClient {
   listMessages(input: ViewerListMessagesInput): Promise<ViewerMessagePage>;
 }
 
-/** dashboard IPC 回傳失敗代碼時丟出，畫面只依代碼顯示固定文字。 */
+/** dashboard IPC 回傳失敗代碼時丟出，畫面只依代碼顯示固定文字；下層代碼保留在 cause。 */
 export class DashboardIpcError extends Error {
-  constructor(readonly code: DashboardIpcErrorCode) {
-    super(code);
+  constructor(readonly code: DashboardIpcErrorCode, cause: string | null = null) {
+    super(code, cause === null ? undefined : { cause });
   }
 }
 
-async function unwrapDashboard<T>(result: Promise<DashboardIpcResult<T>>): Promise<T> {
-  const settled = await result;
-  if (!settled.ok) throw new DashboardIpcError(settled.code);
+/** 純函式：IPC 結果 → 值；失敗時丟出帶 code 與 cause 的 DashboardIpcError。 */
+export function unwrapDashboardResult<T>(settled: DashboardIpcResult<T>): T {
+  if (!settled.ok) throw new DashboardIpcError(settled.code, settled.cause);
   return settled.value;
+}
+
+async function unwrapDashboard<T>(result: Promise<DashboardIpcResult<T>>): Promise<T> {
+  return unwrapDashboardResult(await result);
 }
 
 export interface DashboardClient {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DashboardRepository, migrate, openDatabase, PermissionRepository, type DashboardChatRecord,
   type DatabaseSync } from '../../src/main/db/index.ts';
 import { createDashboardIpcHandlers, type DashboardStore } from '../../src/main/ipc/index.ts';
+import { DashboardIpcError, unwrapDashboardResult } from '../../src/renderer/api.ts';
 import { chatKey, replaceChat, totalUnread } from '../../src/renderer/components/dashboard-model.ts';
 import type { DashboardChat } from '../../src/shared/ipc-contract.ts';
 import { FAKE_DASHBOARD_CHATS, FAKE_PENDING_A, seedDashboardUnread } from '../fixtures/dashboard.ts';
@@ -117,6 +118,20 @@ describe('createDashboardIpcHandlers', () => {
     expect(createDashboardIpcHandlers({ store: failing, listPending: () => [] })
       .applyPermission({ chatType: 'group', chatId: FAKE_GROUP_CHAT, from: 'read', to: 'auto' }))
       .toEqual({ ok: false, code: 'dashboard_write_failed', cause: 'ERR_SQLITE_ERROR' });
+  });
+});
+
+describe('unwrapDashboardResult', () => {
+  it('returns the value, or throws with the code and the lower-layer cause', () => {
+    expect(unwrapDashboardResult({ ok: true, value: 3 })).toBe(3);
+    let thrown: unknown = null;
+    try {
+      unwrapDashboardResult({ ok: false, code: 'dashboard_write_failed', cause: 'ERR_SQLITE_ERROR' });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(DashboardIpcError);
+    expect([(thrown as DashboardIpcError).code, (thrown as DashboardIpcError).cause]).toEqual(['dashboard_write_failed', 'ERR_SQLITE_ERROR']);
   });
 });
 
