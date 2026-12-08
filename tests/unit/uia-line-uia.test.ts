@@ -157,6 +157,31 @@ describe('chat kind from the title bar call button', () => {
   });
 });
 
+describe('open_chat decision before Invoke over the already open chats', () => {
+  const before = (matches: string[]) => ({
+    command: 'decide_before_open',
+    opened: matches.map((match) => ({ match, chatKind: 'unknown' })),
+  });
+
+  it('allows Invoke when no chat is open or none matches', () => {
+    expect(pure([before([]), before(['none', 'none'])])).toEqual([
+      { ok: true, preexisting: null },
+      { ok: true, preexisting: null },
+    ]);
+  });
+
+  it('reports the already open chat whose title matches', () => {
+    expect(pure([before(['none', 'exact']), before(['group_suffix'])])).toEqual([
+      { ok: true, preexisting: 1 },
+      { ok: true, preexisting: 0 },
+    ]);
+  });
+
+  it('refuses when an open chat title is unreadable, since it cannot be ruled out', () => {
+    expect(pure([before(['none', 'unknown'])])).toEqual([{ ok: false, code: 'uia_open_title_unknown' }]);
+  });
+});
+
 describe('open_chat decision over the open chats whose title matches', () => {
   const decide = (opened: { match: string; chatKind: string }[]) => ({ command: 'decide_opened', opened });
 
@@ -204,8 +229,25 @@ describe('open_chat decision over the open chats whose title matches', () => {
     ]);
   });
 
+  it('ignores open chats that do not match, and does not decide while any open chat title is unreadable', () => {
+    const responses = pure([
+      decide([
+        { match: 'none', chatKind: 'group' },
+        { match: 'exact', chatKind: 'one_to_one' },
+      ]),
+      decide([
+        { match: 'group_suffix', chatKind: 'group' },
+        { match: 'unknown', chatKind: 'unknown' },
+      ]),
+    ]);
+    expect(responses).toEqual([
+      { ok: true, chosen: 1 },
+      { ok: true, chosen: null },
+    ]);
+  });
+
   it('rejects a malformed opened list', () => {
-    const responses = pure([{ command: 'decide_opened' }, decide([{ match: 'none', chatKind: 'group' }])]);
+    const responses = pure([{ command: 'decide_opened' }, decide([{ match: 'bogus', chatKind: 'group' }])]);
     expect(responses).toEqual([
       { ok: false, code: 'uia_argument_invalid', argument: 'opened' },
       { ok: false, code: 'uia_argument_invalid', argument: 'opened' },

@@ -31,6 +31,7 @@ export const UIA_ERROR_CODES = [
   'uia_candidate_changed',
   'uia_candidate_name_mismatch',
   'uia_open_title_preexisting',
+  'uia_open_title_unknown',
   'uia_invoke_unavailable',
   'uia_invoke_failed',
   'uia_open_title_mismatch',

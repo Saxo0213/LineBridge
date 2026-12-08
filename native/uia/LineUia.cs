@@ -13,7 +13,7 @@
 //                                                （isGroup 只是清單上有「N人」欄的推測，open_chat 的 chatKind 才是確認）
 //   open_chat {index, title, timeoutMs?, pollMs?} 篩選切回「全部」、重新列舉、核對候選後 Invoke，再確認目前聊天室標題與 chatKind
 //   current_title                                目前開著的聊天室標題與 chatKind（主視窗與個別視窗 ChatWindow）
-// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_opened、decide_line、error_codes
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
 // T5.1 限制：不送出、不碰輸入框、不開選單、不切分頁。唯一的 Invoke 對象是聊天清單項目
@@ -56,6 +56,7 @@ internal static class LineUia {
     "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
     "uia_candidate_name_mismatch",  // open_chat：候選的聊天室名稱不確定等於 title（chatName 為 null），不 Invoke
     "uia_open_title_preexisting",   // open_chat：Invoke 前已有標題相符的聊天室開著，無法確認開啟的是候選，不 Invoke（回應帶 window）
+    "uia_open_title_unknown",       // open_chat：Invoke 前有已開聊天室的標題讀不到，無法排除它相符，不 Invoke
     "uia_invoke_unavailable",       // 清單項目沒有 InvokePattern
     "uia_invoke_failed",            // Invoke 丟出例外
     "uia_open_title_mismatch",      // Invoke 後，時限內目前聊天室標題沒有變成預期的聊天室
@@ -336,17 +337,32 @@ internal static class LineUia {
   }
 
   /// <summary>
-  /// open_chat 每一輪的判斷。輸入是標題相符（match 不是 none）的已開聊天室的 match 與 chatKind。
+  /// open_chat Invoke 前的判斷。輸入是每個已開聊天室標題的比對結果（exact、group_suffix、none、unknown＝標題讀不到）。
+  /// 有相符的 → 回傳它的位置（呼叫者回 uia_open_title_preexisting，不 Invoke）；有標題讀不到的 → uia_open_title_unknown
+  /// （無法排除它是相符的聊天室，第 4 輪審查 P1）；都不相符 → -1，可以 Invoke。
+  /// </summary>
+  internal static int DecideBeforeOpen(IList<string> matches) {
+    for (int i = 0; i < matches.Count; i++) if (matches[i] == "exact" || matches[i] == "group_suffix") return i;
+    if (matches.Contains("unknown")) throw new UiaFailure("uia_open_title_unknown");
+    return -1;
+  }
+
+  /// <summary>
+  /// open_chat Invoke 後每一輪的判斷。輸入是每個已開聊天室的比對結果與 chatKind（同 DecideBeforeOpen）。
   /// 回傳成功的那一個的位置；-1 = 下一輪再讀。相符超過一個 → uia_open_title_ambiguous（無法確定是這次開啟的候選）；
-  /// group_suffix 但 chatKind 是 one_to_one → uia_chat_kind_mismatch（名稱本身帶「, N人」的 1:1）；
-  /// group_suffix 但 chatKind 還是 unknown → -1（通話鈕還沒出現）。
+  /// 有標題讀不到的 → -1（資料不完整時不宣告唯一相符）；group_suffix 但 chatKind 是 one_to_one → uia_chat_kind_mismatch
+  /// （名稱本身帶「, N人」的 1:1）；group_suffix 但 chatKind 還是 unknown → -1（通話鈕還沒出現）。
   /// </summary>
   internal static int DecideOpened(IList<string> matches, IList<string> kinds) {
-    if (matches.Count > 1) throw new UiaFailure("uia_open_title_ambiguous").With("matched", matches.Count);
-    if (matches.Count == 0) return -1;
-    if (matches[0] != "group_suffix") return 0;
-    if (kinds[0] == "one_to_one") throw new UiaFailure("uia_chat_kind_mismatch");
-    return kinds[0] == "group" ? 0 : -1;
+    int found = -1, count = 0;
+    for (int i = 0; i < matches.Count; i++) {
+      if (matches[i] == "exact" || matches[i] == "group_suffix") { found = i; count++; }
+    }
+    if (count > 1) throw new UiaFailure("uia_open_title_ambiguous").With("matched", count);
+    if (count == 0 || matches.Contains("unknown")) return -1;
+    if (matches[found] != "group_suffix") return found;
+    if (kinds[found] == "one_to_one") throw new UiaFailure("uia_chat_kind_mismatch");
+    return kinds[found] == "group" ? found : -1;
   }
 
   static int? CountOf(Regex pattern, string field) {
@@ -447,8 +463,8 @@ internal static class LineUia {
       decided["version"] = DecideLineVersion(perProcess);
       return decided;
     }
-    if (command == "decide_opened") {
-      // opened：標題相符的已開聊天室 [{match:"exact"|"group_suffix", chatKind:"one_to_one"|"group"|"unknown"}]
+    if (command == "decide_opened" || command == "decide_before_open") {
+      // opened：每個已開聊天室 [{match:"exact"|"group_suffix"|"none"|"unknown", chatKind:"one_to_one"|"group"|"unknown"}]
       object rawOpened;
       object[] opened = request.TryGetValue("opened", out rawOpened) ? rawOpened as object[] : null;
       if (opened == null || opened.Length > 64) throw new UiaFailure("uia_argument_invalid").With("argument", "opened");
@@ -459,13 +475,13 @@ internal static class LineUia {
         object m, k;
         string ms = d != null && d.TryGetValue("match", out m) ? m as string : null;
         string ks = d != null && d.TryGetValue("chatKind", out k) ? k as string : null;
-        if ((ms != "exact" && ms != "group_suffix") || (ks != "one_to_one" && ks != "group" && ks != "unknown")) throw new UiaFailure("uia_argument_invalid").With("argument", "opened");
+        if ((ms != "exact" && ms != "group_suffix" && ms != "none" && ms != "unknown") || (ks != "one_to_one" && ks != "group" && ks != "unknown")) throw new UiaFailure("uia_argument_invalid").With("argument", "opened");
         matches.Add(ms);
         kinds.Add(ks);
       }
       Dictionary<string, object> decided = Ok();
-      int chosen = DecideOpened(matches, kinds);
-      decided["chosen"] = chosen >= 0 ? (object)chosen : null;
+      int chosen = command == "decide_opened" ? DecideOpened(matches, kinds) : DecideBeforeOpen(matches);
+      decided[command == "decide_opened" ? "chosen" : "preexisting"] = chosen >= 0 ? (object)chosen : null;
       return decided;
     }
     if (command != "check_version" && command != "parse_chat_item" && command != "match_title" && command != "chat_kind") throw new UiaFailure("uia_command_unknown");
@@ -910,10 +926,11 @@ internal static class LineUia {
     if (!item.HasInvoke || !item.Element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) throw new UiaFailure("uia_invoke_unavailable");
     // 開啟前已經有標題相符的聊天室開著（主視窗或個別視窗）：Invoke 後無法分辨相符的是這次開啟的候選，
     // 還是原本就開著的聊天室，所以不 Invoke（第 3 輪審查 P1）。由呼叫者決定（例如 T5.2 只有一個候選時視為已開啟）。
+    // 標題讀不到的已開聊天室也不能排除（第 4 輪審查 P1），一併拒絕。
     bool panelBefore;
-    foreach (OpenTitle t in ReadTitles(profile, scene, out panelBefore)) {
-      if (MatchTitle(t.Title, title, profile.Format) != "none") throw new UiaFailure("uia_open_title_preexisting").With("window", t.Window);
-    }
+    List<OpenTitle> before = ReadTitles(profile, scene, out panelBefore);
+    int preexisting = DecideBeforeOpen(TitleMatches(before, title, profile));
+    if (preexisting >= 0) throw new UiaFailure("uia_open_title_preexisting").With("window", before[preexisting].Window);
     // Invoke 前最後再讀一次 Name 並完整核對：同一列可能已經換成別的聊天室。
     RequireOpenableCandidate(LiveName(item), title, profile, items.Count);
     try {
@@ -928,25 +945,20 @@ internal static class LineUia {
       Thread.Sleep(pollMs);
       try {
         bool panelSeen;
-        // Invoke 前沒有任何相符的已開聊天室，所以現在相符的是 Invoke 後才出現的；仍要求剛好一個。
-        var matched = new List<OpenTitle>();
-        var matches = new List<string>();
-        foreach (OpenTitle t in ReadTitles(profile, Observe(line, profile), out panelSeen)) {
-          string match = MatchTitle(t.Title, title, profile.Format);
-          if (match == "none") continue;
-          matched.Add(t);
-          matches.Add(match);
-        }
+        // Invoke 前沒有任何相符或標題未知的已開聊天室，所以現在相符的是 Invoke 後才出現的；仍要求剛好一個，
+        // 而且所有已開聊天室的標題都讀得到（DecideOpened）。
+        List<OpenTitle> opened = ReadTitles(profile, Observe(line, profile), out panelSeen);
+        List<string> matches = TitleMatches(opened, title, profile);
         var kinds = new List<string>();
-        foreach (OpenTitle t in matched) kinds.Add(t.Kind);
+        foreach (OpenTitle t in opened) kinds.Add(t.Kind);
         int chosen = DecideOpened(matches, kinds);
         if (chosen >= 0) {
           Dictionary<string, object> r = Ok();
           r["version"] = line.Version;
           r["index"] = index;
-          r["window"] = matched[chosen].Window;
+          r["window"] = opened[chosen].Window;
           r["titleMatch"] = matches[chosen];
-          r["chatKind"] = matched[chosen].Kind;
+          r["chatKind"] = opened[chosen].Kind;
           return r;
         }
       } catch (ElementNotAvailableException) {
@@ -966,8 +978,15 @@ internal static class LineUia {
 
   sealed class OpenTitle {
     public string Window;
-    public string Title;
+    public string Title;  // 標題列沒有 Name 非空的標題按鈕時為 null
     public string Kind;   // one_to_one、group、unknown（ChatKindOf）
+  }
+
+  // 每個已開聊天室標題和 title 的比對：exact、group_suffix、none；標題讀不到為 unknown。
+  static List<string> TitleMatches(List<OpenTitle> opened, string title, Profile profile) {
+    var matches = new List<string>();
+    foreach (OpenTitle t in opened) matches.Add(t.Title == null ? "unknown" : MatchTitle(t.Title, title, profile.Format));
+    return matches;
   }
 
   // 目前聊天室標題 = ChatMessagePanel 標題列（第一個 LcWidget）中第一個 Name 非空的 LcButton（F3〈實測〉第 4 項：Keep筆記的第一個按鈕沒有 Name）。
@@ -992,7 +1011,7 @@ internal static class LineUia {
             callSeen = true;
           }
         }
-        if (title == null) continue;
+        // 標題讀不到（Title 為 null）也列出：呼叫者要能區分「沒有聊天室」和「聊天室標題未知」。
         var t = new OpenTitle();
         t.Window = tree.Kind;
         t.Title = title;
@@ -1006,7 +1025,9 @@ internal static class LineUia {
   static Dictionary<string, object> CurrentTitle(Profile profile, Scene scene, string version) {
     bool panelSeen;
     List<OpenTitle> titles = ReadTitles(profile, scene, out panelSeen);
-    if (titles.Count == 0) throw new UiaFailure(panelSeen ? "uia_title_not_found" : "uia_chat_not_open");
+    if (titles.Count == 0) throw new UiaFailure("uia_chat_not_open");
+    // 任一個已開聊天室的標題讀不到就不回傳部分結果。
+    if (titles.Exists(delegate (OpenTitle t) { return t.Title == null; })) throw new UiaFailure("uia_title_not_found");
     var chats = new List<object>();
     foreach (OpenTitle t in titles) {
       var c = new Dictionary<string, object>();
