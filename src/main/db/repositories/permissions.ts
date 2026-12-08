@@ -1,5 +1,6 @@
 // F5 permissions 表：以聊天室為單位保存權限等級（F2〈LineBridge 自有表〉）。LineBridge 新寫，不參考 LINEJS（F5 開頭）。
-// 沒有資料列的聊天室在 DB 層回傳 null，預設值（read）由權限判斷元件套用（src/main/permissions/policy.ts）。
+// 沒有資料列的聊天室在 DB 層回傳 null，表示使用預設等級（settings 的 default_permission_level，沒有設定時是 read）；
+// 套用預設值在 src/main/index.ts 組合權限判斷的資料時做。
 // 只有 IPC（儀表板）會呼叫 setLevel；MCP 沒有修改權限的工具（F5〈規則〉）。
 import type { DatabaseSync } from '../sqlite.js';
 
@@ -46,6 +47,11 @@ export class PermissionRepository {
     this.db.prepare(`INSERT INTO permissions(chat_type, chat_id, level) VALUES (?, ?, ?)
       ON CONFLICT(chat_type, chat_id) DO UPDATE SET level = excluded.level,
         updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)`).run(chatType, chatId, level);
+  }
+
+  /** 移除這個聊天室的個別設定，改回使用預設等級（IPC 專用）。 */
+  clearLevel(chatType: string, chatId: string): void {
+    this.db.prepare('DELETE FROM permissions WHERE chat_type = ? AND chat_id = ?').run(chatType, chatId);
   }
 
   /** 所有設定過的聊天室（儀表板列表用）。 */

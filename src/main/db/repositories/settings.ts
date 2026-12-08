@@ -1,11 +1,17 @@
 // F5 settings 表（key → value 文字）：全域設定，例如全域停送開關（F2〈LineBridge 自有表〉、F5〈規則〉）。LineBridge 新寫。
 // 只有 IPC（儀表板）會修改；MCP 沒有修改設定的工具。
 import type { DatabaseSync } from '../sqlite.js';
+import { isPermissionLevel, type PermissionLevel } from './permissions.js';
 
 export const SETTINGS_KEYS = Object.freeze({
   /** 全域停送開關：'true' 表示打開（所有聊天室都不能送出），'false' 表示關閉。 */
   sendStopped: 'send_stopped',
+  /** 預設權限等級（F5〈權限等級〉）：沒有個別設定的聊天室用這個等級。 */
+  defaultPermissionLevel: 'default_permission_level',
 });
+
+/** 沒有設定過預設權限時的等級（F5〈權限等級〉）。 */
+export const INITIAL_DEFAULT_PERMISSION_LEVEL: PermissionLevel = 'read';
 
 const TRUE_TEXT = 'true';
 const FALSE_TEXT = 'false';
@@ -31,5 +37,18 @@ export class SettingsRepository {
   /** 設定全域停送開關（IPC 專用）。 */
   setSendStopped(stopped: boolean): void {
     this.set(SETTINGS_KEYS.sendStopped, stopped ? TRUE_TEXT : FALSE_TEXT);
+  }
+
+  /** 預設權限等級。沒有記錄時是 read；記錄的值不是合法等級時視為 hidden（無法判斷時寧可不給看）。 */
+  getDefaultPermissionLevel(): PermissionLevel {
+    const value = this.get(SETTINGS_KEYS.defaultPermissionLevel);
+    if (value === null) return INITIAL_DEFAULT_PERMISSION_LEVEL;
+    return isPermissionLevel(value) ? value : 'hidden';
+  }
+
+  /** 設定預設權限等級（IPC 專用）。等級不合法時拋出。 */
+  setDefaultPermissionLevel(level: PermissionLevel): void {
+    if (!isPermissionLevel(level)) throw new Error('permission_invalid_level');
+    this.set(SETTINGS_KEYS.defaultPermissionLevel, level);
   }
 }

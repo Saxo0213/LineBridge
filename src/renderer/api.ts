@@ -1,6 +1,6 @@
 // renderer 取得 preload 暴露的白名單 API（T4.1）。
-import type { DashboardApplyPermissionInput, DashboardChat, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
-  DashboardPermissionChange, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
+import type { DashboardApplyDefaultPermissionInput, DashboardApplyPermissionInput, DashboardChat, DashboardDefaultPermissionPreview,
+  DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionChange, DashboardPermissionLevel, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
   LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
   ViewerListMessagesInput, ViewerMessagePage, ViewerRetryResult, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
 import type { Locale } from '../shared/i18n/index.js';
@@ -57,6 +57,9 @@ export interface DashboardClient {
   listPending(): Promise<DashboardPendingSend[]>;
   previewPermission(input: DashboardPermissionChange): Promise<DashboardPermissionPreview>;
   applyPermission(input: DashboardApplyPermissionInput): Promise<DashboardChat>;
+  getDefaultPermission(): Promise<DashboardPermissionLevel>;
+  previewDefaultPermission(level: DashboardPermissionLevel): Promise<DashboardDefaultPermissionPreview>;
+  applyDefaultPermission(input: DashboardApplyDefaultPermissionInput): Promise<DashboardPermissionLevel>;
   getSyncSnapshot(): Promise<DashboardSyncSnapshot>;
   listSendLog(): Promise<DashboardSendLogEntry[]>;
   getSendStopped(): Promise<boolean>;
@@ -72,6 +75,9 @@ export function dashboardClient(): DashboardClient {
     listPending: () => unwrapDashboard(dashboard.listPending()),
     previewPermission: (input) => unwrapDashboard(dashboard.previewPermission(input)),
     applyPermission: (input) => unwrapDashboard(dashboard.applyPermission(input)),
+    getDefaultPermission: () => unwrapDashboard(dashboard.getDefaultPermission()),
+    previewDefaultPermission: (level) => unwrapDashboard(dashboard.previewDefaultPermission({ level })),
+    applyDefaultPermission: (input) => unwrapDashboard(dashboard.applyDefaultPermission(input)),
     getSyncSnapshot: () => unwrapDashboard(dashboard.getSyncSnapshot()),
     listSendLog: () => unwrapDashboard(dashboard.listSendLog()),
     getSendStopped: () => unwrapDashboard(dashboard.getSendStopped()),

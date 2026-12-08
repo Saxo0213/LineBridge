@@ -1,13 +1,13 @@
-// T4.2～T4.5 儀表板頁：新版提示（T8.3）、全域停送開關、總覽卡片、待確認送出卡片、同步狀態、送出紀錄、資料管理。
-// 聊天室列表（權限下拉選單）在「權限」頁（Permissions.tsx）；這裡仍讀取聊天室，用來算未讀總數和顯示待確認卡片的聊天室名稱。
+// T4.2～T4.5「狀態」頁：新版提示（T8.3）、全域停送開關、總覽卡片、待確認送出卡片、同步狀態、資料管理、介面語言。
+// 聊天室列表（權限下拉選單）在「權限」頁（Permissions.tsx），送出紀錄在「紀錄」頁（Records.tsx）；
+// 這裡仍讀取聊天室，用來算未讀總數和顯示待確認卡片的聊天室名稱。
 // 資料由 main 經 IPC 提供；收到事件時更新：
 // - syncRoundComplete（訊息或未讀數有變動的一輪結束）→ 重新讀取聊天室，未讀總數即時更新。
 //   同步狀態變成 monitoring 或匯入進度到 complete 時也重新讀取（初次匯入完成後沒有資料變動時不會有 syncRoundComplete）。
 // - pendingSendCreated／pendingSendResolved → 重新讀取待核准清單（視窗開啟前就在等的項目也算進去）；核准或拒絕之後也重新讀取。
 // - syncStatus／syncPolled／syncProgress → 同步狀態（useDashboardEvents 直接更新，不必重新讀取）。
-// - sendLogAppended → 重新讀取送出紀錄。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DashboardChat, DashboardPendingSend, DashboardSendLogEntry } from '../../shared/ipc-contract.js';
+import type { DashboardChat, DashboardPendingSend } from '../../shared/ipc-contract.js';
 import { useText } from '../../shared/i18n/useText.js';
 import { dashboardClient } from '../api.js';
 import { useDashboardEvents } from '../hooks/useDashboardEvents.js';
@@ -16,7 +16,6 @@ import { LanguageSetting } from './LanguageSetting.js';
 import { chatListRefreshKey, totalUnread } from './dashboard-model.js';
 import { Overview } from './Overview.js';
 import { PendingSends } from './PendingSendCard.js';
-import { SendLog } from './SendLog.js';
 import { SendStopSwitch } from './SendStopSwitch.js';
 import { SyncStatus } from './SyncStatus.js';
 import { UpdateNotice } from './UpdateNotice.js';
@@ -29,7 +28,6 @@ export function Dashboard() {
   const events = useDashboardEvents();
   const [chats, setChats] = useState<DashboardChat[]>([]);
   const [pending, setPending] = useState<DashboardPendingSend[]>([]);
-  const [sendLog, setSendLog] = useState<DashboardSendLogEntry[]>([]);
   const [error, setError] = useState<DashboardError | null>(null);
 
   const loadChats = useCallback(() => {
@@ -47,9 +45,6 @@ export function Dashboard() {
       () => { if (request === pendingRequest.current) setError('dashboard.loadFailed'); });
   }, [client]);
   useEffect(loadPending, [loadPending, events.pending]);
-  useEffect(() => {
-    client.listSendLog().then(setSendLog, () => setError('dashboard.loadFailed'));
-  }, [client, events.sendLogVersion]);
 
   const onSendStopFailed = useCallback(() => setError('dashboard.sendStopFailed'), []);
 
@@ -63,7 +58,6 @@ export function Dashboard() {
     <Overview unread={totalUnread(chats)} pending={pending.length} />
     <PendingSends pending={pending} chats={chats} client={client} onDecided={loadPending} />
     <SyncStatus sync={events.sync} />
-    <SendLog entries={sendLog} />
     <DataManagement />
     <LanguageSetting />
   </section>;

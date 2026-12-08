@@ -548,6 +548,9 @@ function createDashboardStore(db: DatabaseSync): DashboardStore {
     listChats: () => chats.listChats(),
     getChat: (chatType, chatId) => chats.getChat(chatType, chatId),
     setLevel: (chatType, chatId, level) => permissions.setLevel(chatType, chatId, level),
+    clearLevel: (chatType, chatId) => permissions.clearLevel(chatType, chatId),
+    getDefaultLevel: () => settingsStore.getDefaultPermissionLevel(),
+    setDefaultLevel: (level) => settingsStore.setDefaultPermissionLevel(level),
     listSendLog: (limit) => chats.listSendLog(limit),
     isSendStopped: () => settingsStore.isSendStopped(),
     setSendStopped: (stopped) => settingsStore.setSendStopped(stopped),
@@ -571,13 +574,14 @@ function requestClear(): void {
 
 /**
  * T3.2：權限判斷讀取的資料。DB 開啟失敗時 fail-closed：所有聊天室當成 hidden、停送開關當成打開。
+ * 沒有個別設定的聊天室套用預設權限等級（F5〈權限等級〉：settings 的 default_permission_level，沒有設定時是 read）。
  */
 function createPermissionStore(db: DatabaseSync | null): PermissionStore {
   if (!db) return { getLevel: () => 'hidden', isSendStopped: () => true };
   const permissions = new PermissionRepository(db);
   const settingsStore = new SettingsRepository(db);
   return {
-    getLevel: (chatType, chatId) => permissions.getLevel(chatType, chatId),
+    getLevel: (chatType, chatId) => permissions.getLevel(chatType, chatId) ?? settingsStore.getDefaultPermissionLevel(),
     isSendStopped: () => settingsStore.isSendStopped(),
   };
 }
@@ -812,6 +816,7 @@ async function startMcpServer(): Promise<void> {
       onError: (code, cause) => logger.warn('dashboard', 'failed', { code, cause }),
       // 只記聊天室類型與等級，不記聊天室 id 或名稱。
       onPermissionChanged: ({ chatType, from, to }) => logger.info('dashboard', 'permission', { chatType, from, to }),
+      onDefaultPermissionChanged: ({ from, to }) => logger.info('dashboard', 'default permission', { from, to }),
       onSendStoppedChanged: (stopped) => logger.info('dashboard', 'send stopped', { stopped }),
       onPendingDecided: (decision) => logger.info('dashboard', 'pending decided', { decision }),
     }));

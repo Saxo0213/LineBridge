@@ -160,7 +160,21 @@ internal static partial class LineUia {
   // 不會落到其他程式或個別聊天視窗。剩下的空窗是「確認焦點」到「Qt 處理按鍵」之間 LINE 主視窗內部的焦點改變
   // （例如使用者剛好點了輸入框），所以：送鍵前確認焦點在「全部」；送鍵前後比對主視窗輸入框的 Value（只比對，不輸出、
   // 不寫回），有變化就回 uia_filter_switch_failed + draftChanged；送鍵後焦點不在「全部」也回 uia_filter_switch_failed。
+  // 主視窗最小化時，Qt 不更新選取和焦點：「全部」的 IsSelected 和 HasKeyboardFocus 都不會變，切換一定失敗
+  // （M6 §3.A3，測試電腦實測，2026-12-09）。所以先用 SW_RESTORE 還原主視窗，再重新取得畫面。
+  // 送出時 SetValue／Invoke 本來就會把 LINE 切到前景（F3），還原視窗不會多出新的可見影響。
   static Scene EnsureAllFilter(Profile profile, Scene scene, LineProcess line, int settleMs) {
+    IntPtr mainWindow = MainWindowHandle(scene, line);
+    if (IsIconic(mainWindow)) {
+      ShowWindow(mainWindow, SwRestore);
+      Stopwatch restoreWatch = Stopwatch.StartNew();
+      while (IsIconic(mainWindow)) {
+        if (restoreWatch.ElapsedMilliseconds >= FocusWaitMs) throw new UiaFailure("uia_filter_switch_failed").With("restored", false);
+        Thread.Sleep(FocusPollMs);
+      }
+      Thread.Sleep(settleMs);
+      scene = Observe(line, profile);
+    }
     RequireChatsTab(profile, scene);
     List<Node> buttons = scene.Main.Nodes.FindAll(delegate (Node n) { return Matches(profile.FilterButton, n) && profile.FilterAllName.Contains(LiveName(n)); });
     if (buttons.Count != 1) throw new UiaFailure("uia_filter_not_found").With("matched", buttons.Count);

@@ -1,5 +1,6 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
-import type { DashboardChat, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionLevel,
+import type { DashboardChat, DashboardDefaultPermissionPreview, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
+  DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
   McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult,
   ViewerSearchResult } from '../../shared/ipc-contract.js';
@@ -59,6 +60,10 @@ export interface DashboardStore {
   listChats(): DashboardChatRecord[];
   getChat(chatType: string, chatId: string): DashboardChatRecord | null;
   setLevel(chatType: string, chatId: string, level: PermissionLevel): void;
+  /** 移除個別設定，改回使用預設等級。 */
+  clearLevel(chatType: string, chatId: string): void;
+  getDefaultLevel(): PermissionLevel;
+  setDefaultLevel(level: PermissionLevel): void;
   /** 最近的 `limit` 筆送出紀錄，新到舊。 */
   listSendLog(limit: number): DashboardSendLogRecord[];
   isSendStopped(): boolean;
@@ -83,6 +88,8 @@ export interface DashboardIpcOptions {
   onError?: (code: DashboardIpcErrorCode, cause: string | null) => void;
   /** 權限已寫入時通知組裝點記 log（只記等級與聊天室類型，由組裝點決定記什麼）。 */
   onPermissionChanged?: (change: { chatType: string; chatId: string; from: DashboardPermissionLevel; to: DashboardPermissionLevel }) => void;
+  /** 預設權限等級已寫入時通知組裝點記 log。 */
+  onDefaultPermissionChanged?: (change: { from: DashboardPermissionLevel; to: DashboardPermissionLevel }) => void;
   /** 全域停送開關已寫入時通知組裝點記 log。 */
   onSendStoppedChanged?: (stopped: boolean) => void;
   /** 待確認送出已核准或拒絕時通知組裝點記 log（只記決定，不記聊天室或內容）。 */
@@ -94,6 +101,9 @@ export interface DashboardIpcHandlers {
   listPending(): DashboardIpcResult<DashboardPendingSend[]>;
   previewPermission(input: unknown): DashboardIpcResult<DashboardPermissionPreview>;
   applyPermission(input: unknown): DashboardIpcResult<DashboardChat>;
+  getDefaultPermission(): DashboardIpcResult<DashboardPermissionLevel>;
+  previewDefaultPermission(input: unknown): DashboardIpcResult<DashboardDefaultPermissionPreview>;
+  applyDefaultPermission(input: unknown): DashboardIpcResult<DashboardPermissionLevel>;
   getSyncSnapshot(): DashboardIpcResult<DashboardSyncSnapshot>;
   listSendLog(): DashboardIpcResult<DashboardSendLogEntry[]>;
   getSendStopped(): DashboardIpcResult<boolean>;

@@ -42,5 +42,13 @@ export const EXPECTED_SEND_STOPPED_DEFAULT = false;
 export const EXPECTED_SEND_STOPPED_AFTER_ON = true;
 export const EXPECTED_SEND_STOPPED_AFTER_OFF = false;
 export const EXPECTED_SEND_STOPPED_FOR_GARBAGE = true;
+
+/** 預設權限等級：沒有設定時、寫入後、存的值不合法時（fail-closed）；清除個別設定後的 level。 */
+export const EXPECTED_INITIAL_DEFAULT_PERMISSION = 'read';
+export const FAKE_DEFAULT_PERMISSION_WRITE = 'confirm';
+export const EXPECTED_DEFAULT_PERMISSION_AFTER_WRITE = 'confirm';
+export const FAKE_GARBAGE_DEFAULT_PERMISSION_INSERT = "INSERT INTO settings(key, value) VALUES ('default_permission_level', 'garbage')";
+export const EXPECTED_DEFAULT_PERMISSION_FOR_GARBAGE = 'hidden';
+export const EXPECTED_LEVEL_AFTER_CLEAR = null;
 /** 每一列的 updatedAt 都是正的安全整數。 */
 export const EXPECTED_UPDATED_AT_VALID = true;

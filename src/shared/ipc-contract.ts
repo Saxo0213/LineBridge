@@ -20,6 +20,9 @@ export const IPC_CHANNELS = {
   dashboardListPending: 'dashboard:listPending',
   dashboardPreviewPermission: 'dashboard:previewPermission',
   dashboardApplyPermission: 'dashboard:applyPermission',
+  dashboardGetDefaultPermission: 'dashboard:getDefaultPermission',
+  dashboardPreviewDefaultPermission: 'dashboard:previewDefaultPermission',
+  dashboardApplyDefaultPermission: 'dashboard:applyDefaultPermission',
   dashboardGetSyncSnapshot: 'dashboard:getSyncSnapshot',
   dashboardListSendLog: 'dashboard:listSendLog',
   dashboardGetSendStopped: 'dashboard:getSendStopped',
@@ -125,31 +128,53 @@ export interface DashboardChat {
   title: string;
   unreadCount: number;
   latestMessageAt: string | null;
-  /** 套用預設值後的等級（沒有設定過時是 read，F5〈權限等級〉）。 */
+  /** 套用預設值後的等級（沒有個別設定時是預設權限等級，F5〈權限等級〉）。 */
   level: DashboardPermissionLevel;
-  /** 沒有設定過、用的是預設等級。 */
+  /** 沒有個別設定、用的是預設等級。 */
   levelIsDefault: boolean;
 }
+
+/** 聊天室權限選單的選項：四個等級，或 default（不個別設定，使用預設等級）。 */
+export type DashboardPermissionChoice = DashboardPermissionLevel | 'default';
 
 export interface DashboardPermissionChange {
   chatType: ChatType;
   chatId: string;
-  level: DashboardPermissionLevel;
+  level: DashboardPermissionChoice;
 }
 
-/** F6〈變更確認〉：權限變更的預覽（確認視窗列出從哪一級改成哪一級）。 */
+/** F6〈變更確認〉：權限變更的預覽（確認視窗列出從哪一級改成哪一級）。from／to 是套用預設值後的等級。 */
 export interface DashboardPermissionPreview {
   chatType: ChatType;
   chatId: string;
   title: string;
   from: DashboardPermissionLevel;
+  /** 變更前使用預設等級。 */
+  fromDefault: boolean;
   to: DashboardPermissionLevel;
+  /** 變更後使用預設等級（移除個別設定）。 */
+  toDefault: boolean;
 }
 
-/** 執行權限變更。from 是預覽時的等級：目前的等級已經不是 from 時不寫入（dashboard_permission_changed）。 */
+/** 執行權限變更。from／fromDefault 是預覽時的狀態：目前狀態已經不同時不寫入（dashboard_permission_changed）。 */
 export interface DashboardApplyPermissionInput {
   chatType: ChatType;
   chatId: string;
+  from: DashboardPermissionLevel;
+  fromDefault: boolean;
+  to: DashboardPermissionLevel;
+  toDefault: boolean;
+}
+
+/** F6〈變更確認〉：預設權限等級變更的預覽。affected＝目前使用預設等級的聊天室數（會跟著改變）。 */
+export interface DashboardDefaultPermissionPreview {
+  from: DashboardPermissionLevel;
+  to: DashboardPermissionLevel;
+  affected: number;
+}
+
+/** 執行預設權限等級變更。目前的預設已經不是 from 時不寫入（dashboard_permission_changed）。 */
+export interface DashboardApplyDefaultPermissionInput {
   from: DashboardPermissionLevel;
   to: DashboardPermissionLevel;
 }
@@ -407,6 +432,12 @@ export interface LineBridgeApi {
     previewPermission(input: DashboardPermissionChange): Promise<DashboardIpcResult<DashboardPermissionPreview>>;
     /** 執行權限變更（使用者在確認視窗按「確認」後才呼叫）。 */
     applyPermission(input: DashboardApplyPermissionInput): Promise<DashboardIpcResult<DashboardChat>>;
+    /** 預設權限等級（沒有個別設定的聊天室用這個等級）。 */
+    getDefaultPermission(): Promise<DashboardIpcResult<DashboardPermissionLevel>>;
+    /** 預覽預設權限等級變更（不寫入）。 */
+    previewDefaultPermission(input: { level: DashboardPermissionLevel }): Promise<DashboardIpcResult<DashboardDefaultPermissionPreview>>;
+    /** 執行預設權限等級變更（使用者確認後才呼叫）；回傳寫入後讀回的等級。 */
+    applyDefaultPermission(input: DashboardApplyDefaultPermissionInput): Promise<DashboardIpcResult<DashboardPermissionLevel>>;
     /** 同步狀態的最新值（視窗開啟時讀一次）。 */
     getSyncSnapshot(): Promise<DashboardIpcResult<DashboardSyncSnapshot>>;
     /** 最近 DASHBOARD_SEND_LOG_LIMIT 筆送出紀錄（新到舊）。DB 沒有開啟時回空陣列。 */

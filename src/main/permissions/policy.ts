@@ -1,7 +1,7 @@
 // F5 權限判斷元件（F4〈系統元件〉「權限判斷」）。LineBridge 新寫，不參考 LINEJS（F5 開頭）。
 // 輸入聊天室的權限等級、動作、聊天室類型與全域停送開關，回傳允許、拒絕或需要核准。不等待、不寫紀錄（F5〈分工〉）。
 // - 等級（F5〈權限等級〉）：hidden 什麼都不行；read 可讀、可找聊天室窗，不能送；confirm 送出要核准；auto 直接送。
-// - 新聊天室（沒有設定過）預設 read。
+// - 沒有個別設定的聊天室用預設權限等級（儀表板可改，沒有設定時是 read）；組合 PermissionStore 時已套用，這裡的 null 只是保底。
 // - 全域停送開關打開時，所有聊天室都不能送出（F5〈規則〉）。
 // - 不能送出的聊天室類型（community、thread，F4〈送出規則〉）由設定傳入，不寫死。
 // 核准的等待、核准、拒絕、逾時屬於核准元件（approval-broker，M5），不在這裡。
@@ -62,9 +62,9 @@ export interface PermissionInput {
   sendStopped: boolean;
 }
 
-/** 套用預設值後的等級。 */
-export function effectiveLevel(level: PermissionLevel | null): PermissionLevel {
-  return level ?? DEFAULT_PERMISSION_LEVEL;
+/** 套用預設值後的等級。defaultLevel 是設定的預設權限等級（沒有傳時是 read）。 */
+export function effectiveLevel(level: PermissionLevel | null, defaultLevel: PermissionLevel = DEFAULT_PERMISSION_LEVEL): PermissionLevel {
+  return level ?? defaultLevel;
 }
 
 /** 讀取工具看得到這個聊天室嗎（hidden 以外都看得到）。 */
@@ -103,17 +103,20 @@ export function targetFromArguments(args: Record<string, unknown>): ChatTarget |
   return { chatType: chatType.data, chatId };
 }
 
+/** 聊天室權限的選擇：一個等級，或 default（不個別設定，使用預設等級）。 */
+export type PermissionChoice = PermissionLevel | 'default';
+
 export type PermissionChangeResult =
-  | { ok: true; change: ChatTarget & { level: PermissionLevel } }
+  | { ok: true; change: ChatTarget & { level: PermissionChoice } }
   | { ok: false; code: PermissionErrorCode };
 
-/** IPC 修改權限的輸入檢查（F5〈規則〉：權限只能在儀表板設定）。 */
+/** IPC 修改權限的輸入檢查（F5〈規則〉：權限只能在儀表板設定）。level 可以是 default（移除個別設定）。 */
 export function parsePermissionChange(input: unknown): PermissionChangeResult {
   const value = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
   const chatType = ChatTypeSchema.safeParse(value.chatType);
   if (!chatType.success) return { ok: false, code: 'permission_invalid_chat_type' };
   if (typeof value.chatId !== 'string' || value.chatId.length === 0) return { ok: false, code: 'permission_invalid_chat_id' };
-  if (!isPermissionLevel(value.level)) return { ok: false, code: 'permission_invalid_level' };
+  if (value.level !== 'default' && !isPermissionLevel(value.level)) return { ok: false, code: 'permission_invalid_level' };
   return { ok: true, change: { chatType: chatType.data, chatId: value.chatId, level: value.level } };
 }
 

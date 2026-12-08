@@ -13,6 +13,10 @@ import {
   FAKE_GROUP_TARGET, FAKE_HIDDEN_TARGET, FAKE_INVALID_PERMISSION_INPUTS, FAKE_KEY_DIRECT, FAKE_KEY_GROUP, FAKE_MISMATCHED_TARGET,
   FAKE_MISSING_APPLY_INPUT, FAKE_MISSING_PREVIEW_LEVEL, FAKE_OK_RESULT, FAKE_PREVIEW_INPUT, FAKE_REPLACED_LEVEL, FAKE_SET_LEVEL_ERROR,
   FAKE_STALE_APPLY_INPUT, EXPECTED_EMPTY_TOTAL_UNREAD, FAKE_EMPTY_CHAT_LIST, FAKE_NO_STORE, PREVIEW_CASE_KIND,
+  EXPECTED_APPLY_TO_DEFAULT_RESULT, EXPECTED_CLEARED_LEVEL, EXPECTED_DEFAULT_APPLY_RESULT, EXPECTED_DEFAULT_PREVIEW_RESULT,
+  EXPECTED_INITIAL_DEFAULT_RESULT, EXPECTED_PREVIEW_TO_DEFAULT_RESULT, EXPECTED_SUMMARY_AFTER_DEFAULT_HIDDEN, FAKE_APPLY_TO_DEFAULT_INPUT,
+  FAKE_DEFAULT_APPLY_INPUT, FAKE_DEFAULT_CHANGED_BEFORE_APPLY, FAKE_DEFAULT_PREVIEW_INPUT, FAKE_INVALID_DEFAULT_INPUTS,
+  FAKE_PREVIEW_TO_DEFAULT_INPUT, FAKE_STALE_DEFAULT_APPLY_INPUT,
 } from '../fixtures/dashboard-chats-data.ts';
 
 let db: DatabaseSync | null = null;
@@ -72,6 +76,41 @@ describe('createDashboardIpcHandlers', () => {
     const handlers = createDashboardIpcHandlers(dashboardDeps(store));
     expect(handlers.applyPermission(FAKE_STALE_APPLY_INPUT)).toEqual(EXPECTED_PERMISSION_CHANGED_RESULT);
     expect(repo.getChat(FAKE_HIDDEN_TARGET.chatType, FAKE_HIDDEN_TARGET.chatId)?.level).toBe(EXPECTED_HIDDEN_LEVEL);
+  });
+
+  it('previews and applies "default", which removes the chat\'s own level', () => {
+    const { repo, store } = setup();
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store));
+    expect(handlers.previewPermission(FAKE_PREVIEW_TO_DEFAULT_INPUT)).toEqual(EXPECTED_PREVIEW_TO_DEFAULT_RESULT);
+    expect(handlers.applyPermission(FAKE_APPLY_TO_DEFAULT_INPUT)).toEqual(EXPECTED_APPLY_TO_DEFAULT_RESULT);
+    expect(repo.getChat(FAKE_HIDDEN_TARGET.chatType, FAKE_HIDDEN_TARGET.chatId)?.level).toEqual(EXPECTED_CLEARED_LEVEL);
+  });
+
+  it('does not apply "default" when the default level changed after the preview', () => {
+    const { repo, store } = setup();
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store));
+    store.setDefaultLevel(FAKE_DEFAULT_CHANGED_BEFORE_APPLY);
+    expect(handlers.applyPermission(FAKE_APPLY_TO_DEFAULT_INPUT)).toEqual(EXPECTED_PERMISSION_CHANGED_RESULT);
+    expect(repo.getChat(FAKE_HIDDEN_TARGET.chatType, FAKE_HIDDEN_TARGET.chatId)?.level).toBe(EXPECTED_HIDDEN_LEVEL);
+  });
+
+  it('changes the default level: chats without their own level follow it, the others keep theirs', () => {
+    const { store } = setup();
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store));
+    expect(handlers.getDefaultPermission()).toEqual(EXPECTED_INITIAL_DEFAULT_RESULT);
+    expect(handlers.applyPermission(FAKE_APPLY_INPUT)).toEqual(EXPECTED_APPLIED_RESULT);
+    expect(handlers.previewDefaultPermission(FAKE_DEFAULT_PREVIEW_INPUT)).toEqual(EXPECTED_DEFAULT_PREVIEW_RESULT);
+    expect(handlers.applyDefaultPermission(FAKE_DEFAULT_APPLY_INPUT)).toEqual(EXPECTED_DEFAULT_APPLY_RESULT);
+    const listed = handlers.listChats();
+    expect(listed.ok && listed.value.map((chat) => [chat.chatId, chat.level, chat.levelIsDefault])).toEqual(EXPECTED_SUMMARY_AFTER_DEFAULT_HIDDEN);
+    expect(handlers.applyDefaultPermission(FAKE_STALE_DEFAULT_APPLY_INPUT)).toEqual(EXPECTED_PERMISSION_CHANGED_RESULT);
+  });
+
+  it.each(FAKE_INVALID_DEFAULT_INPUTS)('rejects invalid default-level input %j', (input) => {
+    const { store } = setup();
+    const handlers = createDashboardIpcHandlers(dashboardDeps(store));
+    expect([handlers.previewDefaultPermission(input), handlers.applyDefaultPermission(input)])
+      .toEqual([expectedInvalidInputResult(null), expectedInvalidInputResult(null)]);
   });
 
   it.each(FAKE_INVALID_PERMISSION_INPUTS)('rejects invalid %s input %j', (kind, input, cause) => {
