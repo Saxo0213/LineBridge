@@ -1,5 +1,5 @@
 // T4.5 待確認送出卡片：核准／拒絕的 IPC（接真的核准元件與 in-memory pending_sends）、卡片顯示用的純函式。只斷言輸入輸出（§2.5）。
-// 期限用注入的現在時刻表示，計時器永遠不觸發（同 approval-broker.test.ts）。
+// 現在時刻固定、計時器永遠不觸發，不模擬時間推進（§2.5）；逾時等結果用核准元件的回傳資料斷言 IPC 對應。
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/main/db/connection.ts';
 import { migrate } from '../../src/main/db/migrate.ts';
@@ -13,12 +13,12 @@ const NOW = 1_765_000_000_000;
 const TIMEOUT = 600_000;
 const [ID_A, ID_B] = FAKE_PENDING_IDS;
 
-function setup(clock = { now: NOW }) {
+function setup() {
   const db = openDatabase(':memory:');
   migrate(db);
   const store = new PendingSendRepository(db);
   const ids = [...FAKE_PENDING_IDS];
-  const broker = createApprovalBroker({ store, config: { timeoutMs: TIMEOUT }, now: () => clock.now,
+  const broker = createApprovalBroker({ store, config: { timeoutMs: TIMEOUT }, now: () => NOW,
     newId: () => ids.shift() ?? 'unexpected', setTimer: () => 0, clearTimer: () => undefined });
   const decided: string[] = [];
   const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined,
@@ -44,26 +44,25 @@ describe('pending send IPC', () => {
     expect(decided).toEqual(['approve', 'reject']);
   });
 
-  it('reports a finished pending send as not found, and an approval after the deadline as expired', async () => {
-    const clock = { now: NOW };
-    const { store, broker, handlers } = setup(clock);
+  it('reports a pending send that has already been decided as not found', async () => {
+    const { broker, handlers } = setup();
     const first = broker.request({ chatType: 'group', chatId: 'fake-group-1', items: FAKE_PENDING_A.items }, new AbortController().signal);
     expect(handlers.rejectPending({ id: ID_A })).toEqual({ ok: true, value: null });
     await first;
     expect(handlers.approvePending({ id: ID_A })).toEqual({ ok: false, code: 'dashboard_pending_not_found', cause: null });
-    const second = broker.request({ chatType: 'group', chatId: 'fake-group-1', items: FAKE_PENDING_A.items }, new AbortController().signal);
-    clock.now = NOW + TIMEOUT;
-    expect(handlers.approvePending({ id: ID_B })).toEqual({ ok: false, code: 'dashboard_pending_expired', cause: null });
-    expect(await second).toEqual({ outcome: 'expired', id: ID_B, code: 'approval_expired' });
-    expect(store.get(ID_B)).toMatchObject({ state: 'expired' });
   });
 
-  it('keeps the store failure code and its lower code as the cause', () => {
-    const results: ApprovalDecideResult[] = [{ ok: false, code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' },
-      { ok: false, code: 'approval_store_failed' }];
-    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, () => results.shift() ?? null));
-    expect(handlers.approvePending({ id: ID_A })).toEqual({ ok: false, code: 'dashboard_write_failed', cause: 'approval_store_failed:ERR_SQLITE_ERROR' });
-    expect(handlers.rejectPending({ id: ID_A })).toEqual({ ok: false, code: 'dashboard_write_failed', cause: 'approval_store_failed' });
+  // 核准元件的回傳結果（資料）→ IPC 結果。逾時本身由核准元件決定（T5.4 已測），這裡只斷言對應（T4.5 審查第 1 輪 P2）。
+  it.each([
+    [{ ok: false, code: 'approval_not_pending' }, { ok: false, code: 'dashboard_pending_not_found', cause: null }],
+    [{ ok: false, code: 'approval_expired' }, { ok: false, code: 'dashboard_pending_expired', cause: null }],
+    [{ ok: false, code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' },
+      { ok: false, code: 'dashboard_write_failed', cause: 'approval_store_failed:ERR_SQLITE_ERROR' }],
+    [{ ok: false, code: 'approval_store_failed' }, { ok: false, code: 'dashboard_write_failed', cause: 'approval_store_failed' }],
+  ] as [ApprovalDecideResult, unknown][])('maps the broker result %j to %j', (result, expected) => {
+    const handlers = createDashboardIpcHandlers(dashboardDeps(null, [], undefined, () => result));
+    expect(handlers.approvePending({ id: ID_A })).toEqual(expected);
+    expect(handlers.rejectPending({ id: ID_A })).toEqual(expected);
   });
 
   it.each([
