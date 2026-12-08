@@ -45,8 +45,18 @@ export const FAKE_INVALID_MANIFESTS: readonly string[] = [
   '{"version":"0.2.0","file":"sub/LineBridge-0.2.0-win.zip"}',
   '{"version":"0.2.0","file":"LineBridge-0.2.0-win.exe"}',
   '{"version":"0.2.0","file":".zip"}',
+  '{"version":"0.2.0","file":".hidden.zip"}',
+  '{"version":"0.2.0","file":"C:LineBridge.zip"}',
+  '{"version":"0.2.0","file":"Line?Bridge.zip"}',
+  '{"version":"0.2.0","file":"CON.zip"}',
+  '{"version":"0.2.0","file":"Line\\u0001Bridge.zip"}',
   '{"version":2,"file":"LineBridge-0.2.0-win.zip"}',
 ];
+/** 其他合法的 zip 檔名（空白、中文、大寫副檔名）：比目前版本新時回 available，file 原樣保留。 */
+export const FAKE_OTHER_VALID_FILES: readonly string[] = ['LineBridge 0.2.0.zip', '新版.zip', 'LineBridge-0.2.0-win.ZIP'];
+export const fakeManifestWithFile = (file: string): string => JSON.stringify({ version: '0.2.0', file });
+export const expectedNewerWithFile = (file: string): UpdateCheckResult => ({ ...EXPECTED_NEWER_RESULT, file } as UpdateCheckResult);
+
 export const EXPECTED_INVALID_RESULT: UpdateCheckResult = { ok: false, code: 'update_manifest_invalid', cause: null };
 
 /** 超過大小上限（FAKE_UPDATE_CONFIG.maxBytes）的版本檔。 */

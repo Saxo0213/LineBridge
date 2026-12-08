@@ -5,8 +5,15 @@ import { join } from 'node:path';
 import type { UpdateCheckConfig, UpdateCheckResult, UpdateManifestReader } from './index.js';
 
 const VERSION_PATTERN = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
-/** 同一個資料夾裡的 zip 檔名：不含路徑分隔字元，不以點開頭。 */
-const FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\.zip$/;
+/** 同一個資料夾裡的 Windows 合法 zip 檔名：不含路徑分隔字元與 Windows 不允許的字元，不以點或空白開頭，副檔名 .zip（不分大小寫）。 */
+// eslint-disable-next-line no-control-regex
+const FILE_PATTERN = /^(?![.\s])[^\\/:*?"<>|\u0000-\u001f]{1,251}\.zip$/i;
+/** Windows 保留裝置名稱（CON.zip 這類檔名無法建立）。 */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+function isZipFileName(value: string): boolean {
+  return FILE_PATTERN.test(value) && !RESERVED_NAME.test(value) && value !== '.zip';
+}
 
 function parseVersion(value: string): [number, number, number] | null {
   const match = VERSION_PATTERN.exec(value);
@@ -39,7 +46,7 @@ export function parseUpdateManifest(text: string): { version: string; file: stri
   if (keys.length !== 2 || keys[0] !== 'file' || keys[1] !== 'version') return null;
   const { version, file } = raw as Record<string, unknown>;
   if (typeof version !== 'string' || !parseVersion(version)) return null;
-  if (typeof file !== 'string' || !FILE_PATTERN.test(file)) return null;
+  if (typeof file !== 'string' || !isZipFileName(file)) return null;
   return { version, file };
 }
 

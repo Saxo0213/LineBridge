@@ -9,7 +9,8 @@ import { EXPECTED_BAD_CURRENT_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_IPC_AVAI
   EXPECTED_TOO_LARGE_RESULT, EXPECTED_UNREADABLE_NO_ERRNO_RESULT, EXPECTED_UNREADABLE_RESULT, FAKE_AVAILABLE_STATUS,
   FAKE_BAD_CURRENT_VERSION, FAKE_INVALID_MANIFESTS, FAKE_NEWER_MANIFEST, FAKE_NEWER_MANIFESTS, FAKE_NONE_STATUS, FAKE_NOT_NEWER_MANIFESTS,
   FAKE_OPEN_ERRNO, FAKE_OPEN_FAILURE_MESSAGE, FAKE_OTHER_FOLDER_CONFIG, FAKE_TOO_LARGE_MANIFEST, FAKE_UNREADABLE_ERRNO, FAKE_UPDATE_CONFIG,
-  FAKE_UPDATE_MANIFEST_PATH, FAKE_VERSION_COMPARISONS } from '../fixtures/update.ts';
+  FAKE_UPDATE_MANIFEST_PATH, FAKE_VERSION_COMPARISONS, FAKE_OTHER_VALID_FILES, expectedNewerWithFile,
+  fakeManifestWithFile } from '../fixtures/update.ts';
 
 /** 假的檔案系統：只有 FAKE_UPDATE_MANIFEST_PATH 這個檔案；照 readManifestFile 的約定最多回 maxBytes + 1 個位元組。 */
 function fakeFiles(content: string): UpdateManifestReader {
@@ -22,6 +23,12 @@ describe('checkForUpdate', () => {
   it('reports a newer version from the manifest in the release folder', async () => {
     for (const manifest of FAKE_NEWER_MANIFESTS) {
       expect(await checkForUpdate(FAKE_UPDATE_CONFIG, fakeFiles(manifest))).toEqual(EXPECTED_NEWER_RESULT);
+    }
+  });
+
+  it('accepts other valid Windows zip file names', async () => {
+    for (const file of FAKE_OTHER_VALID_FILES) {
+      expect(await checkForUpdate(FAKE_UPDATE_CONFIG, fakeFiles(fakeManifestWithFile(file)))).toEqual(expectedNewerWithFile(file));
     }
   });
 
