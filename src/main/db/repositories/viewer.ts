@@ -13,7 +13,8 @@ import type { DatabaseSync, SQLInputValue } from '../sqlite.js';
 import type { ChatType } from '../../../shared/contracts/account.js';
 import { MessageContentSchema, normalizeMentionRanges, type MessageContent, type MessageKind } from '../../../shared/contracts/line.js';
 import { NativeSourceEnvelopeSchema, type NativeSourceEnvelope } from '../../../shared/contracts/native-source.js';
-import type { ViewerAttachment, ViewerConversation, ViewerMessage, ViewerMessagePage } from '../../../shared/ipc-contract.js';
+import { VIEWER_PAGE_LIMIT_MAX, type ViewerAttachment, type ViewerConversation, type ViewerMessage, type ViewerMessagePage }
+  from '../../../shared/ipc-contract.js';
 import { bridgeLiveMessage, bridgeNativeEnvelope, liveChatEventMids, loadChatEventNames, messageEditMarkerFromRaw, nativeMessageText,
   postNotificationSubtypeFromRaw } from './content-bridge.js';
 import { ACCOUNT_JOIN, CONVERSATION_TITLE_SQL, MESSAGE_SCOPE_WHERE_SQL, OWN_MESSAGE_SQL, PEER_CONTACT_JOIN, SENDER_CONTACT_JOIN,
@@ -35,8 +36,8 @@ const REACTOR_NAMES_MAX = 50;
 const REACTOR_NAME_CHARS_MAX = 100;
 /** connected-facade.ts：回覆摘要的字數上限。 */
 const REPLY_PREVIEW_CHARS = 80;
-/** 一頁最多幾則（LINEJS 時間軸一次載入 75 則）。 */
-export const VIEWER_PAGE_LIMIT_MAX = 200;
+/** 一頁最多幾則（LINEJS 時間軸一次載入 75 則）；值在 shared/ipc-contract.ts，IPC 驗證與 renderer 共用。 */
+export { VIEWER_PAGE_LIMIT_MAX };
 
 function text(value: unknown): string {
   if (typeof value !== 'string') throw new Error('Unexpected database value');

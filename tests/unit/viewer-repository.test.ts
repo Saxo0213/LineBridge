@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { migrate, openDatabase, ViewerRepository, type DatabaseSync } from '../../src/main/db/index.ts';
 import { conversationPreview } from '../../src/main/db/repositories/viewer.ts';
-import { createViewerIpcHandlers } from '../../src/main/ipc/viewer-ipc.ts';
+import { createViewerIpcHandlers } from '../../src/main/ipc/index.ts';
 import { at, ATT_QUEUED, ATT_READY, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT,
   FAKE_OTHER_SENDER, FAKE_SENDER, isoAt, seedReadFixture } from '../fixtures/mcp-read.ts';
 
@@ -91,18 +91,32 @@ describe('ViewerRepository.listMessages', () => {
 });
 
 describe('viewer IPC handlers', () => {
-  it('rejects invalid input and returns empty results without a database', () => {
+  it('returns error codes for invalid input and read failures, and empty results without a database', () => {
     const { viewer } = setup();
-    const handlers = createViewerIpcHandlers(viewer);
-    for (const input of [null, { chatType: 'nope', chatId: 'x', cursor: null, limit: 10 },
+    const errors: Array<[string, string | null]> = [];
+    const handlers = createViewerIpcHandlers(viewer, { onError: (code, cause) => errors.push([code, cause]) });
+    const invalid = [null, { chatType: 'nope', chatId: 'x', cursor: null, limit: 10 },
       { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 0 },
       { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 201 },
-      { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 10, extra: 1 }]) {
-      expect(() => handlers.listMessages(input)).toThrow();
+      { chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 10, extra: 1 }];
+    for (const input of invalid) {
+      expect(handlers.listMessages(input)).toEqual({ ok: false, code: 'viewer_invalid_input', cause: null });
     }
-    expect(handlers.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 }).messages.map((m) => m.messageId)).toEqual(['m-g6']);
+    const page = handlers.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 });
+    expect(page.ok && page.value.messages.map((m) => m.messageId)).toEqual(['m-g6']);
+
+    const failing = createViewerIpcHandlers({
+      listConversations: () => { throw Object.assign(new Error('fake'), { code: 'ERR_SQLITE_ERROR' }); },
+      listMessages: () => { throw new Error('fake'); },
+    }, { onError: (code, cause) => errors.push([code, cause]) });
+    expect(failing.listConversations()).toEqual({ ok: false, code: 'viewer_read_failed', cause: 'ERR_SQLITE_ERROR' });
+    expect(failing.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 }))
+      .toEqual({ ok: false, code: 'viewer_read_failed', cause: null });
+    expect(errors).toEqual([...invalid.map(() => ['viewer_invalid_input', null]), ['viewer_read_failed', 'ERR_SQLITE_ERROR'], ['viewer_read_failed', null]]);
+
     const empty = createViewerIpcHandlers(null);
-    expect(empty.listConversations()).toEqual([]);
-    expect(empty.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 })).toEqual({ messages: [], olderCursor: null });
+    expect(empty.listConversations()).toEqual({ ok: true, value: [] });
+    expect(empty.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 }))
+      .toEqual({ ok: true, value: { messages: [], olderCursor: null } });
   });
 });

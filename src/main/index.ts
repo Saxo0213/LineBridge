@@ -7,7 +7,7 @@ import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type Ap
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { AttachmentRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PermissionRepository,
   SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
-import { createViewerIpcHandlers, registerViewerIpc } from './ipc/viewer-ipc.js';
+import { createViewerIpcHandlers, registerViewerIpc } from './ipc/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
@@ -529,7 +529,9 @@ if (!app.requestSingleInstanceLock()) {
     logger.info('app', 'started', { version: app.getVersion() });
     database = openAppDatabase();
     // F8 檢視器（唯讀）：視窗載入前註冊。DB 開啟失敗時回空結果。
-    registerViewerIpc(ipcMain, createViewerIpcHandlers(database ? new ViewerRepository(database) : null));
+    registerViewerIpc(ipcMain, createViewerIpcHandlers(database ? new ViewerRepository(database) : null, {
+      onError: (code, cause) => logger.warn('viewer', 'failed', { code, cause }),
+    }));
     // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。
     startMcpServer().catch((err: unknown) => {
       logger.error('mcp', 'start failed', { code: syncLogCode((err as NodeJS.ErrnoException).code, 'mcp_start_failed') });

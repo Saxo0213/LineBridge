@@ -4,12 +4,13 @@
 // - 送出相關：composer、回覆、提及、收回、reaction 選擇、送出回饋、附件上傳與下載。
 // - Agent、好友清單、排序選單、個人資料、記事本／相簿／儲存檔案、已讀名單（LineBridge 沒有這些功能或資料）。
 // - 頭像與 sticon、貼圖、圖片附件的圖片（要等 T7.2 的 lb-attachment protocol；先顯示預留框與文字）。
-// - 300 則的顯示視窗與附件狀態輪詢（LineBridge 的時間軸只保留已載入的訊息，資料更新靠聊天室列表的定期重新整理）。
+// - 300 則的顯示視窗與附件狀態輪詢。LINEJS 由 main 推送 refreshRevision 觸發重讀；LineBridge 還沒有事件推送（T6），
+//   改成選中的聊天室定期重讀已載入的訊息（最多 VIEWER_PAGE_LIMIT_MAX 則），收回、編輯、reaction、附件狀態的變更都會反映。
 // 版面、class 名稱、泡泡分組（run）、日期分隔、收回／刪除／編輯標示、系統事件與內容卡片的判斷照搬。
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ViewerConversation, ViewerMessage } from '../../../shared/ipc-contract.js';
+import { VIEWER_PAGE_LIMIT_MAX, type ViewerConversation, type ViewerMessage } from '../../../shared/ipc-contract.js';
 import { rendererLocale, useText } from '../../../shared/i18n/useText.js';
-import { lineBridge } from '../../api.js';
+import { viewerClient } from '../../api.js';
 import { AvatarPlaceholder, AvatarWithTypeBadge } from './Avatar.js';
 import { FileAttachmentCard } from './FileAttachmentCard.js';
 import { MessageReactions } from './MessageReactions.js';
@@ -24,8 +25,24 @@ const PAGE_SIZE = 75;
 const AUTO_LOAD_EDGE_PX = 200;
 const LATEST_BUTTON_DISTANCE_PX = 300;
 const NEAR_BOTTOM_PX = 40;
-/** 聊天室列表重新整理的間隔；選中的聊天室有新訊息時一起更新時間軸。 */
+/** 聊天室列表與選中聊天室時間軸重新整理的間隔。 */
 const CONVERSATION_REFRESH_MS = 5_000;
+
+/** 用最新讀到的訊息更新已載入的訊息；內容沒變的保留原物件，什麼都沒變時回傳原陣列（不重畫）。 */
+function mergeRefreshed(current: ViewerMessage[], fresh: ViewerMessage[]): ViewerMessage[] {
+  const byId = new Map(fresh.map((item) => [item.messageId, item]));
+  let changed = false;
+  const kept = current.map((item) => {
+    const next = byId.get(item.messageId);
+    if (!next) return item;
+    byId.delete(item.messageId);
+    if (JSON.stringify(next) === JSON.stringify(item)) return item;
+    changed = true;
+    return next;
+  });
+  if (byId.size === 0) return changed ? kept : current;
+  return chronological([...kept, ...byId.values()]);
+}
 
 /** Scrolls to the bottom and records the resulting offset so the scroll handler can tell our own pin from a reader's scroll. */
 function pinPaneToBottom(pane: HTMLElement, pinTop?: React.MutableRefObject<number | null>): void {
@@ -53,7 +70,7 @@ function PinIcon() {
 export function Conversations() {
   const text = useText();
   const locale = rendererLocale();
-  const api = useMemo(() => lineBridge().viewer, []);
+  const api = useMemo(() => viewerClient(), []);
   const [conversations, setConversations] = useState<ViewerConversation[]>([]);
   const [listLoaded, setListLoaded] = useState(false);
   const [filter, setFilter] = useState('');
@@ -75,7 +92,10 @@ export function Conversations() {
   const nearBottom = useRef(true);
   const pinTop = useRef<number | null>(null);
   const scrollFrame = useRef<number | null>(null);
-  const seenLatest = useRef<string | null>(null);
+  const loadedCount = useRef(0);
+  loadedCount.current = messages.length;
+  const conversationsRef = useRef<ViewerConversation[]>([]);
+  conversationsRef.current = conversations;
 
   const conversation = conversations.find((item) => conversationKey(item) === selected) ?? null;
   const routeKey = selected ?? '';
@@ -97,10 +117,9 @@ export function Conversations() {
     const generation = ++requestGeneration.current;
     olderRequest.current = null; setLoadingOlder(false); setLoadFailed(false);
     anchor.current = null; jumpToBottom.current = false; nearBottom.current = true; pinTop.current = null; setFarFromBottom(false);
-    setMessages([]); setCursor(null); setVisibleMessageDate(null); seenLatest.current = null;
+    setMessages([]); setCursor(null); setVisibleMessageDate(null);
     const target = conversations.find((item) => conversationKey(item) === selected);
     if (!target) return;
-    seenLatest.current = target.latestMessageAt;
     api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: null, limit: PAGE_SIZE }).then((page) => {
       if (generation !== requestGeneration.current) return;
       const initial = chronological(page.messages);
@@ -110,22 +129,30 @@ export function Conversations() {
     // conversations 只在選擇時讀一次；之後的更新由下一個 effect 處理。
   }, [api, selected]);
 
-  // 選中的聊天室有新訊息：讀最新一頁併入；讀者在最下面時跟著捲到最下面。
+  // 選中的聊天室定期重讀已載入的範圍（最新的 VIEWER_PAGE_LIMIT_MAX 則以內）：新訊息併入，既有訊息的收回、編輯、reaction、
+  // 附件狀態改變時更新。讀者在最下面且有新訊息時，跟著捲到最下面。
   useEffect(() => {
-    if (!conversation || conversation.latestMessageAt === seenLatest.current) return;
-    seenLatest.current = conversation.latestMessageAt;
-    const generation = requestGeneration.current;
-    api.listMessages({ chatType: conversation.chatType, chatId: conversation.chatId, cursor: null, limit: PAGE_SIZE }).then((page) => {
-      if (generation !== requestGeneration.current) return;
-      const node = timeline.current;
-      const atBottom = nearBottom.current || (node ? node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX : false);
-      setMessages((current) => {
-        const latest = page.messages;
-        return chronological([...current.filter((item) => !latest.some((fresh) => fresh.messageId === item.messageId)), ...latest]);
-      });
-      if (atBottom) { nearBottom.current = true; jumpToBottom.current = true; }
-    }).catch(() => undefined);
-  }, [api, conversation]);
+    if (!selected) return;
+    let alive = true;
+    const refresh = (): void => {
+      const target = conversationsRef.current.find((item) => conversationKey(item) === selected);
+      if (!target || loadedCount.current === 0) return;
+      const generation = requestGeneration.current;
+      const limit = Math.min(VIEWER_PAGE_LIMIT_MAX, Math.max(PAGE_SIZE, loadedCount.current));
+      api.listMessages({ chatType: target.chatType, chatId: target.chatId, cursor: null, limit }).then((page) => {
+        if (!alive || generation !== requestGeneration.current) return;
+        const node = timeline.current;
+        const atBottom = nearBottom.current || (node ? node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX : false);
+        setMessages((current) => {
+          const next = mergeRefreshed(current, page.messages);
+          if (next.length > current.length && atBottom) { nearBottom.current = true; jumpToBottom.current = true; }
+          return next;
+        });
+      }).catch(() => undefined);
+    };
+    const timer = setInterval(refresh, CONVERSATION_REFRESH_MS);
+    return () => { alive = false; clearInterval(timer); };
+  }, [api, selected]);
 
   useLayoutEffect(() => {
     const pane = timeline.current;

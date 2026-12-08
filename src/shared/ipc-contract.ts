@@ -77,10 +77,24 @@ export interface ViewerListMessagesInput {
   limit: number;
 }
 
-/** preload 暴露在 window.lineBridge 的白名單 API。 */
+/** 一次讀取的訊息數上限（IPC 驗證、repository、renderer 共用）。 */
+export const VIEWER_PAGE_LIMIT_MAX = 200;
+
+/**
+ * viewer IPC 的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。
+ * - viewer_invalid_input：renderer 傳來的參數不符合 schema。
+ * - viewer_read_failed：讀 DB 失敗；`cause` 保留下層的代碼（沒有代碼時為 null）。
+ * DB 沒有開啟不算錯誤：回空結果，畫面顯示「尚無訊息」。
+ */
+export const VIEWER_IPC_ERROR_CODES = ['viewer_invalid_input', 'viewer_read_failed'] as const;
+export type ViewerIpcErrorCode = (typeof VIEWER_IPC_ERROR_CODES)[number];
+
+export type ViewerIpcResult<T> = { ok: true; value: T } | { ok: false; code: ViewerIpcErrorCode; cause: string | null };
+
+/** preload 暴露在 window.lineBridge 的白名單 API。失敗時回代碼，不回自由文字。 */
 export interface LineBridgeApi {
   viewer: {
-    listConversations(): Promise<ViewerConversation[]>;
-    listMessages(input: ViewerListMessagesInput): Promise<ViewerMessagePage>;
+    listConversations(): Promise<ViewerIpcResult<ViewerConversation[]>>;
+    listMessages(input: ViewerListMessagesInput): Promise<ViewerIpcResult<ViewerMessagePage>>;
   };
 }
