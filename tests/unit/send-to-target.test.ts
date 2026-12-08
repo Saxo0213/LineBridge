@@ -13,6 +13,7 @@ import { createApprovalBroker, createPermissionGuard, createSendRecheck, type Pe
 import { approvalLogState, createSendLogger, createSendQueue, SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
 import { FAKE_MCP_CONFIG, rpcToolsCall } from '../fixtures/mcp.ts';
 import { FAKE_COMMUNITY, FAKE_GROUP, FAKE_GUARD_CONFIG, FAKE_THREAD } from '../fixtures/permissions.ts';
+import { FAKE_SEND_FILES } from '../fixtures/send-file.ts';
 
 const TITLE = 'Fake Group B';
 const GUARD_CONFIG = { ...FAKE_GUARD_CONFIG, toolActions: { ...FAKE_GUARD_CONFIG.toolActions, send_to_target: 'send' as const } };
@@ -45,20 +46,8 @@ const fakePorts: SendTextPorts = {
   },
 };
 
-/** 假的檔案（T6.3）：路徑決定檔案檢查與各元件的結果。 */
-const FAKE_FILES: Record<string, { check: { ok: true; media: 'image' | 'file' } | { ok: false; code: string };
-  outcome?: 'sent' | 'paste_failed' | 'enter_lost' | 'dialog_refused' | 'dialog_stuck' | 'alert' | 'unknown' }> = {
-  'C:\\Fake\\sent.png': { check: { ok: true, media: 'image' }, outcome: 'sent' },
-  'C:\\Fake\\sent.pdf': { check: { ok: true, media: 'file' }, outcome: 'sent' },
-  'C:\\Fake\\paste failed.png': { check: { ok: true, media: 'image' }, outcome: 'paste_failed' },
-  'C:\\Fake\\enter lost.png': { check: { ok: true, media: 'image' }, outcome: 'enter_lost' },
-  'C:\\Fake\\dialog refused.pdf': { check: { ok: true, media: 'file' }, outcome: 'dialog_refused' },
-  'C:\\Fake\\dialog stuck.pdf': { check: { ok: true, media: 'file' }, outcome: 'dialog_stuck' },
-  'C:\\Fake\\alert.pdf': { check: { ok: true, media: 'file' }, outcome: 'alert' },
-  'C:\\Fake\\unknown.png': { check: { ok: true, media: 'image' }, outcome: 'unknown' },
-  'C:\\Fake\\blocked.exe': { check: { ok: false, code: 'send_file_blocked' } },
-  'C:\\Fake\\huge.zip': { check: { ok: false, code: 'send_file_too_large' } },
-};
+/** 假的檔案（T6.3）：路徑決定檔案檢查與各元件的結果（tests/fixtures/send-file.ts）。 */
+const FAKE_FILES = FAKE_SEND_FILES;
 
 /** 假的圖片、檔案元件。pressImageEnter、checkMedia 不帶路徑：用這一項貼上或選檔時的路徑決定結果。 */
 function createFakeMediaPorts(): SendMediaPorts {

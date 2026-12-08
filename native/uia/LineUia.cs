@@ -128,8 +128,8 @@ internal static class LineUia {
     "uia_file_dialog_text_mismatch",   // send_file：檔名寫入後讀回不相等（送 WM_CLOSE 關閉）
     "uia_file_dialog_navigate_failed", // send_file：第 1 段切換到檔案所在資料夾沒有完成，或跳出訊息框（都送 WM_CLOSE 關閉；沒有送出）
     "uia_file_dialog_open_failed",  // send_file：按「開啟」後選檔視窗跳出訊息框（例如找不到檔案）而且還開著（都送 WM_CLOSE 關閉；沒有送出）
-    "uia_file_dialog_stuck",        // send_file：按「開啟」後時限內選檔視窗沒有關閉、按「開啟」後跳出訊息框但關不掉，或切換資料夾時選檔視窗自己關了（是否送出不確定；reason 帶原本的代碼）
-    "uia_file_dialog_close_failed", // send_file：最後一次按「開啟」之前的核對失敗，但 WM_CLOSE 後 2 秒內選檔視窗（或它的訊息框）沒有消失；沒有送出，視窗留著要使用者處理（reason 帶原本的代碼）
+    "uia_file_dialog_stuck",        // send_file：按「開啟」後時限內選檔視窗沒有關閉、按「開啟」後跳出訊息框但關不掉，或切換資料夾時選檔視窗自己關了（是否送出不確定；關不掉時 cause 帶原本的代碼）
+    "uia_file_dialog_close_failed", // send_file：最後一次按「開啟」之前的核對失敗，但 WM_CLOSE 後 2 秒內選檔視窗（或它的訊息框）沒有消失；沒有送出，視窗留著要使用者處理（cause 帶原本的代碼）
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
   };
@@ -1946,8 +1946,8 @@ internal static class LineUia {
   static UiaFailure ClosePopupsAndDialog(FileDialogSpec spec, LineProcess line, IntPtr dialog, string code, bool afterOpen) {
     bool closed = WaitClosed(OwnedPopups(spec, line, dialog)) && WaitClosed(new List<IntPtr> { dialog });
     if (closed) return new UiaFailure(code);
-    return afterOpen ? new UiaFailure("uia_file_dialog_stuck").With("reason", code)
-      : new UiaFailure("uia_file_dialog_close_failed").With("reason", code);
+    if (afterOpen) return code == "uia_file_dialog_stuck" ? new UiaFailure(code) : new UiaFailure("uia_file_dialog_stuck").With("cause", code);
+    return new UiaFailure("uia_file_dialog_close_failed").With("cause", code);
   }
 
   // 寫入檔名欄並讀回核對。
@@ -1976,9 +1976,9 @@ internal static class LineUia {
   }
 
   // 對選檔視窗送 WM_CLOSE，等 AlertCloseWaitMs 確認它消失。關不掉時回 uia_file_dialog_close_failed（選檔視窗還開著，要使用者處理；
-  // 原本的代碼放在 reason）。最後一次按「開啟」之後的失敗不走這裡，關不掉時是 stuck（ClosePopupsAndDialog 的 afterOpen）。
+  // 原本的代碼放在 cause，TS 端串成「代碼:下層代碼」）。最後一次按「開啟」之後的失敗不走這裡，關不掉時是 stuck（ClosePopupsAndDialog 的 afterOpen）。
   static UiaFailure CloseDialog(IntPtr dialog, string code) {
-    return WaitClosed(new List<IntPtr> { dialog }) ? new UiaFailure(code) : new UiaFailure("uia_file_dialog_close_failed").With("reason", code);
+    return WaitClosed(new List<IntPtr> { dialog }) ? new UiaFailure(code) : new UiaFailure("uia_file_dialog_close_failed").With("cause", code);
   }
 
   static bool WaitClosed(List<IntPtr> windows) {
@@ -2024,7 +2024,7 @@ internal static class LineUia {
       Thread.Sleep(pollMs);
     }
     if (dialogs.Count != 1) {
-      if (!WaitClosed(dialogs)) throw new UiaFailure("uia_file_dialog_close_failed").With("reason", "uia_file_dialog_ambiguous");
+      if (!WaitClosed(dialogs)) throw new UiaFailure("uia_file_dialog_close_failed").With("cause", "uia_file_dialog_ambiguous");
       throw new UiaFailure("uia_file_dialog_ambiguous");
     }
     IntPtr dialog = dialogs[0];

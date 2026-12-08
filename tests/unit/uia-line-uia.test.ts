@@ -18,6 +18,7 @@ import {
   UIA_ERROR_CODES,
   UNKNOWN_VERSION,
 } from '../fixtures/uia.ts';
+import { FAKE_MEDIA_MESSAGES, IMAGE_DRAFT_VALUE } from '../fixtures/send-file.ts';
 
 type Response = Record<string, unknown>;
 
@@ -328,15 +329,12 @@ describe('send result decision for one poll of the input box and the message lis
 });
 
 describe('image and file result decision for one poll (T6.3)', () => {
-  const older = 'Fake Person A, 早安, 上午 9:00';
-  const failedFile = 'Fake Person B, 檔案, 上午 8:00';
-  const mine = 'Fake Person B, 圖片, 上午 9:01';
+  const { older, failedFile, mine, eight } = FAKE_MEDIA_MESSAGES;
   // 尾端長度一律是 min(項目數, 8)（第 2 輪審查 P2）。
   const base = { command: 'decide_media_result', version: MEASURED_VERSION, beforeCount: 1, beforeTail: [older] };
   const appended = { afterCount: 2, afterTail: [older, mine] };
   const poll = (fields: object) => ({ ...base, alertSeen: false, watchDone: false, timedOut: false, ...fields });
-  const imageDraft = '￼\n';
-  const eight = Array.from({ length: 8 }, (_, i) => `Fake Person A, 訊息 ${i}, 上午 8:0${i}`);
+  const imageDraft = IMAGE_DRAFT_VALUE;
 
   it('reports sent only after the alert watch time, when the input is empty and one item was appended', () => {
     const responses = pure([
@@ -367,17 +365,17 @@ describe('image and file result decision for one poll (T6.3)', () => {
       poll({ ...two, afterCount: 3, afterTail: [failedFile, mine, older] }),
       poll({ ...two, afterCount: 2, afterTail: [failedFile, mine] }),
       poll({ ...two, afterCount: 4, afterTail: [older, mine, failedFile] }),
-      poll({ ...two, afterCount: 3, afterTail: [mine, 'Fake other', failedFile] }),
+      poll({ ...two, afterCount: 3, afterTail: [mine, FAKE_MEDIA_MESSAGES.other, failedFile] }),
       // 往上捲動載入一則舊訊息：新的一項在最前面，和插入無法區分，不算（第 2 輪審查 P1）。
-      poll({ ...two, afterCount: 3, afterTail: ['Fake older loaded', older, failedFile] }),
-      poll({ ...two, beforeCount: 30, beforeTail: eight, afterCount: 31, afterTail: ['Fake older loaded', ...eight] }),
+      poll({ ...two, afterCount: 3, afterTail: [FAKE_MEDIA_MESSAGES.olderLoaded, older, failedFile] }),
+      poll({ ...two, beforeCount: 30, beforeTail: eight, afterCount: 31, afterTail: [FAKE_MEDIA_MESSAGES.olderLoaded, ...eight] }),
     ]);
     expect(responses).toEqual(Array.from({ length: 6 }, () => ({ ok: true, result: 'unknown' })));
   });
 
   it('does not take an incomplete snapshot (tail shorter than the list) as a match', () => {
     const responses = pure([
-      poll({ media: 'file', value: '', beforeCount: 3, beforeTail: [], afterCount: 4, afterTail: ['Fake replaced'], timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: '', beforeCount: 3, beforeTail: [], afterCount: 4, afterTail: [FAKE_MEDIA_MESSAGES.replaced], timedOut: true, watchDone: true }),
       poll({ media: 'file', value: '', beforeCount: 3, beforeTail: [older], afterCount: 4, afterTail: [older, mine], timedOut: true, watchDone: true }),
     ]);
     expect(responses).toEqual([{ ok: true, result: 'unknown' }, { ok: true, result: 'unknown' }]);
