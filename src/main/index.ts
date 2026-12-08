@@ -5,9 +5,10 @@ import { ensureAppDirs, resolveAppPaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
-import { AttachmentRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
+import { AttachmentRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
   PermissionRepository, SendLogRepository, SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
-import { createViewerIpcHandlers, forwardDashboardEvents, registerViewerIpc } from './ipc/index.js';
+import { createDashboardIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerViewerIpc,
+  type DashboardStore } from './ipc/index.js';
 import { createEventBus, type EventBus } from './events/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
@@ -446,6 +447,17 @@ function startThumbKeyProbe(db: DatabaseSync, meta: MetaRepository, buildTrust: 
   stopThumbProbe = buildTrust.onChange(runThumbProbe);
 }
 
+/** T4.2：儀表板的讀寫（聊天室列表、權限）。權限寫入走 PermissionRepository（IPC 專用的 setLevel）。 */
+function createDashboardStore(db: DatabaseSync): DashboardStore {
+  const chats = new DashboardRepository(db);
+  const permissions = new PermissionRepository(db);
+  return {
+    listChats: () => chats.listChats(),
+    getChat: (chatType, chatId) => chats.getChat(chatType, chatId),
+    setLevel: (chatType, chatId, level) => permissions.setLevel(chatType, chatId, level),
+  };
+}
+
 /**
  * T3.2：權限判斷讀取的資料。DB 開啟失敗時 fail-closed：所有聊天室當成 hidden、停送開關當成打開。
  */
@@ -656,6 +668,15 @@ if (!app.requestSingleInstanceLock()) {
     // F8 檢視器（唯讀）：視窗載入前註冊。DB 開啟失敗時回空結果。
     registerViewerIpc(ipcMain, createViewerIpcHandlers(database ? new ViewerRepository(database) : null, {
       onError: (code, cause) => logger.warn('viewer', 'failed', { code, cause }),
+    }));
+    // T4.2 儀表板：聊天室列表、待核准清單、權限變更（預覽與執行兩步）。權限寫入後 MCP 下一次呼叫就讀到新的等級。
+    registerDashboardIpc(ipcMain, createDashboardIpcHandlers({
+      store: database ? createDashboardStore(database) : null,
+      listPending: () => approvalBroker?.listPending() ?? [],
+    }, {
+      onError: (code, cause) => logger.warn('dashboard', 'failed', { code, cause }),
+      // 只記聊天室類型與等級，不記聊天室 id 或名稱。
+      onPermissionChanged: ({ chatType, from, to }) => logger.info('dashboard', 'permission', { chatType, from, to }),
     }));
     // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。
     startMcpServer().catch((err: unknown) => {

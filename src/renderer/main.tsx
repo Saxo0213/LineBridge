@@ -5,6 +5,8 @@ import { App } from './App.js';
 import './styles/styles.css';
 import './styles/theme.css';
 import './styles/line-media.css';
+// LineBridge 新寫的儀表板樣式（T4.2）。
+import './styles/dashboard.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root not found');

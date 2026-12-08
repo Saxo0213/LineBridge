@@ -11,7 +11,66 @@ export const IPC_CHANNELS = {
   viewerListMessages: 'viewer:listMessages',
   /** main → renderer：儀表板事件（DashboardEvent），只有 main 送、renderer 收。 */
   dashboardEvent: 'dashboard:event',
+  dashboardListChats: 'dashboard:listChats',
+  dashboardListPending: 'dashboard:listPending',
+  dashboardPreviewPermission: 'dashboard:previewPermission',
+  dashboardApplyPermission: 'dashboard:applyPermission',
 } as const;
+
+/** F5 的權限等級（和 src/main/db 的 PERMISSION_LEVELS 相同；shared 不能 import main）。 */
+export const DASHBOARD_PERMISSION_LEVELS = ['hidden', 'read', 'confirm', 'auto'] as const;
+export type DashboardPermissionLevel = (typeof DASHBOARD_PERMISSION_LEVELS)[number];
+
+/** 儀表板聊天室列表的一列（F6〈畫面區塊〉：依未讀數排序；標題、未讀數、最後一則訊息時間、權限）。 */
+export interface DashboardChat {
+  chatType: ChatType;
+  chatId: string;
+  /** 空字串表示 LINE 沒有提供名稱，畫面改顯示聊天室類型的預設名稱。 */
+  title: string;
+  unreadCount: number;
+  latestMessageAt: string | null;
+  /** 套用預設值後的等級（沒有設定過時是 read，F5〈權限等級〉）。 */
+  level: DashboardPermissionLevel;
+  /** 沒有設定過、用的是預設等級。 */
+  levelIsDefault: boolean;
+}
+
+export interface DashboardPermissionChange {
+  chatType: ChatType;
+  chatId: string;
+  level: DashboardPermissionLevel;
+}
+
+/** F6〈變更確認〉：權限變更的預覽（確認視窗列出從哪一級改成哪一級）。 */
+export interface DashboardPermissionPreview {
+  chatType: ChatType;
+  chatId: string;
+  title: string;
+  from: DashboardPermissionLevel;
+  to: DashboardPermissionLevel;
+}
+
+/** 執行權限變更。from 是預覽時的等級：目前的等級已經不是 from 時不寫入（dashboard_permission_changed）。 */
+export interface DashboardApplyPermissionInput {
+  chatType: ChatType;
+  chatId: string;
+  from: DashboardPermissionLevel;
+  to: DashboardPermissionLevel;
+}
+
+/**
+ * dashboard IPC 的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。
+ * - dashboard_invalid_input：renderer 傳來的參數不符合 schema（`cause` 是 permissions 的輸入檢查代碼，例如 permission_invalid_level）。
+ * - dashboard_chat_not_found：DB 裡沒有這個聊天室。
+ * - dashboard_permission_changed：預覽之後權限已經被改過，沒有寫入（畫面重新讀取後再改）。
+ * - dashboard_read_failed、dashboard_write_failed：讀寫 DB 失敗；`cause` 保留下層代碼（沒有時為 null）。
+ * - dashboard_unavailable：DB 沒有開啟，無法變更權限。
+ */
+export const DASHBOARD_IPC_ERROR_CODES = ['dashboard_invalid_input', 'dashboard_chat_not_found', 'dashboard_permission_changed',
+  'dashboard_read_failed', 'dashboard_write_failed', 'dashboard_unavailable'] as const;
+export type DashboardIpcErrorCode = (typeof DASHBOARD_IPC_ERROR_CODES)[number];
+
+export type DashboardIpcResult<T> = { ok: true; value: T } | { ok: false; code: DashboardIpcErrorCode; cause: string | null };
 
 /**
  * 儀表板事件（T4.1；ARCHITECTURE〈模組依賴方向〉「main 裡的單一 event bus」）。
@@ -133,5 +192,13 @@ export interface LineBridgeApi {
   dashboard: {
     /** 訂閱 main 推送的儀表板事件；回傳取消訂閱的函式。 */
     onEvent(listener: (event: DashboardEvent) => void): () => void;
+    /** 聊天室列表（未讀數多的在前）。DB 沒有開啟時回空陣列。 */
+    listChats(): Promise<DashboardIpcResult<DashboardChat[]>>;
+    /** 目前等待核准的送出（舊到新）。 */
+    listPending(): Promise<DashboardIpcResult<DashboardPendingSend[]>>;
+    /** 預覽權限變更（不寫入）。 */
+    previewPermission(input: DashboardPermissionChange): Promise<DashboardIpcResult<DashboardPermissionPreview>>;
+    /** 執行權限變更（使用者在確認視窗按「確認」後才呼叫）。 */
+    applyPermission(input: DashboardApplyPermissionInput): Promise<DashboardIpcResult<DashboardChat>>;
   };
 }

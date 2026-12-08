@@ -36,6 +36,8 @@ export type { ViewerMessageQuery } from './repositories/viewer.js';
 import type { ViewerRepository } from './repositories/viewer.js';
 /** F8 檢視器需要的唯讀查詢契約（只有公開方法）。 */
 export type ViewerStore = Pick<ViewerRepository, 'listConversations' | 'listMessages'>;
+export { DashboardRepository } from './repositories/dashboard.js';
+export type { DashboardChatRecord } from './repositories/dashboard.js';
 /** T5.2：find_chat_window 的名稱 → 聊天室（權限判斷用，F4〈系統元件〉「讀取工具的查詢」）。 */
 export type ChatNameLookup = Pick<MessageQueryRepository, 'listTargetsByExactName'>;
 export { AttachmentRepository } from './repositories/attachments.js';

@@ -13,6 +13,10 @@ const api: LineBridgeApi = {
       ipcRenderer.on(IPC_CHANNELS.dashboardEvent, handler);
       return () => { ipcRenderer.removeListener(IPC_CHANNELS.dashboardEvent, handler); };
     },
+    listChats: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardListChats),
+    listPending: () => ipcRenderer.invoke(IPC_CHANNELS.dashboardListPending),
+    previewPermission: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardPreviewPermission, input),
+    applyPermission: (input) => ipcRenderer.invoke(IPC_CHANNELS.dashboardApplyPermission, input),
   },
 };
 

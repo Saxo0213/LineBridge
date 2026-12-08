@@ -1,8 +1,15 @@
-// F6 儀表板的 IPC（T4.1）：把 main 的儀表板事件轉給 renderer。只轉送 DASHBOARD_EVENT_TYPES 裡的事件類型。
-// 不 import events 模組：訂閱函式由 src/main/index.ts 傳入（ARCHITECTURE〈模組化介面〉）。
-// T4.2～T4.5 的讀取與操作 handler 之後加在這個檔案。
-import { DASHBOARD_EVENT_TYPES, IPC_CHANNELS, type DashboardEvent } from '../../shared/ipc-contract.js';
-import type { DashboardEventSink, DashboardEventSubscribe } from './index.js';
+// F6 儀表板的 IPC（T4.1、T4.2）。
+// - 事件：把 main 的儀表板事件轉給 renderer（只轉 DASHBOARD_EVENT_TYPES 裡的類型）。訂閱函式由 src/main/index.ts 傳入，不 import events。
+// - 聊天室列表、待核准清單、權限變更。權限變更分成預覽與執行兩步（F6〈變更確認〉）：執行只在使用者確認後呼叫，
+//   而且預覽之後權限被改過就不寫入。renderer 傳來的參數一律先驗證；失敗時回錯誤代碼，不傳例外或自由文字。
+import { z } from 'zod';
+import { ChatTypeSchema } from '../../shared/contracts/account.js';
+import { DASHBOARD_EVENT_TYPES, DASHBOARD_PERMISSION_LEVELS, IPC_CHANNELS, type DashboardChat, type DashboardEvent,
+  type DashboardIpcErrorCode, type DashboardIpcResult, type DashboardPendingSend, type DashboardPermissionPreview } from '../../shared/ipc-contract.js';
+import type { DashboardChatRecord } from '../db/index.js';
+import { effectiveLevel, parsePermissionChange } from '../permissions/index.js';
+import type { DashboardEventSink, DashboardEventSubscribe, DashboardIpcDeps, DashboardIpcHandlers, DashboardIpcOptions,
+  IpcHandleTarget } from './index.js';
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set(DASHBOARD_EVENT_TYPES);
 
@@ -17,4 +24,95 @@ export function forwardDashboardEvents(subscribe: DashboardEventSubscribe, sink:
     const forwarded = dashboardEventForRenderer(event);
     if (forwarded) sink(IPC_CHANNELS.dashboardEvent, forwarded);
   });
+}
+
+const ApplyPermissionSchema = z.strictObject({
+  chatType: ChatTypeSchema,
+  chatId: z.string().min(1).max(512),
+  from: z.enum(DASHBOARD_PERMISSION_LEVELS),
+  to: z.enum(DASHBOARD_PERMISSION_LEVELS),
+});
+
+/** 純函式：DB 的一列 → 畫面的一列（套用預設等級）。 */
+export function toDashboardChat(record: DashboardChatRecord): DashboardChat {
+  return {
+    chatType: record.chatType,
+    chatId: record.chatId,
+    title: record.title,
+    unreadCount: record.unreadCount,
+    latestMessageAt: record.latestMessageAt === null ? null : new Date(record.latestMessageAt).toISOString(),
+    level: effectiveLevel(record.level),
+    levelIsDefault: record.level === null,
+  };
+}
+
+/** 下層錯誤的代碼（例外的 code，或代碼形式的 message）；沒有時為 null。訊息文字不外傳。 */
+function causeOf(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(code)) return code;
+  const message = err instanceof Error ? err.message : null;
+  return message && /^[a-z][a-z0-9_]{0,63}$/.test(message) ? message : null;
+}
+
+export function createDashboardIpcHandlers(deps: DashboardIpcDeps, options: DashboardIpcOptions = {}): DashboardIpcHandlers {
+  const fail = <T>(code: DashboardIpcErrorCode, cause: string | null): DashboardIpcResult<T> => {
+    options.onError?.(code, cause);
+    return { ok: false, code, cause };
+  };
+  const run = <T>(code: 'dashboard_read_failed', task: () => DashboardIpcResult<T>): DashboardIpcResult<T> => {
+    try {
+      return task();
+    } catch (err) {
+      return fail(code, causeOf(err));
+    }
+  };
+  return {
+    listChats: () => run('dashboard_read_failed', () => ({ ok: true, value: deps.store?.listChats().map(toDashboardChat) ?? [] })),
+    listPending: () => run('dashboard_read_failed', (): DashboardIpcResult<DashboardPendingSend[]> => ({ ok: true, value: deps.listPending() })),
+    previewPermission: (input) => {
+      const parsed = parsePermissionChange(input);
+      if (!parsed.ok) return fail('dashboard_invalid_input', parsed.code);
+      const { chatType, chatId, level } = parsed.change;
+      const store = deps.store;
+      if (!store) return fail('dashboard_unavailable', null);
+      return run('dashboard_read_failed', (): DashboardIpcResult<DashboardPermissionPreview> => {
+        const record = store.getChat(chatType, chatId);
+        if (!record) return fail('dashboard_chat_not_found', null);
+        return { ok: true, value: { chatType, chatId, title: record.title, from: effectiveLevel(record.level), to: level } };
+      });
+    },
+    applyPermission: (input) => {
+      const parsed = ApplyPermissionSchema.safeParse(input);
+      if (!parsed.success) return fail('dashboard_invalid_input', null);
+      const { chatType, chatId, from, to } = parsed.data;
+      const store = deps.store;
+      if (!store) return fail('dashboard_unavailable', null);
+      let current: DashboardChatRecord | null;
+      try {
+        current = store.getChat(chatType, chatId);
+      } catch (err) {
+        return fail('dashboard_read_failed', causeOf(err));
+      }
+      if (!current) return fail('dashboard_chat_not_found', null);
+      if (effectiveLevel(current.level) !== from) return fail('dashboard_permission_changed', null);
+      try {
+        store.setLevel(chatType, chatId, to);
+      } catch (err) {
+        return fail('dashboard_write_failed', causeOf(err));
+      }
+      options.onPermissionChanged?.({ chatType, chatId, from, to });
+      // 已經寫入：之後讀不到時回 read_failed（畫面重新讀取列表）。
+      return run('dashboard_read_failed', (): DashboardIpcResult<DashboardChat> => {
+        const updated = store.getChat(chatType, chatId);
+        return updated ? { ok: true, value: toDashboardChat(updated) } : fail('dashboard_chat_not_found', null);
+      });
+    },
+  };
+}
+
+export function registerDashboardIpc(target: IpcHandleTarget, handlers: DashboardIpcHandlers): void {
+  target.handle(IPC_CHANNELS.dashboardListChats, () => handlers.listChats());
+  target.handle(IPC_CHANNELS.dashboardListPending, () => handlers.listPending());
+  target.handle(IPC_CHANNELS.dashboardPreviewPermission, (_event, input) => handlers.previewPermission(input));
+  target.handle(IPC_CHANNELS.dashboardApplyPermission, (_event, input) => handlers.applyPermission(input));
 }
