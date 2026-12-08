@@ -1,7 +1,7 @@
 // T4.2、T4.3 儀表板的純函式（總覽數字、權限選項、確認視窗的內容、同步狀態與送出紀錄的文字）。LineBridge 新寫。
 import type { TextKey } from '../../shared/i18n/index.js';
 import { DASHBOARD_PERMISSION_LEVELS, type DashboardChat, type DashboardPermissionLevel, type DashboardSyncProgress,
-  type DashboardSyncStage, type DashboardSyncState } from '../../shared/ipc-contract.js';
+  type DashboardSyncSnapshot, type DashboardSyncStage, type DashboardSyncState } from '../../shared/ipc-contract.js';
 
 /** 總覽卡片：未讀總數（F6〈畫面區塊〉）。 */
 export function totalUnread(chats: readonly DashboardChat[]): number {
@@ -75,6 +75,16 @@ export function progressPercent(progress: DashboardSyncProgress): number | null 
   if (doneCount === null || totalCount === null || totalCount === 0n) return null;
   const percent = (doneCount * 100n) / totalCount;
   return Number(percent > 100n ? 100n : percent);
+}
+
+/**
+ * 純函式：聊天室列表要重新讀取的時機（M4 里程碑審查 P2）。初次匯入接著進入監控時，若沒有資料變動就不會有 syncRoundComplete，
+ * 所以同步狀態變成 monitoring、或匯入進度到 complete 時也要重新讀取。回傳對應事件的 seq（沒有時為 0）；值改變就重新讀取。
+ */
+export function chatListRefreshKey(sync: DashboardSyncSnapshot): number {
+  const status = sync.status?.state === 'monitoring' ? sync.versions.status : 0;
+  const progress = sync.progress?.stage === 'complete' || sync.progress?.stage === 'monitoring' ? sync.versions.progress : 0;
+  return Math.max(status, progress);
 }
 
 /** T4.5 待確認卡片的一個項目：文字、檔案路徑，或無法顯示（形狀不認得）。 */

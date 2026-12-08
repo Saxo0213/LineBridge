@@ -3,10 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { PermissionRepository, SettingsRepository, type DashboardRepository, type DatabaseSync } from '../../src/main/db/index.ts';
 import { createDashboardIpcHandlers, type DashboardStore } from '../../src/main/ipc/index.ts';
 import { createSendRecheck } from '../../src/main/permissions/index.ts';
-import { progressPercent } from '../../src/renderer/components/dashboard-model.ts';
+import { chatListRefreshKey, progressPercent } from '../../src/renderer/components/dashboard-model.ts';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../../src/shared/dashboard-sync.ts';
-import type { DashboardSyncProgress } from '../../src/shared/ipc-contract.ts';
-import { dashboardDeps, FAKE_DASHBOARD_EVENTS, FAKE_MISSING_CHAT, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS,
+import { dashboardDeps, FAKE_CHAT_REFRESH_STEPS, FAKE_DASHBOARD_EVENTS, FAKE_MISSING_CHAT, FAKE_PROGRESS_PERCENT_CASES, FAKE_SYNC_SNAPSHOT_AFTER_EVENTS,
   openDashboardFixture } from '../fixtures/dashboard.ts';
 import { FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT } from '../fixtures/mcp-read.ts';
 
@@ -33,16 +32,18 @@ describe('sync snapshot', () => {
       .toEqual({ ok: true, value: FAKE_SYNC_SNAPSHOT_AFTER_EVENTS });
   });
 
-  it.each<[DashboardSyncProgress, number | null]>([
-    [{ stage: 'copying_snapshot', copiedBytes: '512', totalBytes: '2048', committedRows: '0', eligibleRows: null }, 25],
-    [{ stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '300', eligibleRows: '1200' }, 25],
-    [{ stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '99999999999999999999', eligibleRows: '99999999999999999999' }, 100],
-    [{ stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '5', eligibleRows: '0' }, null],
-    [{ stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '5', eligibleRows: null }, null],
-    [{ stage: 'counting_rows', copiedBytes: null, totalBytes: null, committedRows: '5', eligibleRows: '10' }, null],
-    [{ stage: 'copying_snapshot', copiedBytes: 'x', totalBytes: '10', committedRows: '0', eligibleRows: null }, null],
-  ])('computes the progress percent of %j', (progress, percent) => {
+  it.each(FAKE_PROGRESS_PERCENT_CASES)('computes the progress percent of %j', (progress, percent) => {
     expect(progressPercent(progress)).toBe(percent);
+  });
+
+  it('changes the chat list refresh key when the import completes or monitoring starts', () => {
+    let snapshot = INITIAL_SYNC_SNAPSHOT;
+    expect(chatListRefreshKey(snapshot)).toBe(0);
+    const keys = FAKE_CHAT_REFRESH_STEPS.map(([event]) => {
+      snapshot = reduceSyncSnapshot(snapshot, event);
+      return chatListRefreshKey(snapshot);
+    });
+    expect(keys).toEqual(FAKE_CHAT_REFRESH_STEPS.map(([, key]) => key));
   });
 });
 

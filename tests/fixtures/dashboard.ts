@@ -1,9 +1,10 @@
 // T4.1 儀表板事件、T4.2 聊天室列表、T4.3 送出紀錄與同步狀態的假資料。聊天室 id 與送出內容都是假的。
 import { DashboardRepository, migrate, openDatabase, PermissionRepository, SendLogRepository, SettingsRepository,
   type DatabaseSync, type SendLogEntry } from '../../src/main/db/index.ts';
-import type { DashboardIpcDeps, DashboardStore } from '../../src/main/ipc/index.ts';
+import type { DashboardIpcDeps, DashboardIpcResult, DashboardStore } from '../../src/main/ipc/index.ts';
+import type { ApprovalDecideResult } from '../../src/main/permissions/index.ts';
 import { INITIAL_SYNC_SNAPSHOT } from '../../src/shared/dashboard-sync.ts';
-import type { DashboardChat, DashboardEvent, DashboardPendingSend, DashboardSyncSnapshot } from '../../src/shared/ipc-contract.ts';
+import type { DashboardChat, DashboardEvent, DashboardPendingSend, DashboardSyncProgress, DashboardSyncSnapshot } from '../../src/shared/ipc-contract.ts';
 import { FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, seedReadFixture } from './mcp-read.ts';
 
 /** DB 裡沒有的聊天室（送出紀錄的名稱為空字串）。 */
@@ -49,8 +50,50 @@ export function dashboardDeps(store: DashboardStore | null, pending: DashboardPe
   return { store, listPending: () => pending, getSyncSnapshot: () => snapshot, decidePending };
 }
 
+/** T4.3：匯入進度 → 百分比（M4 里程碑審查 P3：假資料集中在 fixtures）。 */
+export const FAKE_PROGRESS_PERCENT_CASES: [DashboardSyncProgress, number | null][] = [
+  [{ stage: 'copying_snapshot', copiedBytes: '512', totalBytes: '2048', committedRows: '0', eligibleRows: null }, 25],
+  [{ stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '300', eligibleRows: '1200' }, 25],
+  [{ stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '99999999999999999999', eligibleRows: '99999999999999999999' }, 100],
+  [{ stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '5', eligibleRows: '0' }, null],
+  [{ stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '5', eligibleRows: null }, null],
+  [{ stage: 'counting_rows', copiedBytes: null, totalBytes: null, committedRows: '5', eligibleRows: '10' }, null],
+  [{ stage: 'copying_snapshot', copiedBytes: 'x', totalBytes: '10', committedRows: '0', eligibleRows: null }, null],
+];
+
 /** T4.5：approval broker 的假 id（crypto.randomUUID 的形狀）。 */
 export const FAKE_PENDING_IDS = ['00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b'] as const;
+
+/** T4.5：固定的現在時刻與等待上限（F5：600 秒）。 */
+export const FAKE_PENDING_NOW = 1_765_000_000_000;
+export const FAKE_PENDING_TIMEOUT_MS = 600_000;
+
+/** T4.5：核准元件的回傳結果 → dashboard IPC 的結果（下層代碼保留在 cause，M4 里程碑審查 P2）。 */
+export const FAKE_DECIDE_RESULT_CASES: [ApprovalDecideResult, DashboardIpcResult<null>][] = [
+  [{ ok: false, code: 'approval_not_pending' }, { ok: false, code: 'dashboard_pending_not_found', cause: 'approval_not_pending' }],
+  [{ ok: false, code: 'approval_expired' }, { ok: false, code: 'dashboard_pending_expired', cause: 'approval_expired' }],
+  [{ ok: false, code: 'approval_store_failed', cause: 'ERR_SQLITE_ERROR' },
+    { ok: false, code: 'dashboard_write_failed', cause: 'approval_store_failed:ERR_SQLITE_ERROR' }],
+  [{ ok: false, code: 'approval_store_failed' }, { ok: false, code: 'dashboard_write_failed', cause: 'approval_store_failed' }],
+];
+
+/** T4.5：不合法的核准／拒絕輸入。 */
+export const FAKE_INVALID_DECISION_INPUTS: [string, unknown][] = [
+  ['a missing id', {}],
+  ['an id that is not a UUID', { id: 'fake-pending-a' }],
+  ['an extra field', { id: FAKE_PENDING_IDS[0], extra: 1 }],
+  ['a non-object', FAKE_PENDING_IDS[0]],
+];
+
+/** T4.5：倒數（expiresAt、現在時刻、剩餘秒數、顯示文字）。 */
+export const FAKE_COUNTDOWN_CASES: [number, number, number, string][] = [
+  [FAKE_PENDING_NOW + FAKE_PENDING_TIMEOUT_MS, FAKE_PENDING_NOW, 600, '10:00'],
+  [FAKE_PENDING_NOW + FAKE_PENDING_TIMEOUT_MS, FAKE_PENDING_NOW + 1, 600, '10:00'],
+  [FAKE_PENDING_NOW + 61_000, FAKE_PENDING_NOW, 61, '1:01'],
+  [FAKE_PENDING_NOW + 999, FAKE_PENDING_NOW, 1, '0:01'],
+  [FAKE_PENDING_NOW, FAKE_PENDING_NOW, 0, '0:00'],
+  [FAKE_PENDING_NOW, FAKE_PENDING_NOW + 5_000, 0, '0:00'],
+];
 
 /** T4.2：在 seedReadFixture 之上設定未讀數（direct 與 group 同數，用來確認同數時最新訊息在前）。 */
 export const FAKE_UNREAD = [
@@ -81,6 +124,15 @@ export const FAKE_PENDING_B = {
   requestedAt: 1_765_000_001_000, expiresAt: 1_765_000_601_000,
 };
 
+/** T4.5：待確認送出的請求（approval broker 的 request；M4 里程碑審查 P3：假資料集中在 fixtures）。 */
+export const FAKE_PENDING_REQUEST_A = { chatType: FAKE_PENDING_A.chatType, chatId: FAKE_PENDING_A.chatId, items: FAKE_PENDING_A.items };
+export const FAKE_PENDING_REQUEST_B = { chatType: FAKE_PENDING_B.chatType, chatId: FAKE_PENDING_B.chatId, items: FAKE_PENDING_B.items };
+
+/** T4.5：卡片要顯示的項目（文字、檔案、不認得的形狀）與顯示結果。 */
+export const FAKE_PENDING_ITEMS_MIXED: unknown[] = [...FAKE_PENDING_A.items, ...FAKE_PENDING_B.items, { type: 'sticker', id: 1 }, null];
+export const FAKE_PENDING_ITEMS_MIXED_VIEW = [{ kind: 'text', text: 'Fake hello' }, { kind: 'file', path: 'C:\\Fake\\a.png' },
+  { kind: 'unknown' }, { kind: 'unknown' }];
+
 export const FAKE_DASHBOARD_EVENTS: DashboardEvent[] = [
   { type: 'syncStatus', seq: 1, state: 'importing', code: null, retryInMs: null },
   { type: 'syncProgress', seq: 2, stage: 'copying_snapshot', copiedBytes: '512', totalBytes: '2048', committedRows: '0', eligibleRows: null },
@@ -104,6 +156,20 @@ export const FAKE_SYNC_SNAPSHOT_AFTER_EVENTS: DashboardSyncSnapshot = {
   progress: { stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '300', eligibleRows: '1200' },
   versions: { status: 4, lastPollAt: 6, progress: 3 },
 };
+
+/**
+ * 聊天室列表重新讀取的時機（M4 里程碑審查 P2）：依序套用的事件、套用後的 key。
+ * 匯入中與 poll 不改變 key；進度到 complete、狀態變成 monitoring 時改成那個事件的 seq。
+ */
+export const FAKE_CHAT_REFRESH_STEPS: [DashboardEvent, number][] = [
+  [{ type: 'syncStatus', seq: 20, state: 'importing', code: null, retryInMs: null }, 0],
+  [{ type: 'syncProgress', seq: 21, stage: 'importing_history', copiedBytes: null, totalBytes: null, committedRows: '10', eligibleRows: '20' }, 0],
+  [{ type: 'syncProgress', seq: 22, stage: 'complete', copiedBytes: null, totalBytes: null, committedRows: '20', eligibleRows: '20' }, 22],
+  [{ type: 'syncStatus', seq: 23, state: 'monitoring', code: null, retryInMs: null }, 23],
+  [{ type: 'syncPolled', seq: 24, at: '2026-12-08T03:00:00.000Z' }, 23],
+  [{ type: 'syncStatus', seq: 25, state: 'retrying', code: 'external_monitor_reader_failed:process_missing', retryInMs: 30_000 }, 22],
+  [{ type: 'syncStatus', seq: 26, state: 'monitoring', code: null, retryInMs: null }, 26],
+];
 
 /** T4.3 到達順序測試：較舊（seq 小）與較新（seq 大）的同步事件，以及只含其中一方的快照。 */
 export const FAKE_OLD_POLL = { type: 'syncPolled', seq: 10, at: '2026-12-08T01:00:00.000Z' } as const satisfies DashboardEvent;

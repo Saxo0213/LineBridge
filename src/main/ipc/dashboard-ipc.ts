@@ -162,8 +162,9 @@ export function createDashboardIpcHandlers(deps: DashboardIpcDeps, options: Dash
       options.onPendingDecided?.(decision);
       return { ok: true, value: null };
     }
-    if (result.code === 'approval_not_pending') return fail('dashboard_pending_not_found', null);
-    if (result.code === 'approval_expired') return fail('dashboard_pending_expired', null);
+    // 下層代碼保留在 cause（M4 里程碑審查 P2）。
+    if (result.code === 'approval_not_pending') return fail('dashboard_pending_not_found', result.code);
+    if (result.code === 'approval_expired') return fail('dashboard_pending_expired', result.code);
     const cause = 'cause' in result ? result.cause : undefined;
     return fail('dashboard_write_failed', cause ? `${result.code}:${cause}` : result.code);
   }
