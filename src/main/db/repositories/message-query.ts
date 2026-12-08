@@ -45,13 +45,13 @@ function iso(value: unknown): string { return new Date(num(value)).toISOString()
 const LINE_ID_PATTERN = /^[a-z][0-9a-f]{32}$/;
 
 /** 帳號資料（取代 LINEJS line_accounts la）：own_mid 由參數 $ownMid 帶入，display_name 沒有保存。 */
-const ACCOUNT_JOIN = 'CROSS JOIN (SELECT $ownMid AS own_mid, NULL AS display_name) la';
+export const ACCOUNT_JOIN = 'CROSS JOIN (SELECT $ownMid AS own_mid, NULL AS display_name) la';
 
 // ── name-resolution.ts（FULL_NAME_FRAGMENTS）──
-const SENDER_CONTACT_JOIN = 'LEFT JOIN line_contacts sender_contact ON sender_contact.mid = m.sender_id';
-const PEER_CONTACT_JOIN = `LEFT JOIN line_contacts peer_contact ON c.chat_type = 'direct' AND peer_contact.mid = c.chat_id`;
-const CONVERSATION_TITLE_SQL = `COALESCE(NULLIF(c.title, ''), NULLIF(peer_contact.nickname, ''), NULLIF(peer_contact.display_name, ''))`;
-const SENDER_NAME_SQL = `CASE
+export const SENDER_CONTACT_JOIN = 'LEFT JOIN line_contacts sender_contact ON sender_contact.mid = m.sender_id';
+export const PEER_CONTACT_JOIN = `LEFT JOIN line_contacts peer_contact ON c.chat_type = 'direct' AND peer_contact.mid = c.chat_id`;
+export const CONVERSATION_TITLE_SQL = `COALESCE(NULLIF(c.title, ''), NULLIF(peer_contact.nickname, ''), NULLIF(peer_contact.display_name, ''))`;
+export const SENDER_NAME_SQL = `CASE
      WHEN la.own_mid IS NOT NULL AND m.sender_id = la.own_mid THEN NULLIF(la.display_name, '')
      WHEN m.chat_type IN ('community', 'thread') THEN NULLIF(cm.display_name, '')
      ELSE COALESCE(NULLIF(sender_contact.nickname, ''), NULLIF(sender_contact.display_name, ''),
@@ -64,7 +64,7 @@ const nickname = (alias: string): string => `coalesce(${alias}.nickname, '')`;
  * ownMessageSql：這個帳號送出的訊息，包括 sender_id 不是 own_mid 的官方社群列（raw.native 的 _status 為 2 或 4）
  * 與來源標記為自己的 Square 列（raw.square.own）。
  */
-const OWN_MESSAGE_SQL = `((la.own_mid IS NOT NULL AND m.sender_id = la.own_mid)
+export const OWN_MESSAGE_SQL = `((la.own_mid IS NOT NULL AND m.sender_id = la.own_mid)
     OR json_type(m.raw, '$.square.own') = 'true'
     OR (json_type(m.raw, '$.square.own') = 'text' AND json_extract(m.raw, '$.square.own') = 'true')
     OR COALESCE((
@@ -90,7 +90,7 @@ const eventLineHasNameSql = (value: string): string =>
 /** The direction of a stored message as an MCP record reports it; the direction filter compares against this same expression. */
 const MESSAGE_DIRECTION_SQL = `CASE WHEN ${OWN_MESSAGE_SQL} THEN 'outbound' ELSE 'inbound' END`;
 /** messageScopeWhereSql 去掉帳號、token 範圍、Agent room、lineage 後剩下的條件。 */
-const MESSAGE_SCOPE_WHERE_SQL = `(m.kind <> 'event' OR m.content IS NOT NULL)`;
+export const MESSAGE_SCOPE_WHERE_SQL = `(m.kind <> 'event' OR m.content IS NOT NULL)`;
 /** Filters shared by query_target_messages_by_time and list_active_chats. A null value turns a filter off. */
 const MESSAGE_FILTER_WHERE_SQL = `($chatType IS NULL OR m.chat_type = $chatType)
          AND ($from IS NULL OR m.occurred_at >= $from)
@@ -255,6 +255,23 @@ export class MessageQueryRepository {
       members: (JSON.parse(text(row.members ?? '[]')) as Array<{ memberId: string; displayName: string | null }>)
         .map((member) => ({ memberId: member.memberId, displayName: member.displayName ?? null })),
     }));
+  }
+
+  /**
+   * LineBridge 新寫（T5.2，F4〈系統元件〉「讀取工具的查詢」）：名稱完全相同的聊天室，供權限判斷把 find_chat_window 的名稱對應到聊天室。
+   * 任一個名稱欄位（conversations.title、1:1 對象的 nickname、display_name）和 `name` 完全相同就列出，寧可多列：
+   * LINE 清單顯示的名稱可能是其中任何一個，多列只會讓權限判斷更嚴格（任一個 hidden 就拒絕）。
+   */
+  listTargetsByExactName(name: string): Array<{ chatType: ChatType; chatId: string }> {
+    const rows = this.all(
+      `SELECT c.chat_type, c.chat_id
+       FROM conversations c
+       ${PEER_CONTACT_JOIN}
+       WHERE c.title = $name OR peer_contact.nickname = $name OR peer_contact.display_name = $name
+       ORDER BY c.chat_type ASC, c.chat_id ASC`,
+      { name },
+    );
+    return rows.map((row) => ({ chatType: text(row.chat_type) as ChatType, chatId: text(row.chat_id) }));
   }
 
   /**

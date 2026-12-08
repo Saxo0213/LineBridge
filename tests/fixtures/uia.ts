@@ -10,6 +10,21 @@ export const OTHER_VERSION_WHITELIST = fileURLToPath(new URL('./uia-whitelist-ot
 export const MEASURED_VERSION = '26.6.0.4004';
 export const UNKNOWN_VERSION = '26.7.0.9999';
 
+/** T5.2 F3〈同名聊天室〉的顯示格式（和 src/main/index.ts 的 UIA_CONFIG 相同的值）。 */
+export const FAKE_CONTENT_FORMAT = {
+  separator: ', ',
+  unreadCount: /^\d+$/,
+  memberCount: /^\d+人$/,
+  dateLabel: /^(\d{4})年(\d{1,2})月(\d{1,2})日$/,
+  am: '上午',
+  pm: '下午',
+  read: '已讀',
+};
+
+/** 本機時區的時間（測試不依賴執行環境的時區）：2026-12-08 hh:mm。 */
+export const localIso = (hours: number, minutes: number, day = 8): string => new Date(2026, 11, day, hours, minutes).toISOString();
+export const FAKE_DATE_LABEL = '2026年12月8日';
+
 /** LineUia.cs 的錯誤代碼清單（與 docs/review/evidence/T5.1.md 相同）。 */
 export const UIA_ERROR_CODES = [
   'uia_request_invalid',
@@ -39,6 +54,8 @@ export const UIA_ERROR_CODES = [
   'uia_chat_kind_mismatch',
   'uia_chat_not_open',
   'uia_title_not_found',
+  'uia_message_chat_not_found',
+  'uia_message_list_not_found',
   'uia_element_unavailable',
   'uia_internal',
 ];

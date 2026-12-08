@@ -311,6 +311,9 @@ describe('UIA commands: checks that answer before LINE is looked up', () => {
         JSON.stringify({ command: 'open_chat', title: 'Fake Person A', index: -1 }),
         JSON.stringify({ command: 'open_chat', title: 'Fake Person A', index: 1.5 }),
         JSON.stringify({ command: 'open_chat', title: 'Fake Person A', index: 0, timeoutMs: 60_000 }),
+        JSON.stringify({ command: 'read_messages' }),
+        JSON.stringify({ command: 'read_messages', title: 'Fake Person A', count: 0 }),
+        JSON.stringify({ command: 'read_messages', title: 'Fake Person A', count: 201 }),
         JSON.stringify({ command: 'check_version', version: MEASURED_VERSION }),
       ],
       ['--whitelist', REAL_WHITELIST],
@@ -322,6 +325,9 @@ describe('UIA commands: checks that answer before LINE is looked up', () => {
       { ok: false, code: 'uia_argument_invalid', argument: 'index' },
       { ok: false, code: 'uia_argument_invalid', argument: 'index' },
       { ok: false, code: 'uia_argument_invalid', argument: 'timeoutMs' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'title' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'count' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'count' },
       { ok: false, code: 'uia_command_unknown' },
     ]);
   });

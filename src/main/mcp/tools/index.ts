@@ -15,6 +15,9 @@ export { createListActiveChatsTool, LIST_ACTIVE_CHATS_DEFINITION } from './list-
 export { createReadMessageAttachmentTool, READ_MESSAGE_ATTACHMENT_DEFINITION } from './read-message-attachment.js';
 export type { ReadMessageAttachmentDeps } from './read-message-attachment.js';
 export { READ_TOOL_ERROR_CODES } from './shared.js';
+// T5.2 操作工具（F3 UIA）：不查 DB，依賴注入的找聊天室窗元件。
+export { createFindChatWindowTool, FIND_CHAT_WINDOW_DEFINITION, FIND_CHAT_WINDOW_ERROR_CODES } from './find-chat-window.js';
+export type { FindChatWindowDeps, FindChatWindowPort } from './find-chat-window.js';
 export type { ChatVisibility, ReadToolErrorCode, ReadToolQueryDeps } from './shared.js';
 
 /** 5 個讀取工具需要的依賴（src/main/index.ts 建立後傳入）。 */

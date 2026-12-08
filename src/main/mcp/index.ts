@@ -12,6 +12,9 @@ export type { McpDispatchResult, McpDispatcherConfig, McpDispatcherDeps, McpDisp
 export { createListActiveChatsTool, createListTargetsTool, createQueryTargetMessagesByTimeTool, createQueryTargetMessagesTool,
   createReadMessageAttachmentTool, createReadTools, READ_TOOL_ERROR_CODES } from './tools/index.js';
 export type { ChatVisibility, ReadMessageAttachmentDeps, ReadToolDeps, ReadToolErrorCode, ReadToolQueryDeps } from './tools/index.js';
+// T5.2 find_chat_window（F4〈工具〉）。
+export { createFindChatWindowTool, FIND_CHAT_WINDOW_DEFINITION, FIND_CHAT_WINDOW_ERROR_CODES } from './tools/index.js';
+export type { FindChatWindowDeps, FindChatWindowPort } from './tools/index.js';
 // T3.4 寫入 Claude（stdio）、Codex（HTTP）的 MCP 設定。F6〈變更確認〉：previewConnect 只回傳計畫，使用者確認後才呼叫 applyConnect。
 export { CLIENT_CONFIG_BACKUP_SUFFIX, CLIENT_CONFIG_ERROR_CODES, LOCAL_CLIENT_KINDS, MCP_CLIENT_SERVER_NAME, McpLocalClients,
   mcpEndpointUrl, resolveStdioBridgePath } from './client-config.js';

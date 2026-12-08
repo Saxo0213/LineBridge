@@ -1,0 +1,182 @@
+// F3〈同名聊天室〉：用訊息內容確認同名聊天室中要開哪一個（T5.2 補強，2026-12-08 使用者決定）。LineBridge 新寫。
+// 純函式：輸入是 LineUia 讀到的 Name（聊天清單項目、訊息清單項目）和系統從 DB 取得的預期值，輸出是開哪一個或拒絕的代碼。
+// 不碰 UIA、不碰 DB（uia 不 import db：預期值的型別定義在這裡，由 src/main/index.ts 從讀取工具的查詢組出來）。
+// 實測依據：X:\0000_ArchApp\LineBridge-S\t5.2\research-uia-text-accuracy.md
+// - 聊天清單項目：「名稱[, 未讀數][, N人][, 預覽, 日期]」，預覽是最新一則一般訊息（系統訊息不更新），沒有「您：」前綴；
+//   今天的訊息日期欄也是「YYYY年M月D日」（其他日期格式沒有實測 → 不認得就不比對）。
+// - 訊息清單項目：對方「寄件者, 內容, 上午 H:MM」，自己「內容, 上午 H:MM, 已讀」或未讀時「內容, 上午 H:MM」。
+// - 預覽與訊息內容可能含分隔字串，所以只從兩端剝，不用 split 取內容；剝法不確定時列出每一種可能。
+// 這裡處理的文字只用來比對，不回傳給 agent、不寫 log（F3〈同名聊天室〉第 4 項）。
+
+/** LINE 介面的顯示格式（LINE 版本相關的固定文字，由 src/main/index.ts 的設定傳入）。 */
+export interface ChatContentFormat {
+  separator: string;
+  /** 未讀數欄，例如 /^\d+$/。 */
+  unreadCount: RegExp;
+  /** 群組人數欄，例如 /^\d+人$/。 */
+  memberCount: RegExp;
+  /** 日期欄，三個群組依序是年、月、日，例如 /^(\d{4})年(\d{1,2})月(\d{1,2})日$/。 */
+  dateLabel: RegExp;
+  am: string;
+  pm: string;
+  /** 自己的訊息被讀後的結尾欄，例如「已讀」。 */
+  read: string;
+}
+
+/** 一個聊天室的預覽預期值：沒有訊息、最新一則一般訊息是純文字、或不能比對。 */
+export type PreviewExpectation =
+  | { kind: 'none' }
+  | { kind: 'text'; text: string; occurredAt: string }
+  | { kind: 'unknown' };
+
+/** 目標聊天室最新的一則純文字訊息（開啟後比對用）。 */
+export interface ExpectedMessage {
+  own: boolean;
+  senderName: string | null;
+  text: string;
+  occurredAt: string;
+}
+
+/** 另一個同名聊天室的預期值。 */
+export interface SameNameChat {
+  /** LINE 清單上的群組標記（LineUia 的 isGroup）；聊天室類型無法對應時為 null，不用來排除。 */
+  isGroup: boolean | null;
+  preview: PreviewExpectation;
+}
+
+/** 系統從 DB 取得的預期值（F3〈同名聊天室〉第 1 項）。 */
+export interface ChatContentExpectation {
+  target: PreviewExpectation;
+  /** 目標聊天室在 LINE 清單上的群組標記；null 表示不確定，不用來排除候選。 */
+  targetIsGroup: boolean | null;
+  /** 其他同名聊天室（DB 中名稱完全相同、不是目標的聊天室）。 */
+  others: readonly SameNameChat[];
+  /** 目標聊天室最新的幾則純文字訊息，新到舊。 */
+  recent: readonly ExpectedMessage[];
+}
+
+/** DB 的一則訊息（讀取工具查詢結果的子集，新到舊）→ 預覽預期值與開啟後比對用的訊息。 */
+export interface StoredMessage {
+  direction: 'inbound' | 'outbound';
+  senderName: string | null;
+  kind: string;
+  text: string | null;
+  recalled: boolean;
+  occurredAt: string;
+}
+
+function isPlainText(message: StoredMessage): message is StoredMessage & { text: string } {
+  return message.kind === 'text' && !message.recalled && typeof message.text === 'string' && message.text.length > 0;
+}
+
+/**
+ * 預覽預期值：最新一則（呼叫者已排除系統訊息）是純文字 → text；沒有訊息 → none；其他 → unknown。
+ * `messages` 是新到舊。
+ */
+export function previewExpectation(messages: readonly StoredMessage[]): PreviewExpectation {
+  const latest = messages[0];
+  if (!latest) return { kind: 'none' };
+  return isPlainText(latest) ? { kind: 'text', text: latest.text, occurredAt: latest.occurredAt } : { kind: 'unknown' };
+}
+
+/** 開啟後比對用的訊息：新到舊的純文字訊息，最多 `limit` 則。 */
+export function recentTextMessages(messages: readonly StoredMessage[], limit: number): ExpectedMessage[] {
+  return messages.filter(isPlainText).slice(0, limit).map((message) => ({
+    own: message.direction === 'outbound', senderName: message.senderName, text: message.text, occurredAt: message.occurredAt,
+  }));
+}
+
+/** 本機時區的日期欄文字（YYYY年M月D日）。 */
+export function formatDateLabel(iso: string): string {
+  const date = new Date(iso);
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+/** 本機時區的時間欄文字（上午|下午 H:MM，12 小時制，小時不補零）。中午、午夜的寫法沒有實測，對不上時比對失敗。 */
+export function formatTimeLabel(iso: string, format: ChatContentFormat): string {
+  const date = new Date(iso);
+  const hours = date.getHours();
+  return `${hours < 12 ? format.am : format.pm} ${hours % 12 === 0 ? 12 : hours % 12}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/** 清單項目剝出的預覽：none（沒有預覽欄）、每一種可能的預覽與日期欄；格式不認得時回 null。 */
+export type ParsedPreview = { kind: 'none' } | { kind: 'preview'; dateLabel: string; previews: ReadonlySet<string> };
+
+/**
+ * 從清單項目原始 Name 剝出預覽：開頭剝「名稱, 」，結尾剝日期欄；中間開頭可能有未讀數欄、「N人」欄（有無與順序不確定），
+ * 每一種剝法都算一個可能的預覽。日期欄格式不認得、或只剩一欄但不是「N人」時回 null。
+ */
+export function parsePreview(itemName: string, title: string, format: ChatContentFormat): ParsedPreview | null {
+  if (itemName === title) return { kind: 'none' };
+  const prefix = title + format.separator;
+  if (!itemName.startsWith(prefix)) return null;
+  const rest = itemName.slice(prefix.length);
+  const cut = rest.lastIndexOf(format.separator);
+  if (cut < 0) return format.memberCount.test(rest) ? { kind: 'none' } : null;
+  const dateLabel = rest.slice(cut + format.separator.length);
+  if (!format.dateLabel.test(dateLabel)) return null;
+  const previews = new Set<string>();
+  const pending = [rest.slice(0, cut)];
+  for (let depth = 0; depth <= 2 && pending.length > 0; depth++) {
+    const next: string[] = [];
+    for (const value of pending) {
+      previews.add(value);
+      const at = value.indexOf(format.separator);
+      if (at < 0) continue;
+      const first = value.slice(0, at);
+      if (format.unreadCount.test(first) || format.memberCount.test(first)) next.push(value.slice(at + format.separator.length));
+    }
+    pending.splice(0, pending.length, ...next);
+  }
+  return { kind: 'preview', dateLabel, previews };
+}
+
+function dateLabelEquals(label: string, iso: string, format: ChatContentFormat): boolean {
+  const match = format.dateLabel.exec(label);
+  if (!match) return false;
+  return `${Number(match[1])}年${Number(match[2])}月${Number(match[3])}日` === formatDateLabel(iso);
+}
+
+export type ContentDecision =
+  | { action: 'open'; index: number }
+  | { action: 'reject'; code: 'chat_window_content_unverifiable' | 'chat_window_content_mismatch' };
+
+/**
+ * 開啟前的判斷（F3〈同名聊天室〉第 2 項）：
+ * - 目標的預覽預期值不是純文字 → chat_window_content_unverifiable。
+ * - 剛好一個候選的可能預覽包含目標文字、日期相同，而且其他同名聊天室的純文字預期值都不在它的可能預覽裡 → 開那一個。
+ * - 其他 → chat_window_content_mismatch。
+ */
+export function decideByContent(candidates: ReadonlyArray<{ index: number; itemName: string; isGroup: boolean }>, title: string,
+  expectation: ChatContentExpectation, format: ChatContentFormat): ContentDecision {
+  const target = expectation.target;
+  if (target.kind !== 'text') return { action: 'reject', code: 'chat_window_content_unverifiable' };
+  // 個人和群組在清單上可以分辨（isGroup）：類型不同的候選與同名聊天室不會被誤認成目標，先排除（T5.2 實機驗證）。
+  const sameKind = (isGroup: boolean | null): boolean =>
+    expectation.targetIsGroup === null || isGroup === null || isGroup === expectation.targetIsGroup;
+  const parsed = candidates.filter((candidate) => sameKind(candidate.isGroup))
+    .map((candidate) => ({ index: candidate.index, preview: parsePreview(candidate.itemName, title, format) }));
+  const matching = parsed.filter((item) => item.preview?.kind === 'preview'
+    && item.preview.previews.has(target.text) && dateLabelEquals(item.preview.dateLabel, target.occurredAt, format));
+  const only = matching[0];
+  if (!only || matching.length > 1 || only.preview?.kind !== 'preview') return { action: 'reject', code: 'chat_window_content_mismatch' };
+  const previews = only.preview.previews;
+  if (expectation.others.some((other) => sameKind(other.isGroup) && other.preview.kind === 'text' && previews.has(other.preview.text))) {
+    return { action: 'reject', code: 'chat_window_content_mismatch' };
+  }
+  return { action: 'open', index: only.index };
+}
+
+/** 一則訊息在訊息清單上預期的完整 Name（F3〈同名聊天室〉第 3 項）。對方的訊息沒有寄件者名稱時無法組出，回空陣列。 */
+export function expectedMessageNames(message: ExpectedMessage, format: ChatContentFormat): string[] {
+  const sep = format.separator;
+  const time = formatTimeLabel(message.occurredAt, format);
+  if (message.own) return [`${message.text}${sep}${time}${sep}${format.read}`, `${message.text}${sep}${time}`];
+  return message.senderName ? [`${message.senderName}${sep}${message.text}${sep}${time}`] : [];
+}
+
+/** 開啟後的比對：目標聊天室至少一則純文字訊息的預期 Name 和訊息清單某一項完全相同。 */
+export function verifyMessages(names: readonly string[], recent: readonly ExpectedMessage[], format: ChatContentFormat): boolean {
+  const shown = new Set(names);
+  return recent.some((message) => expectedMessageNames(message, format).some((name) => shown.has(name)));
+}

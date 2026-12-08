@@ -139,9 +139,12 @@ export interface PermissionGuardDeps {
   /**
    * 從工具呼叫解析出聊天室。沒有傳入時用 `targetFromArguments`（參數帶 chatType + chatId）。
    * 送出時聊天室類型由系統從讀取工具取得後傳入（F4〈送出規則〉），M5 由 src/main/index.ts 換成那個查詢。
+   * 可以回傳多個聊天室（T5.2：find_chat_window 用名稱，同名的聊天室都要檢查）；每一個都允許才允許，空陣列等於解析不到。
    */
-  resolveTarget?: (call: PermissionToolCall, signal: AbortSignal) => ChatTarget | null | Promise<ChatTarget | null>;
+  resolveTarget?: (call: PermissionToolCall, signal: AbortSignal) => ResolvedTargets | Promise<ResolvedTargets>;
 }
+
+export type ResolvedTargets = ChatTarget | readonly ChatTarget[] | null;
 
 export type PermissionGuardDecision = { allowed: true } | { allowed: false; code: PermissionErrorCode };
 
@@ -154,6 +157,7 @@ export interface PermissionToolCallGuard {
  * 給 dispatcher 用的權限判斷 hook。
  * - 讀取：解析得到聊天室時檢查 hidden；解析不到（例如 list_targets、關鍵字查詢）就允許，hidden 由讀取結果過濾（filterVisible）。
  * - 找聊天室窗、送出：一定要解析得到聊天室，否則拒絕。
+ * - 解析出多個聊天室時逐一判斷：有一個拒絕就拒絕（第一個拒絕的代碼）；有一個需要核准就回 permission_approval_required。
  * - confirm 等級回 permission_approval_required；核准由 dispatcher 組合核准元件（M5）。
  */
 export function createPermissionGuard(deps: PermissionGuardDeps): PermissionToolCallGuard {
@@ -162,17 +166,26 @@ export function createPermissionGuard(deps: PermissionGuardDeps): PermissionTool
     async check(call, signal) {
       const action = Object.hasOwn(deps.config.toolActions, call.toolName) ? deps.config.toolActions[call.toolName] : undefined;
       if (!action) return { allowed: false, code: 'permission_tool_not_mapped' };
-      const target = await resolveTarget(call, signal);
-      if (!target) return action === 'read' ? { allowed: true } : { allowed: false, code: 'permission_target_required' };
-      const decision = decidePermission({
-        level: deps.store.getLevel(target.chatType, target.chatId),
-        action,
-        chatType: target.chatType,
-        sendStopped: deps.store.isSendStopped(),
-      }, deps.config);
-      if (decision.outcome === 'allow') return { allowed: true };
-      if (decision.outcome === 'deny') return { allowed: false, code: decision.code };
-      return { allowed: false, code: 'permission_approval_required' };
+      const resolved = await resolveTarget(call, signal);
+      const targets: readonly ChatTarget[] = resolved === null ? [] : isTargetList(resolved) ? resolved : [resolved];
+      if (targets.length === 0) return action === 'read' ? { allowed: true } : { allowed: false, code: 'permission_target_required' };
+      const sendStopped = deps.store.isSendStopped();
+      let needsApproval = false;
+      for (const target of targets) {
+        const decision = decidePermission({
+          level: deps.store.getLevel(target.chatType, target.chatId),
+          action,
+          chatType: target.chatType,
+          sendStopped,
+        }, deps.config);
+        if (decision.outcome === 'deny') return { allowed: false, code: decision.code };
+        if (decision.outcome === 'needs_approval') needsApproval = true;
+      }
+      return needsApproval ? { allowed: false, code: 'permission_approval_required' } : { allowed: true };
     },
   };
+}
+
+function isTargetList(value: ChatTarget | readonly ChatTarget[]): value is readonly ChatTarget[] {
+  return Array.isArray(value);
 }

@@ -13,6 +13,8 @@
 //                                                （isGroup 只是清單上有「N人」欄的推測，open_chat 的 chatKind 才是確認）
 //   open_chat {index, title, timeoutMs?, pollMs?} 篩選切回「全部」、重新列舉、核對候選後 Invoke，再確認目前聊天室標題與 chatKind
 //   current_title                                目前開著的聊天室標題與 chatKind（主視窗與個別視窗 ChatWindow）
+//   read_messages {title, count?}                T5.2：標題相符的已開聊天室（剛好一個）訊息清單最後 count 項的 Name
+//                                                （F3〈同名聊天室〉：呼叫者用 DB 組出預期 Name 比對；不切篩選、不 Invoke、不送鍵）
 // --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
@@ -23,6 +25,8 @@
 // 送鍵前確認焦點在這顆鈕上，送鍵前後比對輸入框 Value（只比對，不讀出、不寫回）。
 // 定位只用 ClassName 鏈與樹狀位置（F3〈元素路徑〉）；Name 只用來比對聊天室名稱，以及比對白名單列出的 LINE 介面固定文字
 // （篩選鈕「全部」、標題列通話鈕「撥號／開始通話」）。
+// T5.2（F3〈同名聊天室〉）：find_chat 的候選另外回傳清單項目原始 Name（itemName，含預覽），read_messages 回傳訊息項目的 Name。
+// 這些文字只寫到回給呼叫者的 stdout，由呼叫者在系統內部和 DB 比對；LineUia 本身不解讀、不保存。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -64,6 +68,8 @@ internal static class LineUia {
     "uia_chat_kind_mismatch",       // 標題是「預期名稱, N人」，但標題列通話鈕顯示是 1:1（名稱本身帶「, N人」的 1:1）
     "uia_chat_not_open",            // 主視窗與個別視窗都沒有開著的聊天室
     "uia_title_not_found",          // 有聊天室，但標題列沒有 Name 非空的按鈕
+    "uia_message_chat_not_found",   // read_messages：沒有剛好一個標題相符、而且所有已開聊天室標題都讀得到的聊天室
+    "uia_message_list_not_found",   // read_messages：該聊天室找不到訊息清單，或不只一個（回應帶 matched）
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
   };
@@ -72,6 +78,7 @@ internal static class LineUia {
   const int MaxIdChars = 200;
   const int MaxNameChars = 1000;
   const int MaxListIndex = 100000;
+  const int MaxMessageCount = 200;
   const int FocusWaitMs = 500;   // SetFocus 後等「全部」拿到鍵盤焦點的上限
   const int FocusPollMs = 25;
   static readonly string[] SupportedPatterns = new string[] { "InvokePattern", "WindowPattern", "SelectionPattern" };
@@ -125,6 +132,8 @@ internal static class LineUia {
     public string ChatKindClass;      // 標題列通話鈕的 ClassName
     public string ChatKindOneToOne;   // 1:1 的通話鈕 Name
     public string ChatKindGroup;      // 群組的通話鈕 Name
+    public Selector MessageList;      // 聊天室的訊息清單（LcListView）
+    public Selector MessageItem;      // 訊息清單的項目（Text，資訊全部在 Name）
     public NameFormat Format;
     public List<Checkpoint> Checkpoints = new List<Checkpoint>();
   }
@@ -170,6 +179,8 @@ internal static class LineUia {
         p.ChatKindOneToOne = Str(kind, "oneToOne");
         p.ChatKindGroup = Str(kind, "group");
         if (p.ChatKindOneToOne == p.ChatKindGroup) throw Invalid();
+        p.MessageList = Sel(Obj(v, "messageList"));
+        p.MessageItem = Sel(Obj(v, "messageItem"));
         Dictionary<string, object> f = Obj(v, "nameFormat");
         p.Format = new NameFormat();
         p.Format.Separator = Str(f, "separator");
@@ -287,7 +298,7 @@ internal static class LineUia {
   /// <summary>
   /// 聊天清單項目 Name（「名稱, 預覽, 日期」；有未讀時「名稱, 未讀數, 預覽, 日期」；群組多「N人」欄）
   /// 第一欄等於 title 時回傳解析結果，否則回 null。title 本身可以含分隔字串。
-  /// 預覽內容不回傳（F3：UIA 不讀訊息內容）。
+  /// 這裡不拆預覽；find_chat 另外回傳原始 Name（itemName），預覽由呼叫者照 F3〈同名聊天室〉剝出比對。
   /// </summary>
   internal static ChatItemInfo ParseChatItem(string name, string title, NameFormat f) {
     if (name == null || title == null) return null;
@@ -523,13 +534,17 @@ internal static class LineUia {
   }
 
   static Dictionary<string, object> RunLine(string command, Dictionary<string, object> request, Whitelist whitelist, string whitelistError) {
-    if (command != "version" && command != "find_chat" && command != "open_chat" && command != "current_title") throw new UiaFailure("uia_command_unknown");
+    if (command != "version" && command != "find_chat" && command != "open_chat" && command != "current_title" && command != "read_messages") throw new UiaFailure("uia_command_unknown");
     // 先檢查參數，參數不對就不碰 LINE。
     string title = null;
-    int index = 0, timeoutMs = 0, pollMs = 0;
+    int index = 0, timeoutMs = 0, pollMs = 0, count = 0;
     if (command == "find_chat" || command == "open_chat") {
       title = RequireString(request, "title", MaxNameChars);
       pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
+    }
+    if (command == "read_messages") {
+      title = RequireString(request, "title", MaxNameChars);
+      count = OptionalInt(request, "count", 1, MaxMessageCount, 30);
     }
     if (command == "open_chat") {
       index = RequireInt(request, "index", 0, MaxListIndex);
@@ -551,6 +566,7 @@ internal static class LineUia {
       // find_chat、open_chat 都先把篩選切回「全部」，兩次列舉的清單才一致，也不會漏掉同名候選。
       if (command == "find_chat") return FindChat(profile, EnsureAllFilter(profile, scene, line, pollMs), title, line.Version);
       if (command == "open_chat") return OpenChat(profile, EnsureAllFilter(profile, scene, line, pollMs), line, index, title, timeoutMs, pollMs);
+      if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       return CurrentTitle(profile, scene, line.Version);
     } catch (UiaFailure f) {
       if (!f.Extra.ContainsKey("version")) f.Extra["version"] = line.Version;
@@ -902,10 +918,12 @@ internal static class LineUia {
     List<Node> items = ChatListItems(profile, scene);
     var candidates = new List<object>();
     for (int i = 0; i < items.Count; i++) {
-      ChatItemInfo info = ParseChatItem(LiveName(items[i]), title, profile.Format);
+      string itemName = LiveName(items[i]);
+      ChatItemInfo info = ParseChatItem(itemName, title, profile.Format);
       if (info == null) continue;
       var c = new Dictionary<string, object>();
       c["index"] = i;
+      c["itemName"] = itemName;
       candidates.Add(InfoFields(c, info));
     }
     if (candidates.Count == 0) throw new UiaFailure("uia_chat_not_found").With("itemCount", items.Count);
@@ -977,6 +995,7 @@ internal static class LineUia {
   }
 
   sealed class OpenTitle {
+    public WindowTree Tree;
     public string Window;
     public string Title;  // 標題列沒有 Name 非空的標題按鈕時為 null
     public string Kind;   // one_to_one、group、unknown（ChatKindOf）
@@ -1013,6 +1032,7 @@ internal static class LineUia {
         }
         // 標題讀不到（Title 為 null）也列出：呼叫者要能區分「沒有聊天室」和「聊天室標題未知」。
         var t = new OpenTitle();
+        t.Tree = tree;
         t.Window = tree.Kind;
         t.Title = title;
         t.Kind = ChatKindOf(callName, profile);
@@ -1039,6 +1059,33 @@ internal static class LineUia {
     Dictionary<string, object> r = Ok();
     r["version"] = version;
     r["chats"] = chats;
+    return r;
+  }
+
+  // T5.2 read_messages：標題相符的已開聊天室（用 DecideOpened 的同一套規則：剛好一個相符、所有已開聊天室標題都讀得到、
+  // group_suffix 要 chatKind 是 group）在它所在的視窗裡找訊息清單，回傳最後 count 項的 Name（舊到新）。
+  // 一個視窗只有一個 ChatMessagePanel，所以訊息清單要剛好一個，否則不知道是哪個聊天室的。只讀 Name，不 Invoke、不捲動。
+  static Dictionary<string, object> ReadMessages(Profile profile, Scene scene, string title, int count, string version) {
+    bool panelSeen;
+    List<OpenTitle> opened = ReadTitles(profile, scene, out panelSeen);
+    if (opened.Count == 0) throw new UiaFailure("uia_chat_not_open");
+    var kinds = new List<string>();
+    foreach (OpenTitle t in opened) kinds.Add(t.Kind);
+    int chosen = DecideOpened(TitleMatches(opened, title, profile), kinds);
+    if (chosen < 0) throw new UiaFailure("uia_message_chat_not_found");
+    WindowTree tree = opened[chosen].Tree;
+    int titleBars = tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.ChatTitleBar, n); }).Count;
+    List<Node> lists = tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.MessageList, n); });
+    if (titleBars != 1 || lists.Count != 1) throw new UiaFailure("uia_message_list_not_found").With("matched", lists.Count);
+    var items = new List<Node>();
+    foreach (Node child in lists[0].Children) if (Matches(profile.MessageItem, child)) items.Add(child);
+    var names = new List<string>();
+    for (int i = Math.Max(0, items.Count - count); i < items.Count; i++) names.Add(LiveName(items[i]));
+    Dictionary<string, object> r = Ok();
+    r["version"] = version;
+    r["window"] = opened[chosen].Window;
+    r["itemCount"] = items.Count;
+    r["names"] = names;
     return r;
   }
 }

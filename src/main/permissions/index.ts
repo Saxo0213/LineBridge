@@ -4,5 +4,5 @@ export { DEFAULT_PERMISSION_LEVEL, PERMISSION_ACTIONS, PERMISSION_ERROR_CODES, c
   filterVisible, isVisible, parsePermissionChange, targetFromArguments } from './policy.js';
 export type { ChatTarget, PermissionAction, PermissionChangeResult, PermissionDecision, PermissionErrorCode, PermissionGuardConfig,
   PermissionGuardDecision, PermissionGuardDeps, PermissionInput, PermissionPolicyConfig, PermissionStore, PermissionToolCall,
-  PermissionToolCallGuard } from './policy.js';
+  PermissionToolCallGuard, ResolvedTargets } from './policy.js';
 export type { PermissionLevel } from '../db/index.js';

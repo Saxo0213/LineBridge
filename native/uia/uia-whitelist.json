@@ -15,6 +15,8 @@
       "filterAllName": "全部",
       "draftInput": { "chain": "^AllInOneWindow/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/AutoSuggestTextArea$" },
       "chatKind": { "class": "LcImage", "oneToOne": "撥號", "group": "開始通話" },
+      "messageList": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView$" },
+      "messageItem": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView/_$", "controlType": "Text" },
       "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$" },
       "checkpoints": [
         {

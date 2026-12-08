@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Tray, nativeImage, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, screen } from 'electron';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureAppDirs, resolveAppPaths } from './paths.js';
@@ -6,15 +6,20 @@ import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, isBoundsVisible, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { AttachmentRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PermissionRepository,
-  SettingsRepository, type DatabaseSync } from './db/index.js';
+  SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
+import { createViewerIpcHandlers, registerViewerIpc } from './ipc/viewer-ipc.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
 import { homedir } from 'node:os';
-import { createReadTools, createToolRegistry, McpDispatcher, McpHttpServer, McpLocalClients, resolveStdioBridgePath } from './mcp/index.js';
+import { createFindChatWindowTool, createReadTools, createToolRegistry, McpDispatcher, McpHttpServer, McpLocalClients,
+  resolveStdioBridgePath } from './mcp/index.js';
 import { SlidingWindowRateLimiter } from './system/index.js';
-import { createPermissionGuard, isVisible, type PermissionGuardConfig, type PermissionStore } from './permissions/index.js';
+import { createPermissionGuard, isVisible, targetFromArguments, type PermissionGuardConfig, type PermissionStore,
+  type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
+import { createChatWindowFinder, createUiaClient, previewExpectation, recentTextMessages, type ChatContentExpectation,
+  type StoredMessage } from './uia/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -57,6 +62,37 @@ const PERMISSION_CONFIG: PermissionGuardConfig = {
     find_chat_window: 'find_window', send_to_target: 'send',
   },
 };
+
+/**
+ * T5.2 UIA 的設定（F3）。find_chat_window 走一般 request 的 5 秒 timeout（F4〈Transport〉），
+ * 所以每次呼叫 LineUia.exe 的期限和開啟後等標題的期限都要小於 5 秒；整體仍由 request 的 AbortSignal 中止。
+ */
+const UIA_CONFIG = {
+  exeName: 'LineUia.exe',
+  whitelistName: 'uia-whitelist.json',
+  requestTimeoutMs: 4_000,
+  chatWindow: {
+    openTimeoutMs: 3_000,
+    pollMs: 250,
+    /** 開啟後讀訊息清單最後幾項（F3〈同名聊天室〉第 3 項）。 */
+    verifyItemCount: 30,
+    /** LINE 26.6 的顯示格式（research-uia-text-accuracy.md）；LINE 改版時和 uia-whitelist.json 一起更新。 */
+    format: {
+      separator: ', ',
+      unreadCount: /^\d+$/,
+      memberCount: /^\d+人$/,
+      dateLabel: /^(\d{4})年(\d{1,2})月(\d{1,2})日$/,
+      am: '上午',
+      pm: '下午',
+      read: '已讀',
+    },
+  },
+  /** 預期值從每個同名聊天室最新幾則非系統訊息取得；開啟後比對目標聊天室最新幾則純文字訊息。 */
+  expectationScanLimit: 20,
+  recentTextMessages: 5,
+  /** 聊天室類型 → LINE 清單上的群組標記（isGroup）。沒列出的類型（room、community、thread）未實測，不用來排除候選。 */
+  listGroupFlag: { direct: false, group: true } as Readonly<Record<string, boolean>>,
+} as const;
 
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
@@ -152,6 +188,9 @@ function createWindow(locale: Locale): BrowserWindow {
   });
 
   win.once('ready-to-show', () => win.show());
+  // F8〈安全〉：視窗只顯示自己的頁面；訊息裡的連結不能讓視窗導向別處或開新視窗。
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   // 移動或縮放後就記錄位置，程式被強制結束時也不會遺失。
   let saveTimer: NodeJS.Timeout | null = null;
@@ -394,11 +433,48 @@ async function startMcpServer(): Promise<void> {
     isVisible: (chatType, chatId) => isVisible(permissionStore.getLevel(chatType, chatId)),
     attachmentsRoot: paths.attachmentsDir,
   }) : [];
+  const binDir = app.isPackaged ? join(process.resourcesPath, 'bin') : join(app.getAppPath(), 'resources', 'bin');
+  const uiaClient = createUiaClient({
+    exePath: join(binDir, UIA_CONFIG.exeName),
+    whitelistPath: join(binDir, UIA_CONFIG.whitelistName),
+    timeoutMs: UIA_CONFIG.requestTimeoutMs,
+  });
+  const queries = database ? new MessageQueryRepository(database) : null;
+  // T5.2 補強（F3〈同名聊天室〉）：DB 的預期內容。聊天室要在名稱完全相同的 DB 聊天室裡，否則回 null（工具回 find_window_target_mismatch）。
+  // 每個同名聊天室取最新幾則非系統訊息；文字只在系統內部比對，不寫 log。
+  const expectations = (title: string, target: { chatType: string; chatId: string }): ChatContentExpectation | null => {
+    if (!queries) return null;
+    const same = queries.listTargetsByExactName(title);
+    const isTarget = (t: { chatType: string; chatId: string }): boolean => t.chatType === target.chatType && t.chatId === target.chatId;
+    const found = same.find(isTarget);
+    if (!found) return null;
+    const messagesOf = (t: (typeof same)[number]): StoredMessage[] => queries.queryTargetMessageRows({
+      chatType: t.chatType, chatId: t.chatId, excludeKinds: ['event'], limit: UIA_CONFIG.expectationScanLimit,
+    }).map(({ record }) => record);
+    const targetMessages = messagesOf(found);
+    const groupFlag = (chatType: string): boolean | null => UIA_CONFIG.listGroupFlag[chatType] ?? null;
+    return {
+      target: previewExpectation(targetMessages),
+      targetIsGroup: groupFlag(found.chatType),
+      others: same.filter((t) => !isTarget(t)).map((t) => ({ isGroup: groupFlag(t.chatType), preview: previewExpectation(messagesOf(t)) })),
+      recent: recentTextMessages(targetMessages, UIA_CONFIG.recentTextMessages),
+    };
+  };
+  const findTool = createFindChatWindowTool({ finder: createChatWindowFinder(uiaClient, UIA_CONFIG.chatWindow), expectations });
+  // T5.2：find_chat_window 有傳 chatType + chatId 時檢查那個聊天室；只帶名稱時，系統用名稱在 DB 找出同名的聊天室
+  // （標題、暱稱、顯示名稱完全相同），每一個都要通過權限判斷。找不到或 DB 開啟失敗時回空陣列，權限判斷拒絕（fail-closed）。
+  const resolveTarget = (call: PermissionToolCall): ResolvedTargets => {
+    const direct = targetFromArguments(call.arguments);
+    if (call.toolName !== 'find_chat_window' || direct) return direct;
+    const title = call.arguments['title'];
+    if (!queries || typeof title !== 'string' || title.trim().length === 0) return [];
+    return queries.listTargetsByExactName(title);
+  };
   const dispatcher = new McpDispatcher({
     config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
-    tools: createToolRegistry(readTools),
+    tools: createToolRegistry([...readTools, findTool]),
     rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),
-    guard: createPermissionGuard({ store: permissionStore, config: PERMISSION_CONFIG }),
+    guard: createPermissionGuard({ store: permissionStore, config: PERMISSION_CONFIG, resolveTarget }),
     onDiagnostic: (code) => logger.warn('mcp', 'failed', { code }),
   });
   // settings 是預設 port 時不指定 port，讓照搬的 start() 在 EADDRINUSE 時改用隨機 port（F4〈Transport〉、LINEJS mcpHttpPort 未設定的行為）。
@@ -452,6 +528,8 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     logger.info('app', 'started', { version: app.getVersion() });
     database = openAppDatabase();
+    // F8 檢視器（唯讀）：視窗載入前註冊。DB 開啟失敗時回空結果。
+    registerViewerIpc(ipcMain, createViewerIpcHandlers(database ? new ViewerRepository(database) : null));
     // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。
     startMcpServer().catch((err: unknown) => {
       logger.error('mcp', 'start failed', { code: syncLogCode((err as NodeJS.ErrnoException).code, 'mcp_start_failed') });

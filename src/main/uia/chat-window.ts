@@ -1,0 +1,209 @@
+// F3 T5.2「找聊天室窗」元件（F3〈元件拆分〉、〈送出流程〉第 1、2 步、〈同名聊天室〉）。LineBridge 新寫。
+// 聊天室名稱由參數傳入，直接呼叫 LineUia 的 find_chat；元件本身不查 DB。候選只有一個時才呼叫 open_chat（docs/todo/M5.md T5.2）。
+// 呼叫者另外傳入 DB 的預期值（ChatContentExpectation，系統從讀取工具的查詢組出）時，同名聊天室用訊息內容確認（chat-content.ts）。
+// 只依賴 uia-client 的介面（UiaClient），不碰 db、不做權限判斷（權限由 dispatcher 先問 F5，F4〈分工〉）。
+//
+// 候選判斷（T5.1 同名實測與審查的結論）：
+// - LineUia find_chat 會列出清單中所有以名稱開頭的候選，`chatName` 是確定的聊天室名稱（= 名稱），名稱邊界不確定時為 null
+//   （「N人」欄前還有欄位：可能是未命名群組的成員，也可能是預覽）。
+// - null 的候選也可能是同名聊天室，所以和確定同名的一起算：超過一個 → 同名，沒有預期值就拒絕並列出全部候選。
+// - 只有一個但名稱不確定 → 拒絕（不能確定就是這個聊天室）。
+// - 開啟後無法用標題分辨兩個同名聊天室（T5.1 實測：兩個同名 1:1、兩個同名群組的標題都相同），所以同名一定在開啟前決定。
+// - open_chat 回 uia_open_title_preexisting（開啟前已有標題相符的聊天室開著）：清單中只有這一個候選，相符的開著的聊天室就是它，
+//   視為已開啟（alreadyOpen）。用訊息內容確認時，已開著的那一個一樣要通過開啟後的比對。
+// - 用訊息內容確認：DB 有其他同名聊天室時，即使清單只列出一個候選也要比對（清單可能少列，例如從聊天列表刪除的聊天室）。
+// 回傳的 candidates 不含清單項目原始 Name（含預覽，可能屬於 hidden 聊天室；F3〈同名聊天室〉第 4 項）。
+import { decideByContent, verifyMessages, type ChatContentExpectation, type ChatContentFormat } from './chat-content.js';
+import type { UiaClient, UiaResponse } from './uia-client.js';
+
+/**
+ * 找聊天室窗的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。下層（LineUia、uia-client）的代碼放在 `cause`。
+ * - `chat_window_not_found`：清單沒有這個名稱的聊天室（cause：uia_chat_not_found）。
+ * - `chat_window_ambiguous`：同名候選超過一個，而且沒有預期值（回傳 candidates）。
+ * - `chat_window_name_uncertain`：只有一個候選，但名稱不確定等於參數（回傳 candidates）。
+ * - `chat_window_content_unverifiable`：要用訊息內容確認，但目標聊天室最新一則一般訊息不是純文字（回傳 candidates）。
+ * - `chat_window_content_mismatch`：預覽比對不是剛好一個候選相符，或相符的候選也符合其他同名聊天室（回傳 candidates）。
+ * - `chat_window_verify_failed`：開啟後訊息清單沒有任何一則和目標聊天室的訊息相符；聊天室已開啟，但不能當成目標聊天室（cause：read_messages 失敗時的代碼）。
+ * - `chat_window_find_failed`：find_chat 失敗（cause：例如 uia_version_unsupported、uia_filter_switch_failed、uia_client_timeout）。
+ * - `chat_window_open_failed`：open_chat 失敗（cause：例如 uia_candidate_changed、uia_open_title_mismatch、uia_chat_kind_mismatch）。
+ * - `chat_window_bad_response`：LineUia 的成功回應缺少必要欄位。
+ */
+export const CHAT_WINDOW_ERROR_CODES = ['chat_window_not_found', 'chat_window_ambiguous', 'chat_window_name_uncertain',
+  'chat_window_content_unverifiable', 'chat_window_content_mismatch', 'chat_window_verify_failed',
+  'chat_window_find_failed', 'chat_window_open_failed', 'chat_window_bad_response'] as const;
+export type ChatWindowErrorCode = typeof CHAT_WINDOW_ERROR_CODES[number];
+
+/** find_chat 的一個候選（回傳給呼叫者的欄位；不含清單項目原始 Name）。 */
+export interface ChatWindowCandidate {
+  index: number;
+  chatName: string | null;
+  exactName: boolean;
+  isGroup: boolean;
+  memberCount: number | null;
+  unreadCount: number | null;
+  dateLabel: string | null;
+}
+
+/** 解析後的候選，多了清單項目原始 Name（只在元件內部比對）。 */
+export interface ParsedCandidate extends ChatWindowCandidate {
+  itemName: string | null;
+}
+
+export type ChatWindowResult =
+  | {
+    ok: true;
+    title: string;
+    /** 聊天室開在主視窗（main）或個別視窗（separate）。 */
+    window: 'main' | 'separate';
+    /** 這次開啟（false）或開啟前就已經開著（true）。 */
+    alreadyOpen: boolean;
+    /** exact、group_suffix；已經開著時為 null。 */
+    titleMatch: string | null;
+    /** one_to_one、group、unknown；已經開著時為 null。 */
+    chatKind: string | null;
+    /** 是否用訊息內容確認過（F3〈同名聊天室〉）。 */
+    contentVerified: boolean;
+    lineVersion: string | null;
+  }
+  | {
+    ok: false;
+    code: ChatWindowErrorCode;
+    cause?: string;
+    candidates?: ChatWindowCandidate[];
+    lineVersion?: string;
+  };
+
+export interface ChatWindowFinder {
+  /** `expectation` 有傳時，同名聊天室照 F3〈同名聊天室〉用訊息內容確認。 */
+  find(title: string, signal: AbortSignal, expectation?: ChatContentExpectation): Promise<ChatWindowResult>;
+}
+
+export interface ChatWindowConfig {
+  /** open_chat 等標題出現的上限與輪詢間隔（毫秒；LineUia 的範圍 500～15000、50～2000）。 */
+  openTimeoutMs: number;
+  pollMs: number;
+  /** 開啟後讀訊息清單最後幾項（LineUia read_messages 的 count，1～200）。 */
+  verifyItemCount: number;
+  /** LINE 介面的顯示格式（F3〈同名聊天室〉）。 */
+  format: ChatContentFormat;
+}
+
+export type CandidateDecision =
+  | { action: 'open'; index: number }
+  | { action: 'reject'; code: Extract<ChatWindowErrorCode, 'chat_window_not_found' | 'chat_window_ambiguous' | 'chat_window_name_uncertain'> };
+
+/** 純函式：find_chat 的候選 → 開哪一個或拒絕（見檔頭）。 */
+export function decideCandidates(candidates: readonly ChatWindowCandidate[], title: string): CandidateDecision {
+  if (candidates.length === 0) return { action: 'reject', code: 'chat_window_not_found' };
+  const only = candidates[0];
+  if (!only || candidates.length > 1) return { action: 'reject', code: 'chat_window_ambiguous' };
+  if (only.chatName !== title) return { action: 'reject', code: 'chat_window_name_uncertain' };
+  return { action: 'open', index: only.index };
+}
+
+function intOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) ? value : null;
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+/** LineUia find_chat 的 candidates 欄位 → 候選；形狀不對回 null。 */
+export function parseCandidates(value: unknown): ParsedCandidate[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: ParsedCandidate[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return null;
+    const record = item as Record<string, unknown>;
+    const index = intOrNull(record.index);
+    if (index === null || index < 0 || typeof record.exactName !== 'boolean' || typeof record.isGroup !== 'boolean') return null;
+    if (record.chatName !== null && typeof record.chatName !== 'string') return null;
+    if (record.itemName !== undefined && typeof record.itemName !== 'string') return null;
+    out.push({
+      index,
+      chatName: stringOrNull(record.chatName),
+      exactName: record.exactName,
+      isGroup: record.isGroup,
+      memberCount: intOrNull(record.memberCount),
+      unreadCount: intOrNull(record.unreadCount),
+      dateLabel: stringOrNull(record.dateLabel),
+      itemName: stringOrNull(record.itemName),
+    });
+  }
+  return out;
+}
+
+/** 回傳給呼叫者的候選：去掉清單項目原始 Name。 */
+export function publicCandidates(candidates: readonly ParsedCandidate[]): ChatWindowCandidate[] {
+  return candidates.map((c) => ({ index: c.index, chatName: c.chatName, exactName: c.exactName, isGroup: c.isGroup,
+    memberCount: c.memberCount, unreadCount: c.unreadCount, dateLabel: c.dateLabel }));
+}
+
+function versionOf(response: UiaResponse): string | undefined {
+  return typeof response.version === 'string' ? response.version : undefined;
+}
+
+function failed(code: ChatWindowErrorCode, response: UiaResponse | null, extra: { candidates?: ChatWindowCandidate[] } = {}): ChatWindowResult {
+  const cause = response && response.ok === false ? response.code : undefined;
+  const lineVersion = response ? versionOf(response) : undefined;
+  return { ok: false, code, ...(cause ? { cause } : {}), ...extra, ...(lineVersion ? { lineVersion } : {}) };
+}
+
+type ChooseResult = { index: number } | { result: ChatWindowResult };
+
+function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse, expectation: ChatContentExpectation | undefined,
+  format: ChatContentFormat): ChooseResult {
+  const listed = { candidates: publicCandidates(candidates) };
+  if (candidates.length === 0) return { result: failed('chat_window_not_found', found) };
+  if (!expectation || (candidates.length === 1 && expectation.others.length === 0)) {
+    const decision = decideCandidates(candidates, title);
+    return decision.action === 'open' ? { index: decision.index } : { result: failed(decision.code, found, listed) };
+  }
+  if (candidates.some((candidate) => candidate.itemName === null)) return { result: failed('chat_window_bad_response', found) };
+  const decision = decideByContent(candidates.map((c) => ({ index: c.index, itemName: c.itemName ?? '', isGroup: c.isGroup })), title,
+    expectation, format);
+  // 有指定聊天室時不回傳候選清單：其他同名聊天室可能是 hidden，連日期也不透露（T5.2 實機驗證）。
+  if (decision.action === 'reject') return { result: failed(decision.code, found) };
+  const chosen = candidates.find((candidate) => candidate.index === decision.index);
+  if (!chosen || chosen.chatName !== title) return { result: failed('chat_window_name_uncertain', found) };
+  return { index: decision.index };
+}
+
+export function createChatWindowFinder(client: UiaClient, config: ChatWindowConfig): ChatWindowFinder {
+  return {
+    async find(title, signal, expectation) {
+      const found = await client.request('find_chat', { title, pollMs: config.pollMs }, signal);
+      if (!found.ok) return failed(found.code === 'uia_chat_not_found' ? 'chat_window_not_found' : 'chat_window_find_failed', found);
+      const candidates = parseCandidates(found.candidates);
+      if (!candidates) return failed('chat_window_bad_response', found);
+      const chosen = choose(candidates, title, found, expectation, config.format);
+      if ('result' in chosen) return chosen.result;
+      const contentVerified = expectation !== undefined && !(candidates.length === 1 && expectation.others.length === 0);
+
+      const opened = await client.request('open_chat', { title, index: chosen.index, timeoutMs: config.openTimeoutMs, pollMs: config.pollMs }, signal);
+      const lineVersion = versionOf(opened) ?? versionOf(found) ?? null;
+      let result: ChatWindowResult;
+      if (!opened.ok) {
+        if (opened.code !== 'uia_open_title_preexisting' || (opened.window !== 'main' && opened.window !== 'separate')) {
+          return failed('chat_window_open_failed', opened);
+        }
+        result = { ok: true, title, window: opened.window, alreadyOpen: true, titleMatch: null, chatKind: null, contentVerified, lineVersion };
+      } else {
+        if ((opened.window !== 'main' && opened.window !== 'separate') || typeof opened.titleMatch !== 'string' || typeof opened.chatKind !== 'string') {
+          return failed('chat_window_bad_response', opened);
+        }
+        result = { ok: true, title, window: opened.window, alreadyOpen: false, titleMatch: opened.titleMatch, chatKind: opened.chatKind, contentVerified, lineVersion };
+      }
+      if (!contentVerified || !expectation) return result;
+
+      // 開啟後的比對（F3〈同名聊天室〉第 3 項）。
+      const read = await client.request('read_messages', { title, count: config.verifyItemCount }, signal);
+      if (!read.ok) return failed('chat_window_verify_failed', read);
+      const names = Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
+      if (!names) return failed('chat_window_bad_response', read);
+      if (!verifyMessages(names, expectation.recent, config.format)) return failed('chat_window_verify_failed', read);
+      return result;
+    },
+  };
+}

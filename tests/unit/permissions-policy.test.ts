@@ -6,7 +6,7 @@ import { PermissionRepository } from '../../src/main/db/repositories/permissions
 import { SettingsRepository } from '../../src/main/db/repositories/settings.ts';
 import { createToolRegistry, McpDispatcher } from '../../src/main/mcp/index.ts';
 import { createPermissionGuard, decidePermission, filterVisible, isVisible, parsePermissionChange, targetFromArguments,
-  type PermissionAction, type PermissionLevel, type PermissionStore } from '../../src/main/permissions/index.ts';
+  type ChatTarget, type PermissionAction, type PermissionLevel, type PermissionStore } from '../../src/main/permissions/index.ts';
 import { SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
 import { FAKE_MCP_CONFIG, rpcToolsCall } from '../fixtures/mcp.ts';
 import { FAKE_COMMUNITY, FAKE_DIRECT, FAKE_GROUP, FAKE_GUARD_CONFIG, FAKE_READ_TOOL, FAKE_ROOM, FAKE_SEND_TOOL, FAKE_TARGET_ROWS,
@@ -154,5 +154,37 @@ describe('createPermissionGuard with the dispatcher', () => {
   it('denies a tool that has no action in the config', async () => {
     const { dispatcher } = setupDispatcher();
     expect(await dispatcher.handleExternalJsonRpc(rpcToolsCall('fake_unmapped', FAKE_DIRECT))).toEqual(denied('permission_tool_not_mapped'));
+  });
+});
+
+describe('createPermissionGuard with several resolved chats (T5.2 find_chat_window by name)', () => {
+  const signal = new AbortController().signal;
+  const call = { toolName: 'fake_find_window', arguments: { title: 'Fake Person A' } };
+
+  function guardFor(targets: readonly ChatTarget[] | null) {
+    const ctx = setupStore();
+    return { ...ctx, guard: createPermissionGuard({ store: ctx.store, config: FAKE_GUARD_CONFIG, resolveTarget: () => targets }) };
+  }
+
+  it('allows find_window only when every same-name chat allows it', async () => {
+    const { guard, permissions } = guardFor([FAKE_DIRECT, FAKE_GROUP]);
+    expect(await guard.check(call, signal)).toEqual({ allowed: true });
+    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'hidden');
+    expect(await guard.check(call, signal)).toEqual({ allowed: false, code: 'permission_hidden' });
+  });
+
+  it('denies find_window when no chat is resolved (empty list or null)', async () => {
+    expect(await guardFor([]).guard.check(call, signal)).toEqual({ allowed: false, code: 'permission_target_required' });
+    expect(await guardFor(null).guard.check(call, signal)).toEqual({ allowed: false, code: 'permission_target_required' });
+  });
+
+  it('returns the first deny before any approval, and approval when one chat is confirm', async () => {
+    const { guard, permissions } = guardFor([FAKE_DIRECT, FAKE_GROUP]);
+    const send = { toolName: 'fake_send', arguments: {} };
+    permissions.setLevel(FAKE_DIRECT.chatType, FAKE_DIRECT.chatId, 'confirm');
+    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    expect(await guard.check(send, signal)).toEqual({ allowed: false, code: 'permission_approval_required' });
+    permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'read');
+    expect(await guard.check(send, signal)).toEqual({ allowed: false, code: 'permission_read_only' });
   });
 });
