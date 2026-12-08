@@ -8,4 +8,4 @@ export type { McpDispatchResult, McpDispatcherConfig, McpDispatcherDeps, McpDisp
 // T3.3 讀取工具（F4〈工具〉）。
 export { createListActiveChatsTool, createListTargetsTool, createQueryTargetMessagesByTimeTool, createQueryTargetMessagesTool,
   createReadMessageAttachmentTool, createReadTools, READ_TOOL_ERROR_CODES } from './tools/index.js';
-export type { ChatLevelOf, ReadMessageAttachmentDeps, ReadToolDeps, ReadToolErrorCode, ReadToolQueryDeps } from './tools/index.js';
+export type { ChatVisibility, ReadMessageAttachmentDeps, ReadToolDeps, ReadToolErrorCode, ReadToolQueryDeps } from './tools/index.js';

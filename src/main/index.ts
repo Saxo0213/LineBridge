@@ -13,7 +13,7 @@ import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnap
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
 import { createReadTools, createToolRegistry, McpDispatcher, McpHttpServer } from './mcp/index.js';
 import { SlidingWindowRateLimiter } from './system/index.js';
-import { createPermissionGuard, type PermissionGuardConfig, type PermissionStore } from './permissions/index.js';
+import { createPermissionGuard, isVisible, type PermissionGuardConfig, type PermissionStore } from './permissions/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -366,7 +366,8 @@ function createPermissionStore(db: DatabaseSync | null): PermissionStore {
 
 /**
  * T3.1：組裝 MCP（F4〈Transport〉〈系統元件〉）。傳輸只綁 127.0.0.1；dispatcher、速率限制、工具清單在這裡建立後傳入。
- * 權限判斷在 T3.2 接上。T3.3 加入 5 個讀取工具：查詢走 db 的 MessageQueryRepository，hidden 過濾用權限判斷同一個 store 的等級；
+ * 權限判斷在 T3.2 接上。T3.3 加入 5 個讀取工具：查詢走 db 的 MessageQueryRepository；讀取工具不認識權限，
+ * 這裡用 permissions 的 isVisible 與權限判斷同一個 store 的等級組出結果過濾的判斷式（hidden → false）再傳入。
  * DB 開啟失敗時不註冊讀取工具。log 只記代碼與 port，不記 request 內容。
  */
 async function startMcpServer(): Promise<void> {
@@ -374,7 +375,7 @@ async function startMcpServer(): Promise<void> {
   const readTools = database ? createReadTools({
     queries: new MessageQueryRepository(database),
     attachments: new AttachmentRepository(database),
-    levelOf: (chatType, chatId) => permissionStore.getLevel(chatType, chatId),
+    isVisible: (chatType, chatId) => isVisible(permissionStore.getLevel(chatType, chatId)),
     attachmentsRoot: paths.attachmentsDir,
   }) : [];
   const dispatcher = new McpDispatcher({

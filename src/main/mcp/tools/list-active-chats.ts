@@ -3,7 +3,7 @@
 //   D:\LINEJS\apps\desktop\src\main\services\mcp\tools\archive-read.ts executeArchiveTool 的 list_active_chats 分支（執行）、
 //   D:\LINEJS\packages\database\src\message-repository.ts listActiveChats 的 limit + 1 → truncated。
 // 刪除：accountId（參數與說明）、token 範圍、ownLineNamesOnly。
-// LineBridge：結果拿掉 hidden 聊天室（F5），過濾後補足 limit + 1 列再判斷 truncated。
+// LineBridge：結果只留注入的 isVisible 回 true 的聊天室（系統用來拿掉 F5 的 hidden），過濾後補足 limit + 1 列再判斷 truncated。
 import { ChatTypeSchema } from '../../../shared/contracts/account.js';
 import { MCP_ACTIVE_CHATS_DEFAULT_LIMIT, McpListActiveChatsInputSchema, normalizeMcpTimeBound,
   type McpReadToolOutputUnion } from '../../../shared/mcp-schemas.js';
@@ -46,7 +46,7 @@ export function createListActiveChatsTool(deps: ReadToolQueryDeps): McpTool {
         ...(to ? { to } : {}),
         limit: count,
         offset,
-      }), limit + 1, limit + 1, deps.levelOf);
+      }), limit + 1, limit + 1, deps.isVisible);
       const output: McpReadToolOutputUnion = { toolName: 'list_active_chats', from, to, chats: rows.slice(0, limit), truncated: rows.length > limit };
       return output;
     },

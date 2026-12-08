@@ -5,10 +5,11 @@
 //   isPlainObject（LineBridge 失敗只回代碼，ARCHITECTURE〈錯誤代碼〉）。
 // LineBridge 新寫：
 // - READ_TOOL_ERROR_CODES：讀取工具的錯誤代碼；失敗時 McpDomainError 的 message 是代碼，不是自由文字。
-// - hidden 過濾（F5：hidden 的聊天室所有讀取工具都查不到）：工具只用 permissions 的 filterVisible 與注入的 levelOf，
-//   不做其他權限判斷。過濾後不足一頁時再往下查，讓頁面、hasMore、cursor 和「hidden 的列不存在」時相同，cursor 也不會指向 hidden 的訊息。
+// - 結果過濾：工具不 import permissions、不做權限判斷（F4〈分工〉、F5〈分工〉），只用注入的中立判斷式 `isVisible` 留下列。
+//   系統（src/main/index.ts）用 permissions 組出這個判斷式（hidden 的聊天室回 false）。
+//   過濾後不足一頁時再往下查，讓頁面、hasMore、cursor 和「被濾掉的列不存在」時相同，cursor 也不會指向被濾掉的訊息。
+//   已知限制：補查沒有次數上限；被濾掉的列很多時會一直往下查到湊滿或沒有資料（不截斷，避免回報錯誤的 hasMore）。
 import { createHash } from 'node:crypto';
-import { filterVisible, type PermissionLevel } from '../../permissions/index.js';
 import type { MessageQueryStore, TargetMessageQuery, TargetMessageRow } from '../../db/index.js';
 import { decodeMcpMessageCursor, encodeMcpMessageCursor, McpMessageKindSchema, type McpMessageRecord } from '../../../shared/mcp-schemas.js';
 import { McpDomainError } from '../dispatcher.js';
@@ -18,7 +19,8 @@ import { McpDomainError } from '../dispatcher.js';
  * - 拋出（JSON-RPC error 的 message）：`read_invalid_input`、`read_invalid_cursor`、`read_cursor_mismatch`、`read_invalid_time`
  *   （400，INVALID_INPUT）；`read_attachment_unavailable`（403，SCOPE_DENIED：附件不存在或屬於 hidden 聊天室，兩者無法分辨）。
  * - read_message_attachment 的 `reason`（available: false）：`read_attachment_queued`、`read_attachment_downloading`、
- *   `read_attachment_failed`、`read_attachment_expired`（附件狀態）、`read_attachment_missing`（存放的檔案不在）。
+ *   `read_attachment_failed`、`read_attachment_expired`（附件狀態）、`read_attachment_missing`（存放的檔案不在）、
+ *   `read_attachment_integrity_failed`（檔案的大小或 SHA-256 和 DB 記錄不同）。
  */
 export const READ_TOOL_ERROR_CODES = [
   'read_invalid_input',
@@ -31,16 +33,22 @@ export const READ_TOOL_ERROR_CODES = [
   'read_attachment_failed',
   'read_attachment_expired',
   'read_attachment_missing',
+  'read_attachment_integrity_failed',
 ] as const;
 export type ReadToolErrorCode = typeof READ_TOOL_ERROR_CODES[number];
 
-/** 聊天室設定過的權限等級（沒有設定過回 null）；由 src/main/index.ts 注入。 */
-export type ChatLevelOf = (chatType: string, chatId: string) => PermissionLevel | null;
+/** 這個聊天室的資料可以出現在讀取結果嗎；由 src/main/index.ts 注入（工具不知道判斷的依據）。 */
+export type ChatVisibility = (chatType: string, chatId: string) => boolean;
 
-/** 讀取工具的查詢依賴（db 的 MessageQueryStore）與 hidden 過濾。 */
+/** 讀取工具的查詢依賴（db 的 MessageQueryStore）與結果過濾的判斷式。 */
 export interface ReadToolQueryDeps {
   queries: MessageQueryStore;
-  levelOf: ChatLevelOf;
+  isVisible: ChatVisibility;
+}
+
+/** 只留下判斷式回 true 的聊天室的列。 */
+function keepVisible<T extends { chatType: string; chatId: string }>(items: readonly T[], isVisible: ChatVisibility): T[] {
+  return items.filter((item) => isVisible(item.chatType, item.chatId));
 }
 
 export function invalidInput(code: Extract<ReadToolErrorCode, `read_invalid_${string}` | 'read_cursor_mismatch'>): McpDomainError {
@@ -115,9 +123,9 @@ export interface MessagePage {
   page: { returned: number; limit: number; hasMore: boolean; nextCursor: string | null };
 }
 
-/** 只留下非 hidden 聊天室的訊息列。 */
-function visibleRows(rows: readonly TargetMessageRow[], levelOf: ChatLevelOf): TargetMessageRow[] {
-  return filterVisible(rows.map((row) => ({ chatType: row.record.chatType, chatId: row.record.chatId, row })), levelOf).map((item) => item.row);
+/** 只留下判斷式回 true 的聊天室的訊息列。 */
+function visibleRows(rows: readonly TargetMessageRow[], isVisible: ChatVisibility): TargetMessageRow[] {
+  return rows.filter((row) => isVisible(row.record.chatType, row.record.chatId));
 }
 
 /** One keyset page of archived messages; the cursor is bound to the query shape so it cannot be replayed on another query. */
@@ -137,12 +145,12 @@ export function queryMessagePage(
     after = { occurredAt: decoded.occurredAt, messageId: decoded.messageId };
   }
   const limit = Math.max(1, Math.min(200, args.limit ?? 50));
-  // LINEJS queryTargetMessagePage：多查一列判斷 hasMore。LineBridge：過濾 hidden 後不足 limit + 1 列且還有資料時，從最後一列往下再查。
+  // LINEJS queryTargetMessagePage：多查一列判斷 hasMore。LineBridge：過濾後不足 limit + 1 列且還有資料時，從最後一列往下再查。
   const visible: TargetMessageRow[] = [];
   let position = after;
   for (;;) {
     const rows = deps.queries.queryTargetMessageRows({ ...base, limit: limit + 1, order, ...(position ? { after: position } : {}) });
-    visible.push(...visibleRows(rows, deps.levelOf));
+    visible.push(...visibleRows(rows, deps.isVisible));
     const last = rows[rows.length - 1];
     if (visible.length > limit || rows.length <= limit || !last) break;
     position = last.key;
@@ -156,20 +164,20 @@ export function queryMessagePage(
 }
 
 /**
- * LineBridge 新寫：分批讀取（offset、count），過濾 hidden 後收集到 `need` 列或沒有資料為止。
- * 結果和「hidden 的列不存在時查 need 列」相同。
+ * LineBridge 新寫：分批讀取（offset、count），用 isVisible 過濾後收集到 `need` 列或沒有資料為止。
+ * 結果和「被濾掉的列不存在時查 need 列」相同。
  */
 export function collectVisible<T extends { chatType: string; chatId: string }>(
   fetch: (offset: number, count: number) => T[],
   count: number,
   need: number,
-  levelOf: ChatLevelOf,
+  isVisible: ChatVisibility,
 ): T[] {
   const out: T[] = [];
   let offset = 0;
   for (;;) {
     const rows = fetch(offset, count);
-    out.push(...filterVisible(rows, levelOf));
+    out.push(...keepVisible(rows, isVisible));
     offset += rows.length;
     if (out.length >= need || rows.length < count) break;
   }

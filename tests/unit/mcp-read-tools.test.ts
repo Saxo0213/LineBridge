@@ -1,35 +1,38 @@
 // T3.3 讀取工具：in-memory DB 寫入假資料，呼叫 5 個工具，斷言回傳資料（形狀、hidden 過濾、收回訊息原文）。
-import { realpathSync, rmSync } from 'node:fs';
+import { realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/main/db/connection.ts';
 import { migrate } from '../../src/main/db/migrate.ts';
 import { AttachmentRepository, MessageQueryRepository, PermissionRepository, type DatabaseSync } from '../../src/main/db/index.ts';
 import { createReadTools, McpDomainError, type McpTool } from '../../src/main/mcp/index.ts';
+import { isVisible } from '../../src/main/permissions/index.ts';
 import { decodeMcpMessageCursor, McpReadMessageAttachmentOutputSchema, McpReadToolOutputUnionSchema } from '../../src/shared/mcp-schemas.ts';
 import {
   ATT_HIDDEN, ATT_QUEUED, ATT_READY, ATT_READY_RELATIVE, FAKE_ACCOUNT_MID, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES,
-  FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT, FAKE_OTHER_SENDER, FAKE_SENDER, FAKE_SOURCE_DELETED_AT, HIDDEN_MESSAGE_IDS, VISIBLE_MESSAGE_IDS, isoAt,
-  seedReadFixture,
+  FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT, FAKE_OTHER_SENDER, FAKE_SENDER, FAKE_SOURCE_DELETED_AT, FAKE_TAMPERED_BYTES, FAKE_UNICODE_CHAT,
+  HIDDEN_MESSAGE_IDS, VISIBLE_MESSAGE_IDS, isoAt, seedReadFixture, seedUnicodeChat,
 } from '../fixtures/mcp-read.ts';
 
 const signal = new AbortController().signal;
 let db: DatabaseSync | null = null;
 let root: string | null = null;
 
-function setup(): { tools: Map<string, McpTool>; attachmentsRoot: string } {
-  db = openDatabase(':memory:');
-  migrate(db);
-  const { attachmentsRoot } = seedReadFixture(db);
-  const permissions = new PermissionRepository(db);
+function setup(): { tools: Map<string, McpTool>; attachmentsRoot: string; db: DatabaseSync } {
+  const opened = openDatabase(':memory:');
+  db = opened;
+  migrate(opened);
+  const { attachmentsRoot } = seedReadFixture(opened);
+  const permissions = new PermissionRepository(opened);
+  // 結果過濾的判斷式在測試這邊用 permissions 組出（和 src/main/index.ts 相同），讀取工具本身不認識權限。
   const tools = createReadTools({
-    queries: new MessageQueryRepository(db),
-    attachments: new AttachmentRepository(db),
-    levelOf: (chatType, chatId) => permissions.getLevel(chatType, chatId),
+    queries: new MessageQueryRepository(opened),
+    attachments: new AttachmentRepository(opened),
+    isVisible: (chatType, chatId) => isVisible(permissions.getLevel(chatType, chatId)),
     attachmentsRoot,
   });
   root = attachmentsRoot;
-  return { tools: new Map(tools.map((tool) => [tool.definition.name, tool])), attachmentsRoot };
+  return { tools: new Map(tools.map((tool) => [tool.definition.name, tool])), attachmentsRoot, db: opened };
 }
 
 async function call(tools: Map<string, McpTool>, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -246,5 +249,63 @@ describe('read tools', () => {
     expect(hidden).toEqual({ code: 'SCOPE_DENIED', message: 'read_attachment_unavailable' });
     expect(unknown).toEqual(hidden);
     expect(await errorOf(call(tools, 'read_message_attachment', {}))).toEqual({ code: 'INVALID_INPUT', message: 'read_invalid_input' });
+  });
+
+  // ── 第 1 輪審查修正 ──
+
+  it('matches non-ASCII letters case-insensitively in chat titles and message text', async () => {
+    const { tools, db: opened } = setup();
+    seedUnicodeChat(opened);
+    const targets = await call(tools, 'list_targets', { query: 'école' });
+    expect((targets.targets as Array<{ chatId: string }>).map((row) => row.chatId)).toEqual([FAKE_UNICODE_CHAT]);
+    const byTitle = await call(tools, 'query_target_messages', { conversationTitle: 'école fake' });
+    expect(ids(byTitle)).toEqual(['m-u1']);
+    const byTarget = await call(tools, 'query_target_messages', { target: 'école' });
+    expect(ids(byTarget)).toEqual(['m-u1']);
+    const byText = await call(tools, 'query_target_messages_by_time', { from: '2026-01-01', text: 'AT THE école' });
+    expect(ids(byText)).toEqual(['m-u1']);
+  });
+
+  it('read_message_attachment verifies the stored file against the size and SHA-256 in the database', async () => {
+    const { tools, attachmentsRoot, db: opened } = setup();
+    const file = join(attachmentsRoot, ...ATT_READY_RELATIVE.split('/'));
+    // 內容和 DB 的 SHA-256（大寫存放）相同 → available。
+    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY })).toMatchObject({ available: true, reason: null });
+    // 大小相同、內容被改過 → integrity。
+    writeFileSync(file, FAKE_TAMPERED_BYTES);
+    const tampered = await call(tools, 'read_message_attachment', { attachmentId: ATT_READY });
+    expect(tampered).toEqual({
+      attachmentId: ATT_READY, name: 'fake-image.png', kind: 'image', mimeType: 'image/png', sizeBytes: FAKE_FILE_BYTES.length,
+      status: 'ready', available: false, relativePath: null, absolutePath: null, reason: 'read_attachment_integrity_failed',
+    });
+    // 內容正確但 DB 記錄的大小不同 → 同一個代碼。
+    writeFileSync(file, FAKE_FILE_BYTES);
+    opened.prepare('UPDATE attachments SET size_bytes = ? WHERE attachment_id = ?').run(FAKE_FILE_BYTES.length + 1, ATT_READY);
+    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY }))
+      .toMatchObject({ available: false, absolutePath: null, reason: 'read_attachment_integrity_failed' });
+    // 檔案比記錄長 → 同一個代碼。
+    opened.prepare('UPDATE attachments SET size_bytes = ? WHERE attachment_id = ?').run(FAKE_FILE_BYTES.length, ATT_READY);
+    writeFileSync(file, Buffer.concat([FAKE_FILE_BYTES, Buffer.from('x')]));
+    expect(await call(tools, 'read_message_attachment', { attachmentId: ATT_READY }))
+      .toMatchObject({ available: false, reason: 'read_attachment_integrity_failed' });
+  });
+
+  it('read tools filter only through the injected predicate', async () => {
+    const opened = openDatabase(':memory:');
+    db = opened;
+    migrate(opened);
+    root = seedReadFixture(opened).attachmentsRoot;
+    // 判斷式只放行 direct 聊天室：工具的結果完全跟著判斷式走（不看 permissions 表）。
+    const tools = new Map(createReadTools({
+      queries: new MessageQueryRepository(opened),
+      attachments: new AttachmentRepository(opened),
+      isVisible: (chatType) => chatType === 'direct',
+      attachmentsRoot: root,
+    }).map((tool) => [tool.definition.name, tool]));
+    expect((await call(tools, 'list_targets', {})).targets).toEqual([
+      { no: 1, chatType: 'direct', chatId: FAKE_DIRECT_CHAT, conversationTitle: 'Fake Buddy', members: [] }]);
+    expect(ids(await call(tools, 'query_target_messages_by_time', { from: '2026-01-01' }))).toEqual(['m-d1', 'm-d2']);
+    expect(await errorOf(call(tools, 'read_message_attachment', { attachmentId: ATT_READY })))
+      .toEqual({ code: 'SCOPE_DENIED', message: 'read_attachment_unavailable' });
   });
 });

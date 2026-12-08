@@ -2,7 +2,7 @@
 // 來源：D:\LINEJS\apps\desktop\src\main\services\mcp\definitions\archive.ts（定義）、
 //   D:\LINEJS\apps\desktop\src\main\services\mcp\tools\archive-read.ts executeArchiveTool 的 query_target_messages 分支（執行）。
 // 刪除：accountId（參數）、token 範圍、ownLineNamesOnly。
-// LineBridge：結果拿掉 hidden 聊天室的訊息（F5，shared.ts queryMessagePage）。
+// LineBridge：結果只留注入的 isVisible 回 true 的聊天室的訊息（shared.ts queryMessagePage）。
 import { ChatTypeSchema } from '../../../shared/contracts/account.js';
 import { McpQueryTargetMessagesInputSchema, type McpReadToolOutputUnion } from '../../../shared/mcp-schemas.js';
 import type { McpTool } from '../dispatcher.js';

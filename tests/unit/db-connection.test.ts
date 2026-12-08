@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openDatabase, transaction } from '../../src/main/db/connection.ts';
+import { openDatabase, openDatabaseReadOnly, transaction } from '../../src/main/db/connection.ts';
 import { migrate, readSchemaVersion } from '../../src/main/db/migrate.ts';
 
 const dirs: string[] = [];
@@ -132,5 +132,19 @@ describe('migrate', () => {
     migrate(db);
     db.exec(`UPDATE meta SET value = '9' WHERE key = 'schema_version'`);
     expect(() => migrate(db)).toThrow('SCHEMA_TOO_NEW');
+  });
+});
+
+describe('lb_lower', () => {
+  it('lowercases non-ASCII letters like PostgreSQL lower(), in read-write and read-only connections', () => {
+    const file = tempDbFile();
+    const db = openDatabase(file);
+    db.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('ÉCOLE Ünïcode ΣΑΣ');");
+    expect(db.prepare('SELECT lb_lower(v) AS v, lower(v) AS ascii, lb_lower(NULL) AS n FROM t').get())
+      .toEqual({ v: 'école ünïcode σας', ascii: 'École Ünïcode ΣΑΣ', n: null });
+    db.close();
+    const readOnly = openDatabaseReadOnly(file);
+    expect(readOnly.prepare("SELECT instr(lb_lower(v), lb_lower('école')) > 0 AS hit FROM t").get()).toEqual({ hit: 1n });
+    readOnly.close();
   });
 });

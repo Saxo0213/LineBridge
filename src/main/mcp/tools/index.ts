@@ -1,6 +1,6 @@
 // 讀取工具對外的介面（F4〈工具〉的 5 個讀取工具；ARCHITECTURE〈模組化介面〉）。
 // 每個工具只查 F1 DB（透過注入的 MessageQueryStore），不做權限檢查（權限由 dispatcher 先問 policy，F4〈分工〉），
-// 只用 permissions 的 filterVisible 拿掉 hidden 聊天室的結果（F5）。工具彼此不互相呼叫。
+// 不 import permissions；結果只用注入的判斷式 isVisible 過濾（系統用 F5 的 hidden 組出它）。工具彼此不互相呼叫。
 import type { McpTool } from '../dispatcher.js';
 import { createListActiveChatsTool } from './list-active-chats.js';
 import { createListTargetsTool } from './list-targets.js';
@@ -15,7 +15,7 @@ export { createListActiveChatsTool, LIST_ACTIVE_CHATS_DEFINITION } from './list-
 export { createReadMessageAttachmentTool, READ_MESSAGE_ATTACHMENT_DEFINITION } from './read-message-attachment.js';
 export type { ReadMessageAttachmentDeps } from './read-message-attachment.js';
 export { READ_TOOL_ERROR_CODES } from './shared.js';
-export type { ChatLevelOf, ReadToolErrorCode, ReadToolQueryDeps } from './shared.js';
+export type { ChatVisibility, ReadToolErrorCode, ReadToolQueryDeps } from './shared.js';
 
 /** 5 個讀取工具需要的依賴（src/main/index.ts 建立後傳入）。 */
 export type ReadToolDeps = ReadMessageAttachmentDeps;

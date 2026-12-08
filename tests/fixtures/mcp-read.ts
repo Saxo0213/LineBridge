@@ -1,4 +1,5 @@
 // T3.3 讀取工具測試的假資料：假聊天室、假聯絡人、假訊息、假附件，直接寫入 in-memory DB。不含任何真實聊天內容。
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +26,22 @@ export const ATT_QUEUED = '00000000-0000-4000-8000-0000000000a2';
 export const ATT_HIDDEN = '00000000-0000-4000-8000-0000000000a3';
 export const ATT_READY_RELATIVE = 'fake-chat/fake-image-0001.png';
 export const FAKE_FILE_BYTES = Buffer.from('fake-attachment-bytes-0001', 'utf8');
+/** DB 記錄的 SHA-256（大寫，確認比對不分大小寫）。 */
+export const FAKE_FILE_SHA256 = createHash('sha256').update(FAKE_FILE_BYTES).digest('hex').toUpperCase();
+/** 和 FAKE_FILE_BYTES 長度相同、內容不同（被改過的檔案）。 */
+export const FAKE_TAMPERED_BYTES = Buffer.from('fake-attachment-bytes-9999', 'utf8');
+
+/** Unicode 大小寫搜尋用的假聊天室：標題與訊息文字是大寫的非 ASCII 字母。 */
+export const FAKE_UNICODE_CHAT = 'cfake0000000000000000000000000000e';
+
+/** 另外寫入一個標題、訊息都含「ÉCOLE」的群組（只有 Unicode 搜尋的測試使用，不影響其他測試的資料）。 */
+export function seedUnicodeChat(db: DatabaseSync): void {
+  db.prepare('INSERT INTO conversations(chat_type, chat_id, title, updated_at) VALUES (?, ?, ?, ?)')
+    .run('group', FAKE_UNICODE_CHAT, 'ÉCOLE Fake Club', at(50));
+  db.prepare(`INSERT INTO messages(message_id, event_id, chat_type, chat_id, sender_id, kind, text_content, ingestion_source, occurred_at, raw)
+    VALUES ('m-u1', 'fake-event:m-u1', 'group', ?, ?, 'text', 'Fake meeting at the ÉCOLE', 'history', ?, '{}')`)
+    .run(FAKE_UNICODE_CHAT, FAKE_SENDER, at(8));
+}
 
 export interface FakeMessage {
   id: string;
@@ -95,7 +112,7 @@ export function seedReadFixture(db: DatabaseSync): { attachmentsRoot: string } {
   const attachment = db.prepare(`INSERT INTO attachments(attachment_id, external_attachment_id, chat_type, chat_id, message_id, kind, name,
     mime_type, size_bytes, status, relative_path, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   attachment.run(ATT_READY, 'fake-ext-1', 'group', FAKE_GROUP_CHAT, 'm-g4', 'image', 'fake-image.png', 'image/png', FAKE_FILE_BYTES.length,
-    'ready', ATT_READY_RELATIVE, 'b'.repeat(64), at(4));
+    'ready', ATT_READY_RELATIVE, FAKE_FILE_SHA256, at(4));
   attachment.run(ATT_QUEUED, 'fake-ext-2', 'group', FAKE_GROUP_CHAT, 'm-g4', 'file', null, null, null, 'queued', null, null, at(5));
   attachment.run(ATT_HIDDEN, 'fake-ext-3', 'group', FAKE_HIDDEN_CHAT, 'm-h2', 'image', 'fake-hidden.png', 'image/png', 10, 'queued', null, null, at(7));
 

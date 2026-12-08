@@ -17,7 +17,8 @@
 // - '__local_agent_room__' 排除（LineBridge 沒有 Agent room）。
 // - listConversationTargets 的 chatTypes、currentAccountOnly（只給 LINEJS 送出目標用）。
 // PostgreSQL → SQLite 的對應（結果不變）：
-// - position(lower(x) in lower(y)) > 0 → instr(lower(y), lower(x)) > 0；`~` 正規式改在 JS 判斷後以參數傳入。
+// - position(lower(x) in lower(y)) > 0 → instr(lb_lower(y), lb_lower(x)) > 0。lb_lower 是 connection.ts 註冊的 Unicode 小寫函式
+//   （PostgreSQL lower() 的語意；SQLite 內建 lower() 只轉 ASCII）。`~` 正規式改在 JS 判斷後以參數傳入。
 // - jsonb ->>、?、jsonb_agg → json_extract、json_type、json_group_array；時間欄位是 ms 整數，回傳時轉成 ISO 字串。
 // - 訊息的附件改用相關子查詢彙整（LINEJS 是 LEFT JOIN + GROUP BY），排序相同。
 // LineBridge 新增：listConversationTargets、listActiveChats 的 offset（讀取工具過濾 hidden 聊天室後補足筆數用）。
@@ -85,7 +86,7 @@ const eventRawHasIdSql = (value: string, shaped: string): string =>
   `CASE WHEN ${MEMBER_EVENT_SQL} AND ${shaped} = 1 THEN instr(m.raw, ${value}) > 0 ELSE 0 END`;
 /** A member system event names a member in its event line. */
 const eventLineHasNameSql = (value: string): string =>
-  `(${MEMBER_EVENT_SQL} AND instr(lower(coalesce(json_extract(m.content, '$.text'), '')), lower(${value})) > 0)`;
+  `(${MEMBER_EVENT_SQL} AND instr(lb_lower(coalesce(json_extract(m.content, '$.text'), '')), lb_lower(${value})) > 0)`;
 /** The direction of a stored message as an MCP record reports it; the direction filter compares against this same expression. */
 const MESSAGE_DIRECTION_SQL = `CASE WHEN ${OWN_MESSAGE_SQL} THEN 'outbound' ELSE 'inbound' END`;
 /** messageScopeWhereSql 去掉帳號、token 範圍、Agent room、lineage 後剩下的條件。 */
@@ -223,10 +224,10 @@ export class MessageQueryRepository {
        WHERE ($chatType IS NULL OR c.chat_type = $chatType)
          AND (
            $query IS NULL
-           OR instr(lower(coalesce(${CONVERSATION_TITLE_SQL}, '')), lower($query)) > 0
-           OR instr(lower(${nickname('peer_contact')}), lower($query)) > 0
-           OR instr(lower(coalesce(peer_contact.display_name, '')), lower($query)) > 0
-           OR instr(lower(c.chat_id), lower($query)) > 0
+           OR instr(lb_lower(coalesce(${CONVERSATION_TITLE_SQL}, '')), lb_lower($query)) > 0
+           OR instr(lb_lower(${nickname('peer_contact')}), lb_lower($query)) > 0
+           OR instr(lb_lower(coalesce(peer_contact.display_name, '')), lb_lower($query)) > 0
+           OR instr(lb_lower(c.chat_id), lb_lower($query)) > 0
            OR EXISTS (
              SELECT 1 FROM conversation_members cm_match
              LEFT JOIN line_contacts match_contact
@@ -235,10 +236,10 @@ export class MessageQueryRepository {
              WHERE cm_match.chat_type = c.chat_type
                AND cm_match.chat_id = c.chat_id
                AND (
-                 instr(lower(coalesce(cm_match.display_name, '')), lower($query)) > 0
-                 OR instr(lower(${nickname('match_contact')}), lower($query)) > 0
-                 OR instr(lower(coalesce(match_contact.display_name, '')), lower($query)) > 0
-                 OR instr(lower(cm_match.member_id), lower($query)) > 0
+                 instr(lb_lower(coalesce(cm_match.display_name, '')), lb_lower($query)) > 0
+                 OR instr(lb_lower(${nickname('match_contact')}), lb_lower($query)) > 0
+                 OR instr(lb_lower(coalesce(match_contact.display_name, '')), lb_lower($query)) > 0
+                 OR instr(lb_lower(cm_match.member_id), lb_lower($query)) > 0
                )
            )
          )
@@ -356,26 +357,26 @@ export class MessageQueryRepository {
        WHERE ${MESSAGE_SCOPE_WHERE_SQL}
          AND ${MESSAGE_FILTER_WHERE_SQL}
          AND ($chatId IS NULL OR m.chat_id = $chatId)
-         AND ($conversationTitle IS NULL OR instr(lower(coalesce(${CONVERSATION_TITLE_SQL}, '')), lower($conversationTitle)) > 0)
+         AND ($conversationTitle IS NULL OR instr(lb_lower(coalesce(${CONVERSATION_TITLE_SQL}, '')), lb_lower($conversationTitle)) > 0)
          AND ($senderId IS NULL OR m.sender_id = $senderId OR ${eventRawHasIdSql('$senderId', '$senderIdShaped')})
          AND (
            $senderName IS NULL
-           OR instr(lower(coalesce(${SENDER_NAME_SQL}, '')), lower($senderName)) > 0
+           OR instr(lb_lower(coalesce(${SENDER_NAME_SQL}, '')), lb_lower($senderName)) > 0
            OR ${eventLineHasNameSql('$senderName')}
          )
          AND (
            $target IS NULL
-           OR instr(lower(coalesce(${CONVERSATION_TITLE_SQL}, '')), lower($target)) > 0
-           OR lower(m.chat_id) = lower($target)
-           OR lower(m.sender_id) = lower($target)
+           OR instr(lb_lower(coalesce(${CONVERSATION_TITLE_SQL}, '')), lb_lower($target)) > 0
+           OR lb_lower(m.chat_id) = lb_lower($target)
+           OR lb_lower(m.sender_id) = lb_lower($target)
            OR ${eventRawHasIdSql('$target', '$targetShaped')}
            OR ${eventLineHasNameSql('$target')}
-           OR instr(lower(coalesce(cm.display_name, '')), lower($target)) > 0
+           OR instr(lb_lower(coalesce(cm.display_name, '')), lb_lower($target)) > 0
            OR (m.chat_type NOT IN ('community', 'thread')
-             AND (instr(lower(${nickname('sender_contact')}), lower($target)) > 0
-               OR instr(lower(coalesce(sender_contact.display_name, '')), lower($target)) > 0))
-           OR instr(lower(${nickname('peer_contact')}), lower($target)) > 0
-           OR instr(lower(coalesce(peer_contact.display_name, '')), lower($target)) > 0
+             AND (instr(lb_lower(${nickname('sender_contact')}), lb_lower($target)) > 0
+               OR instr(lb_lower(coalesce(sender_contact.display_name, '')), lb_lower($target)) > 0))
+           OR instr(lb_lower(${nickname('peer_contact')}), lb_lower($target)) > 0
+           OR instr(lb_lower(coalesce(peer_contact.display_name, '')), lb_lower($target)) > 0
            OR EXISTS (
              SELECT 1 FROM conversation_members cm_any
              LEFT JOIN line_contacts any_contact
@@ -384,14 +385,14 @@ export class MessageQueryRepository {
              WHERE cm_any.chat_type = m.chat_type
                AND cm_any.chat_id = m.chat_id
                AND (
-                 instr(lower(coalesce(cm_any.display_name, '')), lower($target)) > 0
-                 OR instr(lower(${nickname('any_contact')}), lower($target)) > 0
-                 OR instr(lower(coalesce(any_contact.display_name, '')), lower($target)) > 0
-                 OR lower(cm_any.member_id) = lower($target)
+                 instr(lb_lower(coalesce(cm_any.display_name, '')), lb_lower($target)) > 0
+                 OR instr(lb_lower(${nickname('any_contact')}), lb_lower($target)) > 0
+                 OR instr(lb_lower(coalesce(any_contact.display_name, '')), lb_lower($target)) > 0
+                 OR lb_lower(cm_any.member_id) = lb_lower($target)
                )
            )
          )
-         AND ($text IS NULL OR instr(lower(coalesce(${AGENT_TEXT_SQL}, '')), lower($text)) > 0)
+         AND ($text IS NULL OR instr(lb_lower(coalesce(${AGENT_TEXT_SQL}, '')), lb_lower($text)) > 0)
          AND ($afterTime IS NULL OR (m.occurred_at, m.message_id) ${ascending ? '>' : '<'} ($afterTime, $afterId))
        ORDER BY m.occurred_at ${ascending ? 'ASC' : 'DESC'}, m.message_id ${ascending ? 'ASC' : 'DESC'}
        LIMIT $limit`,

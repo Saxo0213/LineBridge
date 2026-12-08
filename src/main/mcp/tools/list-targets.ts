@@ -2,7 +2,7 @@
 // 來源：D:\LINEJS\apps\desktop\src\main\services\mcp\definitions\archive.ts（定義）、
 //   D:\LINEJS\apps\desktop\src\main\services\mcp\tools\archive-read.ts executeArchiveTool 的 list_targets 分支（執行）。
 // 刪除：accountId（參數與說明）、role: 'primary_admin'（findSharedAdminChat；LineBridge 沒有 Primary Admin 綁定）、token 範圍。
-// LineBridge：結果拿掉 hidden 聊天室（F5），過濾後補足 limit 列。
+// LineBridge：結果只留注入的 isVisible 回 true 的聊天室（系統用來拿掉 F5 的 hidden），過濾後補足 limit 列。
 import { ChatTypeSchema } from '../../../shared/contracts/account.js';
 import { McpListTargetsInputSchema, type McpReadToolOutputUnion } from '../../../shared/mcp-schemas.js';
 import type { McpTool } from '../dispatcher.js';
@@ -35,7 +35,7 @@ export function createListTargetsTool(deps: ReadToolQueryDeps): McpTool {
         ...(input.query ? { query: input.query } : {}),
         limit: count,
         offset,
-      }), limit, limit, deps.levelOf);
+      }), limit, limit, deps.isVisible);
       const output: McpReadToolOutputUnion = { toolName: 'list_targets', targets: numberMcpTargets(listedTargets) };
       return output;
     },
