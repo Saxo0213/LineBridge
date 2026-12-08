@@ -4,7 +4,8 @@ import { migrate, openDatabase, ViewerRepository, type DatabaseSync } from '../.
 import { conversationPreview } from '../../src/main/db/repositories/viewer.ts';
 import { createViewerIpcHandlers } from '../../src/main/ipc/index.ts';
 import { at, ATT_QUEUED, ATT_READY, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT,
-  FAKE_OTHER_SENDER, FAKE_SENDER, isoAt, seedReadFixture } from '../fixtures/mcp-read.ts';
+  FAKE_OTHER_SENDER, FAKE_SENDER, isoAt, seedReadFixture, seedUnicodeChat } from '../fixtures/mcp-read.ts';
+import { FAKE_INVALID_SEARCH_INPUTS, FAKE_SEARCH_CASES, FAKE_SEARCH_IPC_CASE } from '../fixtures/viewer-search.ts';
 
 let db: DatabaseSync | null = null;
 afterEach(() => {
@@ -90,6 +91,26 @@ describe('ViewerRepository.listMessages', () => {
   });
 });
 
+describe('ViewerRepository.search', () => {
+  it.each(FAKE_SEARCH_CASES)('$name', ({ input, expected }) => {
+    const { viewer, db: opened } = setup();
+    seedUnicodeChat(opened);
+    expect(viewer.search(input)).toEqual(expected);
+  });
+});
+
+describe('viewer search IPC handler', () => {
+  it('rejects invalid input, returns results, and returns an empty list without a database', () => {
+    const { viewer } = setup();
+    const handlers = createViewerIpcHandlers(viewer);
+    for (const input of FAKE_INVALID_SEARCH_INPUTS) {
+      expect(handlers.search(input)).toEqual({ ok: false, code: 'viewer_invalid_input', cause: null });
+    }
+    expect(handlers.search(FAKE_SEARCH_IPC_CASE.input)).toEqual({ ok: true, value: FAKE_SEARCH_IPC_CASE.expected });
+    expect(createViewerIpcHandlers(null).search(FAKE_SEARCH_IPC_CASE.input)).toEqual({ ok: true, value: [] });
+  });
+});
+
 describe('viewer IPC handlers', () => {
   it('returns error codes for invalid input and read failures, and empty results without a database', () => {
     const { viewer } = setup();
@@ -108,6 +129,7 @@ describe('viewer IPC handlers', () => {
     const failing = createViewerIpcHandlers({
       listConversations: () => { throw Object.assign(new Error('fake'), { code: 'ERR_SQLITE_ERROR' }); },
       listMessages: () => { throw new Error('fake'); },
+      search: () => { throw new Error('fake'); },
     }, { onError: (code, cause) => errors.push([code, cause]) });
     expect(failing.listConversations()).toEqual({ ok: false, code: 'viewer_read_failed', cause: 'ERR_SQLITE_ERROR' });
     expect(failing.listMessages({ chatType: 'group', chatId: FAKE_GROUP_CHAT, cursor: null, limit: 1 }))

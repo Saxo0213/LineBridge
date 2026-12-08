@@ -6,6 +6,7 @@ const api: LineBridgeApi = {
   viewer: {
     listConversations: () => ipcRenderer.invoke(IPC_CHANNELS.viewerListConversations),
     listMessages: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerListMessages, input),
+    search: (input) => ipcRenderer.invoke(IPC_CHANNELS.viewerSearch, input),
   },
   dashboard: {
     onEvent: (listener) => {

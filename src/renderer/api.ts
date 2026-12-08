@@ -2,7 +2,7 @@
 import type { DashboardApplyPermissionInput, DashboardChat, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
   DashboardPermissionChange, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
   LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
-  ViewerListMessagesInput, ViewerMessagePage } from '../shared/ipc-contract.js';
+  ViewerListMessagesInput, ViewerMessagePage, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
 
 declare global {
   interface Window {
@@ -28,6 +28,7 @@ async function unwrap<T>(result: Promise<ViewerIpcResult<T>>): Promise<T> {
 export interface ViewerClient {
   listConversations(): Promise<ViewerConversation[]>;
   listMessages(input: ViewerListMessagesInput): Promise<ViewerMessagePage>;
+  search(input: ViewerSearchInput): Promise<ViewerSearchResult[]>;
 }
 
 /** dashboard IPC 回傳失敗代碼時丟出，畫面只依代碼顯示固定文字；下層代碼保留在 cause。 */
@@ -101,5 +102,6 @@ export function viewerClient(): ViewerClient {
   return {
     listConversations: () => unwrap(viewer.listConversations()),
     listMessages: (input) => unwrap(viewer.listMessages(input)),
+    search: (input) => unwrap(viewer.search(input)),
   };
 }

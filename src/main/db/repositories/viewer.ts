@@ -9,15 +9,19 @@
 //   頭像與 sticon 圖片（要等 T7.2 的 lb-attachment protocol）、附件的 External Monitor 過期與手動下載判斷（LineBridge 沒有手動下載）。
 // - reaction 的名稱查詢改用 loadChatEventNames（同一套名稱順位；帳號擁有者的名稱 LineBridge 沒有保存）。
 // - 回覆對象的寄件者名稱用 SENDER_NAME_SQL（LINEJS REPLY_SENDER_NAME_SQL 的差別只在頭像欄位）。
+// search 來源：D:\LINEJS\packages\database\src\message-repository.ts searchMessages（約第 1592–1645 行）。
+// - 範圍固定為一個聊天室（LINEJS 的 key）；account／scope／lineage、senderId、from／to、hasAttachment、attachmentKind 條件
+//   F8 的搜尋用不到，不搬。position(lower(x) in lower(y)) > 0 → instr(lb_lower(y), lb_lower(x)) > 0（同 message-query.ts）。
+// - 編輯紀錄不另開 getRevisions：listMessages 的 edited.versions 已帶出（LINEJS 也是在 listMessages 一起讀）。
 import type { DatabaseSync, SQLInputValue } from '../sqlite.js';
 import type { ChatType } from '../../../shared/contracts/account.js';
 import { MessageContentSchema, normalizeMentionRanges, type MessageContent, type MessageKind } from '../../../shared/contracts/line.js';
 import { NativeSourceEnvelopeSchema, type NativeSourceEnvelope } from '../../../shared/contracts/native-source.js';
-import { VIEWER_PAGE_LIMIT_MAX, type ViewerAttachment, type ViewerConversation, type ViewerMessage, type ViewerMessagePage }
-  from '../../../shared/ipc-contract.js';
+import { VIEWER_PAGE_LIMIT_MAX, VIEWER_SEARCH_LIMIT_MAX, type ViewerAttachment, type ViewerConversation, type ViewerMessage,
+  type ViewerMessagePage, type ViewerSearchInput, type ViewerSearchResult } from '../../../shared/ipc-contract.js';
 import { bridgeLiveMessage, bridgeNativeEnvelope, liveChatEventMids, loadChatEventNames, messageEditMarkerFromRaw, nativeMessageText,
   postNotificationSubtypeFromRaw } from './content-bridge.js';
-import { ACCOUNT_JOIN, CONVERSATION_TITLE_SQL, MESSAGE_SCOPE_WHERE_SQL, OWN_MESSAGE_SQL, PEER_CONTACT_JOIN, SENDER_CONTACT_JOIN,
+import { ACCOUNT_JOIN, AGENT_TEXT_SQL, CONVERSATION_TITLE_SQL, MESSAGE_SCOPE_WHERE_SQL, OWN_MESSAGE_SQL, PEER_CONTACT_JOIN, SENDER_CONTACT_JOIN,
   SENDER_NAME_SQL } from './message-query.js';
 import { MetaRepository } from './meta.js';
 import { nativeReactions } from './native-reactions.js';
@@ -374,5 +378,46 @@ export class ViewerRepository {
       };
     });
     return { messages, olderCursor };
+  }
+
+  /** 上方搜尋：目前聊天室內符合文字的訊息，新到舊，最多 limit 則。 */
+  search(input: ViewerSearchInput): ViewerSearchResult[] {
+    const limit = Math.max(1, Math.min(VIEWER_SEARCH_LIMIT_MAX, Math.trunc(input.limit)));
+    const rows = this.all(
+      `SELECT m.chat_type, m.chat_id, m.message_id, m.sender_id,
+              ${SENDER_NAME_SQL} AS sender_name,
+              COALESCE(${OWN_MESSAGE_SQL}, 0) AS is_own,
+              ${CONVERSATION_TITLE_SQL} AS conversation_title, ${AGENT_TEXT_SQL} AS text_content, m.occurred_at
+       FROM messages m
+       ${ACCOUNT_JOIN}
+       LEFT JOIN conversations c ON c.chat_type = m.chat_type AND c.chat_id = m.chat_id
+       LEFT JOIN conversation_members cm ON cm.chat_type = m.chat_type AND cm.chat_id = m.chat_id AND cm.member_id = m.sender_id
+       ${SENDER_CONTACT_JOIN}
+       ${PEER_CONTACT_JOIN}
+       WHERE ${MESSAGE_SCOPE_WHERE_SQL}
+         AND m.chat_type = $chatType
+         AND m.chat_id = $chatId
+         AND (instr(lb_lower(coalesce(${AGENT_TEXT_SQL}, '')), lb_lower($text)) > 0
+           OR instr(lb_lower(coalesce(${SENDER_NAME_SQL}, '')), lb_lower($text)) > 0
+           OR instr(lb_lower(coalesce(${CONVERSATION_TITLE_SQL}, '')), lb_lower($text)) > 0
+           OR (m.chat_type NOT IN ('community', 'thread')
+             AND (instr(lb_lower(coalesce(sender_contact.nickname, '')), lb_lower($text)) > 0
+               OR instr(lb_lower(coalesce(sender_contact.display_name, '')), lb_lower($text)) > 0))
+           OR instr(lb_lower(coalesce(peer_contact.nickname, '')), lb_lower($text)) > 0
+           OR instr(lb_lower(coalesce(peer_contact.display_name, '')), lb_lower($text)) > 0)
+       ORDER BY m.occurred_at DESC, m.message_id DESC LIMIT $limit`,
+      { ownMid: this.ownMid(), chatType: input.chatType, chatId: input.chatId, text: input.text, limit },
+    );
+    return rows.map((row) => ({
+      chatType: text(row.chat_type) as ChatType,
+      chatId: text(row.chat_id),
+      messageId: text(row.message_id),
+      senderId: text(row.sender_id),
+      senderName: textOrNull(row.sender_name),
+      direction: num(row.is_own) === 1 ? 'outbound' : 'inbound',
+      conversationTitle: textOrNull(row.conversation_title),
+      text: textOrNull(row.text_content),
+      occurredAt: new Date(num(row.occurred_at)).toISOString(),
+    }));
   }
 }

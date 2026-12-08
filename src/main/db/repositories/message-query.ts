@@ -78,7 +78,7 @@ export const OWN_MESSAGE_SQL = `((la.own_mid IS NOT NULL AND m.sender_id = la.ow
 /** Recalled and source-deleted messages: MCP reads return their stored content with recalled: true. */
 const AGENT_MASKED_SQL = `(json_extract(m.content, '$.type') = 'unsent' OR json_type(m.raw, '$.sourceDeleted') IS NOT NULL)`;
 /** The text an Agent read shows: text_content, or for an event row with no text_content the system line in content.text. */
-const AGENT_TEXT_SQL = `CASE WHEN m.kind = 'event' AND coalesce(m.text_content, '') = '' THEN coalesce(json_extract(m.content, '$.text'), m.text_content) ELSE m.text_content END`;
+export const AGENT_TEXT_SQL = `CASE WHEN m.kind = 'event' AND coalesce(m.text_content, '') = '' THEN coalesce(json_extract(m.content, '$.text'), m.text_content) ELSE m.text_content END`;
 /** Member system events only: type 0 (community join and removal lines) and type 18 (group chat events). */
 const MEMBER_EVENT_SQL = `(m.kind = 'event' AND CAST(json_extract(m.content, '$.nativeContentType') AS TEXT) IN ('0', '18'))`;
 /** A member system event names a member in its event data (raw). Only an input with the shape of a LINE id matches（$shaped 由 JS 判斷）. */

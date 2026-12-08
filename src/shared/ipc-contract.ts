@@ -9,6 +9,7 @@ import type { MessageContent, MessageKind } from './contracts/line.js';
 export const IPC_CHANNELS = {
   viewerListConversations: 'viewer:listConversations',
   viewerListMessages: 'viewer:listMessages',
+  viewerSearch: 'viewer:search',
   /** main → renderer：儀表板事件（DashboardEvent），只有 main 送、renderer 收。 */
   dashboardEvent: 'dashboard:event',
   dashboardListChats: 'dashboard:listChats',
@@ -296,6 +297,35 @@ export interface ViewerListMessagesInput {
 export const VIEWER_PAGE_LIMIT_MAX = 200;
 
 /**
+ * 聊天室內的文字搜尋（LINEJS searchMessages，範圍固定為一個聊天室）。
+ * text 不分大小寫比對訊息文字、寄件者名稱、聊天室名稱；空字串時列出最新的訊息（LINEJS 相同）。沒有 cursor：一次回最新的 limit 則。
+ */
+export interface ViewerSearchInput {
+  chatType: ChatType;
+  chatId: string;
+  text: string;
+  limit: number;
+}
+
+/** LINEJS contracts ipc.ts searchMessages 的 limit 上限。 */
+export const VIEWER_SEARCH_LIMIT_MAX = 500;
+/** 搜尋文字的長度上限（LineBridge 新增：IPC 輸入一律有上限）。 */
+export const VIEWER_SEARCH_TEXT_MAX = 1000;
+
+/** 搜尋結果的一則（LINEJS MessageSearchResult 去掉 accountId、lineage；isOwn 改成 direction，和 ViewerMessage 相同）。新到舊。 */
+export interface ViewerSearchResult {
+  chatType: ChatType;
+  chatId: string;
+  messageId: string;
+  senderId: string;
+  senderName: string | null;
+  direction: 'inbound' | 'outbound';
+  conversationTitle: string | null;
+  text: string | null;
+  occurredAt: string;
+}
+
+/**
  * viewer IPC 的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）。
  * - viewer_invalid_input：renderer 傳來的參數不符合 schema。
  * - viewer_read_failed：讀 DB 失敗；`cause` 保留下層的代碼（沒有代碼時為 null）。
@@ -311,6 +341,7 @@ export interface LineBridgeApi {
   viewer: {
     listConversations(): Promise<ViewerIpcResult<ViewerConversation[]>>;
     listMessages(input: ViewerListMessagesInput): Promise<ViewerIpcResult<ViewerMessagePage>>;
+    search(input: ViewerSearchInput): Promise<ViewerIpcResult<ViewerSearchResult[]>>;
   };
   dashboard: {
     /** 訂閱 main 推送的儀表板事件；回傳取消訂閱的函式。 */

@@ -1,7 +1,7 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
 import type { DashboardChat, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
-  McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage } from '../../shared/ipc-contract.js';
+  McpClientKind, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerSearchResult } from '../../shared/ipc-contract.js';
 import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel } from '../db/index.js';
 import type { ApprovalDecideResult } from '../permissions/index.js';
 
@@ -16,6 +16,7 @@ export interface IpcHandleTarget {
 export interface ViewerIpcHandlers {
   listConversations(): ViewerIpcResult<ViewerConversation[]>;
   listMessages(input: unknown): ViewerIpcResult<ViewerMessagePage>;
+  search(input: unknown): ViewerIpcResult<ViewerSearchResult[]>;
 }
 
 export interface ViewerIpcOptions {
