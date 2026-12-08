@@ -3,10 +3,13 @@
 // 參數有沒有照傳，用「依參數決定回應」的資料表檢查（參數對才回成功），不記錄呼叫。
 import { describe, expect, it } from 'vitest';
 import {
+  createFileDialogSender,
+  createImagePaster,
   createResultChecker,
   createSendAction,
   createStateChecker,
   enterMayHaveSent,
+  fileMayHaveSent,
   type UiaClient,
   type UiaResponse,
 } from '../../src/main/uia/index.ts';
@@ -27,6 +30,10 @@ function tableClient(table: Record<string, TableEntry>): UiaClient {
 }
 
 const fail = (code: string, extra: Record<string, unknown> = {}): UiaResponse => ({ ok: false, code, version: MEASURED_VERSION, ...extra });
+const RESULT_CONFIG = { timeoutMs: 5000, pollMs: 250, settleMs: 1500 };
+const MEDIA_RESULT_CONFIG = { timeoutMs: 15000, pollMs: 250, settleMs: 1500, imageAlertWatchMs: 3000, fileAlertWatchMs: 12000 };
+const IMAGE_PATH = 'C:\\Fake\\photo.png';
+const FILE_PATH = 'C:\\Fake\\report.pdf';
 
 describe('state check', () => {
   it('passes when the input is empty and reports where the chat is and the focus', async () => {
@@ -55,7 +62,7 @@ describe('state check', () => {
     const spawnFailed: UiaResponse = { ok: false, code: 'uia_client_spawn_failed', cause: 'ENOENT' };
     expect(await createStateChecker(tableClient({ check_state: spawnFailed })).check(NAME, signal))
       .toEqual({ ok: false, code: 'state_check_failed', cause: 'uia_client_spawn_failed:ENOENT' });
-    expect(await createResultChecker(tableClient({ check_result: spawnFailed }), { timeoutMs: 5000, pollMs: 250, settleMs: 1500 })
+    expect(await createResultChecker(tableClient({ check_result: spawnFailed }), RESULT_CONFIG, MEDIA_RESULT_CONFIG)
       .check(NAME, TEXT, { count: 1, last: null }, signal))
       .toMatchObject({ ok: false, code: 'result_check_failed', cause: 'uia_client_spawn_failed:ENOENT' });
     const action = createSendAction(tableClient({ set_text: spawnFailed, send_enter: spawnFailed }), { fillTimeoutMs: 1500, fillPollMs: 100 });
@@ -131,7 +138,7 @@ describe('send action (Enter)', () => {
 });
 
 describe('result check', () => {
-  const checker = (entry: TableEntry) => createResultChecker(tableClient({ check_result: entry }), { timeoutMs: 5000, pollMs: 250, settleMs: 1500 });
+  const checker = (entry: TableEntry) => createResultChecker(tableClient({ check_result: entry }), RESULT_CONFIG, MEDIA_RESULT_CONFIG);
   const before = { count: 12, last: 'Fake Person B, 早安, 上午 9:00' };
 
   it('passes the text, the snapshot and the limits, and returns the decided result', async () => {
@@ -150,5 +157,93 @@ describe('result check', () => {
     expect(await checker({ ok: true, result: 'maybe', cleared: false }).check(NAME, TEXT, before, signal)).toEqual({
       ok: false, code: 'result_check_bad_response',
     });
+  });
+
+  it('checks an image or a file with its own alert watch time and reports whether an alert was closed (T6.3)', async () => {
+    const entry: TableEntry = (p) => (p.title === NAME && p.text === undefined && p.beforeCount === 12 && p.beforeLast === before.last
+      && p.timeoutMs === 15000 && p.pollMs === 250 && p.settleMs === 1500
+      && ((p.media === 'image' && p.alertWatchMs === 3000) || (p.media === 'file' && p.alertWatchMs === 12000))
+      ? { ok: true, version: MEASURED_VERSION, result: p.media === 'file' ? 'failed' : 'sent', cleared: false, alert: p.media === 'file' }
+      : fail('uia_argument_invalid'));
+    expect(await checker(entry).checkMedia(NAME, 'image', before, signal)).toEqual({
+      ok: true, result: 'sent', cleared: false, alert: false, lineVersion: MEASURED_VERSION,
+    });
+    expect(await checker(entry).checkMedia(NAME, 'file', before, signal)).toEqual({
+      ok: true, result: 'failed', cleared: false, alert: true, lineVersion: MEASURED_VERSION,
+    });
+    expect(await checker({ ok: true, result: 'sent', cleared: false }).checkMedia(NAME, 'file', before, signal)).toEqual({
+      ok: false, code: 'result_check_bad_response',
+    });
+  });
+});
+
+describe('image paste (T6.3)', () => {
+  const paster = (entry: TableEntry) => createImagePaster(tableClient({ paste_image: entry }), { timeoutMs: 3000, pollMs: 100 });
+
+  it('passes the path and limits, and reports whether the clipboard was restored', async () => {
+    const entry: TableEntry = (p) => (p.title === NAME && p.path === IMAGE_PATH && p.timeoutMs === 3000 && p.pollMs === 100
+      ? { ok: true, version: MEASURED_VERSION, window: 'separate', restored: true, droppedFormats: 1 } : fail('uia_argument_invalid'));
+    expect(await paster(entry).pasteImage(NAME, IMAGE_PATH, signal)).toEqual({
+      ok: true, window: 'separate', restored: true, droppedFormats: 1, lineVersion: MEASURED_VERSION,
+    });
+  });
+
+  it('maps each LineUia failure to its own code and keeps the cause and whether the draft was cleared', async () => {
+    const cases: [UiaResponse, Record<string, unknown>][] = [
+      [fail('uia_state_draft_present'), { code: 'clipboard_draft_present', cause: 'uia_state_draft_present' }],
+      [fail('uia_clipboard_busy'), { code: 'clipboard_busy', cause: 'uia_clipboard_busy' }],
+      [fail('uia_clipboard_changed'), { code: 'clipboard_busy', cause: 'uia_clipboard_changed' }],
+      [fail('uia_image_unreadable'), { code: 'clipboard_image_unreadable', cause: 'uia_image_unreadable' }],
+      [fail('uia_paste_alert', { cleared: true }), { code: 'clipboard_paste_failed', cause: 'uia_paste_alert', cleared: true }],
+      [fail('uia_paste_mismatch', { cleared: false }), { code: 'clipboard_paste_failed', cause: 'uia_paste_mismatch', cleared: false }],
+      [fail('uia_alert_preexisting'), { code: 'clipboard_paste_failed', cause: 'uia_alert_preexisting' }],
+      [{ ok: false, code: 'uia_client_spawn_failed', cause: 'ENOENT' }, { code: 'clipboard_failed', cause: 'uia_client_spawn_failed:ENOENT' }],
+    ];
+    for (const [response, expected] of cases) {
+      const version = response.version ? { lineVersion: response.version } : {};
+      expect(await paster(response).pasteImage(NAME, IMAGE_PATH, signal)).toEqual({ ok: false, ...expected, ...version });
+    }
+    expect(await paster({ ok: true, window: 'main', restored: 'yes', droppedFormats: 0 }).pasteImage(NAME, IMAGE_PATH, signal)).toEqual({
+      ok: false, code: 'clipboard_bad_response',
+    });
+  });
+
+  it('presses Enter on an image draft without a text', async () => {
+    const entry: TableEntry = (p) => (p.title === NAME && p.media === 'image' && p.text === undefined
+      ? { ok: true, window: 'main', beforeCount: 4, beforeLast: null } : fail('uia_argument_invalid'));
+    expect(await createSendAction(tableClient({ send_enter: entry }), { fillTimeoutMs: 1500, fillPollMs: 100 }).pressImageEnter(NAME, signal))
+      .toEqual({ ok: true, window: 'main', before: { count: 4, last: null }, lineVersion: null });
+  });
+});
+
+describe('file dialog (T6.3)', () => {
+  const sender = (entry: TableEntry) => createFileDialogSender(tableClient({ send_file: entry }), { dialogTimeoutMs: 5000, pollMs: 50 });
+
+  it('passes the path and limits, and returns the message list before Open', async () => {
+    const entry: TableEntry = (p) => (p.title === NAME && p.path === FILE_PATH && p.dialogTimeoutMs === 5000 && p.pollMs === 50
+      ? { ok: true, version: MEASURED_VERSION, window: 'main', beforeCount: 7, beforeLast: 'Fake Person B, 早安, 上午 9:00' } : fail('uia_argument_invalid'));
+    expect(await sender(entry).sendFile(NAME, FILE_PATH, signal)).toEqual({
+      ok: true, window: 'main', before: { count: 7, last: 'Fake Person B, 早安, 上午 9:00' }, lineVersion: MEASURED_VERSION,
+    });
+  });
+
+  it('says a file was not sent when a check failed before Open, and may have been sent otherwise', async () => {
+    const cases: [UiaResponse, Record<string, unknown>][] = [
+      [fail('uia_state_draft_present'), { code: 'file_dialog_draft_present', cause: 'uia_state_draft_present', mayHaveSent: false }],
+      [fail('uia_file_button_not_found'), { code: 'file_dialog_button_not_found', cause: 'uia_file_button_not_found', mayHaveSent: false }],
+      [fail('uia_file_dialog_button_mismatch'), { code: 'file_dialog_not_verified', cause: 'uia_file_dialog_button_mismatch', mayHaveSent: false }],
+      [fail('uia_file_dialog_preexisting'), { code: 'file_dialog_not_verified', cause: 'uia_file_dialog_preexisting', mayHaveSent: false }],
+      [fail('uia_file_unreadable'), { code: 'file_dialog_failed', cause: 'uia_file_unreadable', mayHaveSent: false }],
+      [fail('uia_file_dialog_stuck'), { code: 'file_dialog_stuck', cause: 'uia_file_dialog_stuck', mayHaveSent: true }],
+      [{ ok: false, code: 'uia_client_timeout' }, { code: 'file_dialog_failed', cause: 'uia_client_timeout', mayHaveSent: true }],
+    ];
+    for (const [response, expected] of cases) {
+      const version = response.version ? { lineVersion: response.version } : {};
+      expect(await sender(response).sendFile(NAME, FILE_PATH, signal)).toEqual({ ok: false, ...expected, ...version });
+    }
+    expect(await sender({ ok: true, window: 'main', beforeCount: 'x', beforeLast: null }).sendFile(NAME, FILE_PATH, signal)).toEqual({
+      ok: false, code: 'file_dialog_bad_response', mayHaveSent: true,
+    });
+    expect(fileMayHaveSent('uia_file_dialog_text_mismatch')).toBe(false);
   });
 });

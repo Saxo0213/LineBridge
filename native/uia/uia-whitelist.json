@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "notes": "F3 version whitelist for LineUia.exe. chain = ClassNames from the top-level window joined by '/', empty ClassName written as '_' (same rule as uia-survey/tools/check.ps1). path = ClassName[sibling index] joined by '/'. Checkpoints are the subset of uia-survey/tools/checkpoints.json critical items used by implemented components (T5.1: CH-01..CH-04, SP-03, SP-04; T5.3: CH-05, SP-05 input box).",
+  "notes": "F3 version whitelist for LineUia.exe. chain = ClassNames from the top-level window joined by '/', empty ClassName written as '_' (same rule as uia-survey/tools/check.ps1). path = ClassName[sibling index] joined by '/'. Checkpoints are the subset of uia-survey/tools/checkpoints.json critical items used by implemented components (T5.1: CH-01..CH-04, SP-03, SP-04; T5.3: CH-05, SP-05 input box). T6.3: sendFileButton, alertWindow, imageDraftValue and fileDialog come from the T6.1/T6.2 measurements (docs/reference/file-send-experiments.md; fileDialog texts measured 2026-12-08 on the test computer).",
   "processName": "LINE",
   "versions": {
     "26.6.0.4004": {
@@ -19,6 +19,11 @@
       "messageList": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView$" },
       "messageItem": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/LcWidget/LcListView/_$", "controlType": "Text" },
       "nameFormat": { "separator": ", ", "unreadCount": "^(\\d+)$", "memberCount": "^(\\d+)人$", "timeLabel": "^(上午|下午) \\d{1,2}:\\d{2}$", "readLabel": "^已讀( \\d+)?$" },
+      "sendFileButton": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/MessageInputPanel/LcWidget/LcButton$", "controlType": "Button", "sameClassIndex": 0 },
+      "sendFileName": "傳送檔案",
+      "alertWindow": { "chain": "^(AllInOneWindow|ChatWindow)/AlertWindow$" },
+      "imageDraftValue": "￼\n",
+      "fileDialog": { "class": "#32770", "title": "開啟", "openId": 1, "cancelId": 2, "fileNameId": 1148, "openText": "開啟(&O)", "cancelText": "取消" },
       "checkpoints": [
         {
           "id": "CH-01", "window": "main", "appliesIf": null,

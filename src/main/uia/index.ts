@@ -15,4 +15,10 @@ export type { StateChecker, StateCheckErrorCode, StateCheckResult } from './stat
 export { createSendAction, enterMayHaveSent, fillTextCode, pressEnterCode, SEND_ACTION_ERROR_CODES } from './send-action.js';
 export type { FillTextResult, MessageListSnapshot, PressEnterResult, SendAction, SendActionConfig, SendActionErrorCode } from './send-action.js';
 export { createResultChecker, RESULT_CHECK_ERROR_CODES, SEND_RESULTS } from './result-check.js';
-export type { ResultChecker, ResultCheckConfig, ResultCheckErrorCode, ResultCheckResult, SendResult } from './result-check.js';
+export type { MediaResultCheckConfig, MediaResultCheckResult, ResultChecker, ResultCheckConfig, ResultCheckErrorCode, ResultCheckResult,
+  SendResult } from './result-check.js';
+// T6.3：送圖片（剪貼簿，clipboard.ts）、送檔案（選檔視窗，file-dialog.ts）。
+export { CLIPBOARD_ERROR_CODES, createImagePaster, pasteImageCode } from './clipboard.js';
+export type { ClipboardErrorCode, ImagePaster, ImagePasteConfig, PasteImageResult } from './clipboard.js';
+export { createFileDialogSender, FILE_DIALOG_ERROR_CODES, fileMayHaveSent, sendFileCode } from './file-dialog.js';
+export type { FileDialogConfig, FileDialogErrorCode, FileDialogSender, SendFileResult } from './file-dialog.js';

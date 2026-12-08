@@ -19,8 +19,9 @@ export { READ_TOOL_ERROR_CODES } from './shared.js';
 export { createFindChatWindowTool, FIND_CHAT_WINDOW_DEFINITION, FIND_CHAT_WINDOW_ERROR_CODES } from './find-chat-window.js';
 export type { FindChatWindowDeps, FindChatWindowPort } from './find-chat-window.js';
 export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, SEND_ITEM_CODES, SEND_MAX_ITEMS, SEND_TO_TARGET_DEFINITION,
-  SEND_TO_TARGET_ERROR_CODES, logError, sendText } from './send-to-target.js';
-export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendLogState, SendTextPorts, SendToTargetDeps, SendToTargetInput } from './send-to-target.js';
+  SEND_TO_TARGET_ERROR_CODES, logError, logTextOf, sendMedia, sendText } from './send-to-target.js';
+export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendItem, SendLogState, SendMediaPorts, SendTextPorts, SendToTargetDeps,
+  SendToTargetInput } from './send-to-target.js';
 export type { ChatVisibility, ReadToolErrorCode, ReadToolQueryDeps } from './shared.js';
 
 /** 5 個讀取工具需要的依賴（src/main/index.ts 建立後傳入）。 */

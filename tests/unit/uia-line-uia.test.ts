@@ -327,6 +327,53 @@ describe('send result decision for one poll of the input box and the message lis
   });
 });
 
+describe('image and file result decision for one poll (T6.3)', () => {
+  const base = { command: 'decide_media_result', version: MEASURED_VERSION, beforeCount: 3, beforeLast: 'Fake Person A, 早安, 上午 9:00' };
+  const appended = { afterCount: 4, afterPrev: base.beforeLast, afterLast: 'Fake Person B, 圖片, 上午 9:01' };
+  const poll = (fields: object) => ({ ...base, alertSeen: false, watchDone: false, timedOut: false, ...fields });
+  const imageDraft = '￼\n';
+
+  it('reports sent only after the alert watch time, when the input is empty and one item was appended', () => {
+    const responses = pure([
+      poll({ media: 'file', value: '', ...appended }),
+      poll({ media: 'file', value: '', ...appended, watchDone: true }),
+      poll({ media: 'image', value: '', ...appended, watchDone: true }),
+    ]);
+    expect(responses).toEqual([{ ok: true, result: null }, { ok: true, result: 'sent' }, { ok: true, result: 'sent' }]);
+  });
+
+  it('reports failed as soon as a LINE alert was seen, even when an item was appended (oversize leaves a failed item)', () => {
+    expect(pure([poll({ media: 'file', value: '', ...appended, alertSeen: true })])).toEqual([{ ok: true, result: 'failed' }]);
+  });
+
+  it('reports failed at the time limit only for an image draft still in the input, and unknown otherwise', () => {
+    const responses = pure([
+      poll({ media: 'image', value: imageDraft, afterCount: 3, afterLast: base.beforeLast, timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: imageDraft, afterCount: 3, afterLast: base.beforeLast, timedOut: true, watchDone: true }),
+      poll({ media: 'file', value: '', afterCount: 3, afterLast: base.beforeLast, timedOut: true, watchDone: true }),
+      poll({ media: 'image', value: null, afterCount: null, timedOut: true, watchDone: true }),
+      poll({ media: 'image', value: '', afterCount: 3, afterPrev: 'Fake older', afterLast: base.beforeLast, timedOut: true, watchDone: true }),
+    ]);
+    expect(responses).toEqual([
+      { ok: true, result: 'failed' }, { ok: true, result: 'unknown' }, { ok: true, result: 'unknown' }, { ok: true, result: 'unknown' },
+      { ok: true, result: 'unknown' },
+    ]);
+  });
+
+  it('rejects a missing or unknown media and missing flags', () => {
+    const responses = pure([
+      poll({ value: '', ...appended }),
+      poll({ media: 'video', value: '', ...appended }),
+      { ...base, media: 'file', value: '', ...appended, alertSeen: false, timedOut: false },
+    ]);
+    expect(responses).toEqual([
+      { ok: false, code: 'uia_argument_invalid', argument: 'media' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'media' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'watchDone' },
+    ]);
+  });
+});
+
 describe('request and response contract', () => {
   it('answers one JSON line per non-blank request and echoes the id', () => {
     const responses = pure([
@@ -394,6 +441,15 @@ describe('UIA commands: checks that answer before LINE is looked up', () => {
         JSON.stringify({ command: 'check_result', title: 'Fake Person A', text: 'hello' }),
         JSON.stringify({ command: 'check_result', title: 'Fake Person A', text: 'hello', beforeCount: 0, beforeLast: 5 }),
         JSON.stringify({ command: 'check_result', title: 'Fake Person A', text: 'hello', beforeCount: 0, timeoutMs: 60_000 }),
+        // T6.3：路徑、media 在碰 LINE 之前檢查；不存在的檔案回 uia_file_unreadable。
+        JSON.stringify({ command: 'paste_image', title: 'Fake Person A' }),
+        JSON.stringify({ command: 'paste_image', title: 'Fake Person A', path: 'fake.png' }),
+        JSON.stringify({ command: 'paste_image', title: 'Fake Person A', path: 'C:\\Fake\\..\\fake.png' }),
+        JSON.stringify({ command: 'send_file', title: 'Fake Person A', path: 'C:\\LineBridgeFakeMissing\\missing.pdf' }),
+        JSON.stringify({ command: 'send_file', title: 'Fake Person A', path: 'C:\\LineBridgeFakeMissing\\missing.pdf', dialogTimeoutMs: 60_000 }),
+        JSON.stringify({ command: 'send_enter', title: 'Fake Person A', media: 'file' }),
+        JSON.stringify({ command: 'check_result', title: 'Fake Person A', media: 'image' }),
+        JSON.stringify({ command: 'check_result', title: 'Fake Person A', media: 'file', beforeCount: 0, alertWatchMs: 60_000 }),
       ],
       ['--whitelist', REAL_WHITELIST],
     );
@@ -415,6 +471,14 @@ describe('UIA commands: checks that answer before LINE is looked up', () => {
       { ok: false, code: 'uia_argument_invalid', argument: 'beforeCount' },
       { ok: false, code: 'uia_argument_invalid', argument: 'beforeLast' },
       { ok: false, code: 'uia_argument_invalid', argument: 'timeoutMs' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'path' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'path' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'path' },
+      { ok: false, code: 'uia_file_unreadable' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'dialogTimeoutMs' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'media' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'beforeCount' },
+      { ok: false, code: 'uia_argument_invalid', argument: 'alertWatchMs' },
     ]);
   });
 

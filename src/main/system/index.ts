@@ -5,3 +5,6 @@ export { createSendQueue, defaultDelay, intervalMs, QUEUE_SEND_RESULTS, SEND_QUE
 export type { QueueItemState, QueueSendResult, SendQueue, SendQueueConfig, SendQueueDeps, SendQueueErrorCode } from './send-queue.js';
 export { approvalLogState, createSendLogger, nextIncreasing, SEND_LOG_ERROR_CODES } from './send-log.js';
 export type { SendLogErrorCode, SendLogger, SendLogStore, SendLogWriteResult } from './send-log.js';
+export { checkSendFile, decideSendFile, isLocalAbsolutePath, SEND_BLOCKED_EXTENSIONS, SEND_FILE_CHECK_ERROR_CODES, SEND_FILE_MAX_BYTES,
+  SEND_IMAGE_EXTENSIONS, SEND_IMAGE_MAX_BYTES } from './send-file-check.js';
+export type { SendFileCheckErrorCode, SendFileCheckResult } from './send-file-check.js';

@@ -7,8 +7,8 @@ import { PendingSendRepository } from '../../src/main/db/repositories/pending-se
 import { PermissionRepository } from '../../src/main/db/repositories/permissions.ts';
 import { SendLogRepository } from '../../src/main/db/repositories/send-log.ts';
 import { SettingsRepository } from '../../src/main/db/repositories/settings.ts';
-import { createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher, sendText,
-  type SendTextPorts } from '../../src/main/mcp/index.ts';
+import { createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher, sendMedia, sendText,
+  type SendMediaPorts, type SendTextPorts } from '../../src/main/mcp/index.ts';
 import { createApprovalBroker, createPermissionGuard, createSendRecheck, type PermissionStore } from '../../src/main/permissions/index.ts';
 import { approvalLogState, createSendLogger, createSendQueue, SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
 import { FAKE_MCP_CONFIG, rpcToolsCall } from '../fixtures/mcp.ts';
@@ -45,8 +45,50 @@ const fakePorts: SendTextPorts = {
   },
 };
 
+/** 假的檔案（T6.3）：路徑決定檔案檢查與各元件的結果。 */
+const FAKE_FILES: Record<string, { check: { ok: true; media: 'image' | 'file' } | { ok: false; code: string };
+  outcome?: 'sent' | 'paste_failed' | 'enter_lost' | 'dialog_refused' | 'dialog_stuck' | 'alert' | 'unknown' }> = {
+  'C:\\Fake\\sent.png': { check: { ok: true, media: 'image' }, outcome: 'sent' },
+  'C:\\Fake\\sent.pdf': { check: { ok: true, media: 'file' }, outcome: 'sent' },
+  'C:\\Fake\\paste failed.png': { check: { ok: true, media: 'image' }, outcome: 'paste_failed' },
+  'C:\\Fake\\enter lost.png': { check: { ok: true, media: 'image' }, outcome: 'enter_lost' },
+  'C:\\Fake\\dialog refused.pdf': { check: { ok: true, media: 'file' }, outcome: 'dialog_refused' },
+  'C:\\Fake\\dialog stuck.pdf': { check: { ok: true, media: 'file' }, outcome: 'dialog_stuck' },
+  'C:\\Fake\\alert.pdf': { check: { ok: true, media: 'file' }, outcome: 'alert' },
+  'C:\\Fake\\unknown.png': { check: { ok: true, media: 'image' }, outcome: 'unknown' },
+  'C:\\Fake\\blocked.exe': { check: { ok: false, code: 'send_file_blocked' } },
+  'C:\\Fake\\huge.zip': { check: { ok: false, code: 'send_file_too_large' } },
+};
+
+/** 假的圖片、檔案元件。pressImageEnter、checkMedia 不帶路徑：用這一項貼上或選檔時的路徑決定結果。 */
+function createFakeMediaPorts(): SendMediaPorts {
+  let current = '';
+  const outcome = () => FAKE_FILES[current]?.outcome;
+  return {
+    inspectFile: (path) => {
+      const check = FAKE_FILES[path]?.check ?? { ok: false, code: 'send_file_invalid' };
+      return check.ok ? { ...check, path } : check;
+    },
+    pasteImage: (_title, path) => {
+      current = path;
+      return Promise.resolve(outcome() === 'paste_failed' ? { ok: false, code: 'clipboard_paste_failed', cause: 'uia_paste_mismatch' } : { ok: true });
+    },
+    pressImageEnter: () => Promise.resolve(outcome() === 'enter_lost'
+      ? { ok: false, code: 'send_action_failed', cause: 'uia_client_timeout', mayHaveSent: true } : { ok: true, before: BEFORE }),
+    sendFile: (_title, path) => {
+      current = path;
+      if (outcome() === 'dialog_refused') {
+        return Promise.resolve({ ok: false, code: 'file_dialog_not_verified', cause: 'uia_file_dialog_button_mismatch', mayHaveSent: false });
+      }
+      if (outcome() === 'dialog_stuck') return Promise.resolve({ ok: false, code: 'file_dialog_stuck', cause: 'uia_file_dialog_stuck', mayHaveSent: true });
+      return Promise.resolve({ ok: true, before: BEFORE });
+    },
+    checkMedia: () => Promise.resolve({ ok: true, result: outcome() === 'alert' ? 'failed' : outcome() === 'unknown' ? 'unknown' : 'sent' }),
+  };
+}
+
 function items(...texts: string[]) {
-  return texts.map((text) => ({ type: 'text', text }));
+  return texts.map((text) => (text.startsWith('C:\\') ? { type: 'file', path: text } : { type: 'text', text }));
 }
 
 function args(texts: string[], target = FAKE_GROUP, title = TITLE) {
@@ -89,6 +131,7 @@ function setup(options: SetupOptions = {}) {
   const matchTitle = options.matchTitle ?? TITLE;
   const tool = createSendToTargetTool<FakeExpectation>({
     ...fakePorts,
+    ...createFakeMediaPorts(),
     expectations: (title) => (title === matchTitle ? { title } : null),
     findWindow: () => Promise.resolve(options.windowFailure
       ? { ok: false, ...options.windowFailure }
@@ -184,7 +227,10 @@ describe('send_to_target permission checks (T5.5 驗收)', () => {
       { ...args([]), items: [] },
       args(['Fake\nline']),
       args(['   ']),
-      { ...args(['Fake sent 1']), items: [{ type: 'file', path: 'C:\\fake.txt' }] },
+      { ...args(['Fake sent 1']), items: [{ type: 'image', path: 'C:\\Fake\\sent.png' }] },
+      { ...args(['Fake sent 1']), items: [{ type: 'file', path: 'C:\\Fake\\a\nb.pdf' }] },
+      { ...args(['Fake sent 1']), items: [{ type: 'file', path: '' }] },
+      { ...args(['Fake sent 1']), items: [{ type: 'file', text: 'C:\\Fake\\sent.pdf' }] },
       { ...args(['Fake sent 1']), extra: 1 },
       { ...args(['Fake sent 1']), title: '' },
     ]) {
@@ -362,6 +408,65 @@ describe('send_to_target at confirm (approval)', () => {
     ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'confirm');
     expect(await ctx.call(args(['Fake sent 1']))).toEqual(denied('send_log_write_failed:ERR_SQLITE_ERROR'));
     expect(ctx.logRows()).toEqual([]);
+  });
+});
+
+describe('send_to_target file items (T6.3)', () => {
+  it('sends an image and a file with text, and logs the given path as the text', async () => {
+    const ctx = setup();
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    const result = output(await ctx.call(args(['Fake sent 1', 'C:\\Fake\\sent.png', 'C:\\Fake\\sent.pdf'])));
+    expect(result).toMatchObject({ isError: false, structuredContent: { results: [
+      { index: 0, state: 'sent' }, { index: 1, state: 'sent' }, { index: 2, state: 'sent' },
+    ] } });
+    expect(ctx.logRows().slice(3)).toEqual([
+      ['Fake sent 1', 'sent', null], ['C:\\Fake\\sent.png', 'sent', null], ['C:\\Fake\\sent.pdf', 'sent', null],
+    ]);
+  });
+
+  it('fails a file that does not pass the file check without touching LINE, and skips the rest', async () => {
+    const cases: [string, string][] = [['C:\\Fake\\blocked.exe', 'send_file_blocked'], ['C:\\Fake\\huge.zip', 'send_file_too_large'],
+      ['C:\\Fake\\missing.pdf', 'send_file_invalid']];
+    for (const [path, code] of cases) {
+      const ctx = setup({ windowFailure: { code: 'chat_window_not_found' } });
+      ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+      expect(output(await ctx.call(args([path, 'Fake sent 1']))).structuredContent).toEqual({ error: { code: 'send_incomplete', results: [
+        { index: 0, state: 'failed', code }, { index: 1, state: 'skipped', code: 'send_queue_skipped' },
+      ] } });
+      expect(ctx.logRows().slice(2)).toEqual([[path, 'failed', code], ['Fake sent 1', 'skipped', 'send_queue_skipped']]);
+    }
+  });
+
+  it('logs a file item as denied with its path when the chat is read', async () => {
+    const ctx = setup();
+    expect(await ctx.call(args(['C:\\Fake\\sent.pdf']))).toEqual(denied('permission_read_only'));
+    expect(ctx.logRows()).toEqual([['C:\\Fake\\sent.pdf', 'denied', 'permission_read_only']]);
+  });
+
+  it('reports a file the dialog may have sent as unknown and never resends it', async () => {
+    const ctx = setup();
+    ctx.permissions.setLevel(FAKE_GROUP.chatType, FAKE_GROUP.chatId, 'auto');
+    expect(output(await ctx.call(args(['C:\\Fake\\dialog stuck.pdf', 'C:\\Fake\\sent.pdf']))).structuredContent).toEqual({ error: {
+      code: 'send_incomplete', results: [
+        { index: 0, state: 'unknown', code: 'file_dialog_stuck', cause: 'uia_file_dialog_stuck' },
+        { index: 1, state: 'skipped', code: 'send_queue_skipped' },
+      ] } });
+  });
+});
+
+describe('sendMedia (image: paste → enter → result; file: dialog → result)', () => {
+  it('maps each component result to the item state', async () => {
+    const cases: Array<[string, 'image' | 'file', unknown]> = [
+      ['C:\\Fake\\sent.png', 'image', { state: 'sent' }],
+      ['C:\\Fake\\sent.pdf', 'file', { state: 'sent' }],
+      ['C:\\Fake\\paste failed.png', 'image', { state: 'failed', code: 'clipboard_paste_failed', cause: 'uia_paste_mismatch' }],
+      ['C:\\Fake\\enter lost.png', 'image', { state: 'unknown', code: 'send_action_failed', cause: 'uia_client_timeout' }],
+      ['C:\\Fake\\dialog refused.pdf', 'file', { state: 'failed', code: 'file_dialog_not_verified', cause: 'uia_file_dialog_button_mismatch' }],
+      ['C:\\Fake\\dialog stuck.pdf', 'file', { state: 'unknown', code: 'file_dialog_stuck', cause: 'uia_file_dialog_stuck' }],
+      ['C:\\Fake\\alert.pdf', 'file', { state: 'failed', code: 'send_result_failed' }],
+      ['C:\\Fake\\unknown.png', 'image', { state: 'unknown', code: 'send_result_unknown' }],
+    ];
+    for (const [path, media, expected] of cases) expect(await sendMedia(createFakeMediaPorts(), TITLE, media, path, signal)).toEqual(expected);
   });
 });
 

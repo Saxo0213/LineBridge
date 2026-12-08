@@ -1,4 +1,4 @@
-// send_to_target（F4〈工具〉〈送出規則〉、F3〈送出流程〉〈元件拆分〉；T5.5 只接受 text）。LineBridge 改寫（F4 表格「改寫」）。
+// send_to_target（F4〈工具〉〈送出規則〉、F3〈送出流程〉〈元件拆分〉；T5.5 text，T6.3 加 file：圖片走剪貼簿、其他走選檔視窗）。LineBridge 改寫（F4 表格「改寫」）。
 // 這個檔案是 dispatcher 為送出組合的系統流程（F4〈系統元件〉「一次送出的組合」），所有元件都由 src/main/index.ts 注入介面：
 //   參數檢查（precheck，在權限判斷與核准之前）→（dispatcher：速率限制、權限判斷、confirm 時核准）→ 每一項寫 send_log queued →
 //   送出佇列 → 每一項：權限再確認 → 找聊天室窗 → 狀態檢查 → 發送工具（文字輸入 → 送出動作 → 結果檢查）→ 寫 send_log 結果。
@@ -20,7 +20,8 @@ import { McpDomainError, type McpTool } from '../contracts.js';
  *   權限判斷之前檢查（400，INVALID_INPUT）；等待核准期間才變成不符時，工具回傳這個代碼，每一項記 failed。
  * - `send_incomplete`：有項目不是 sent（回傳每一項的狀態與代碼）。
  * - 紀錄元件的 `send_log_write_failed` 原樣回傳：queued 寫不進去時一項都不送；結果寫不進去時附上每一項的實際結果。
- * 每一項的代碼：下層元件的代碼（permission_*、chat_window_*、state_check_*、send_action_*、result_check_*），或
+ * 每一項的代碼：下層元件的代碼（permission_*、send_file_*（檔案檢查）、chat_window_*、state_check_*、send_action_*、clipboard_*、
+ * file_dialog_*、result_check_*），或
  * `send_queue_skipped`（前一項不是 sent，或連線中斷）、`send_result_failed`、`send_result_unknown`（結果檢查的判斷）、
  * `send_same_name_single_item`（有同名聊天室時一次只送一項：前面那一項已經送出，這一項沒有送，要再呼叫一次）。
  */
@@ -36,17 +37,34 @@ const MAX_TEXT_CHARS = 10_000;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
+/** 檔案路徑的長度上限（LINEJS McpSendItemSchema 的 file.path、LineUia MaxPathChars）。 */
+const MAX_PATH_CHARS = 1024;
+
 const TextItemSchema = z.object({
   type: z.literal('text'),
   text: z.string().min(1).max(MAX_TEXT_CHARS).refine((value) => value.trim().length > 0 && !CONTROL_CHARS.test(value)),
+}).strict();
+
+// T6.3：本機檔案（圖片也走 file，F4〈工具〉）。形狀照搬 LINEJS McpSendItemSchema；本機絕對路徑、檔案存在、大小、副檔名在佇列送出
+// 那一項之前檢查（F3〈已決定〉），不通過的那一項 failed。這裡只擋形狀（含控制字元）。
+const FileItemSchema = z.object({
+  type: z.literal('file'),
+  path: z.string().min(1).max(MAX_PATH_CHARS).refine((value) => value.trim().length > 0 && !CONTROL_CHARS.test(value)),
 }).strict();
 
 const SendToTargetInputSchema = z.object({
   title: z.string().min(1).max(1000).refine((value) => value.trim().length > 0),
   chatType: ChatTypeSchema,
   chatId: z.string().min(1).max(200),
-  items: z.array(TextItemSchema).min(1).max(SEND_MAX_ITEMS),
+  items: z.array(z.discriminatedUnion('type', [TextItemSchema, FileItemSchema])).min(1).max(SEND_MAX_ITEMS),
 }).strict();
+
+export type SendItem = z.infer<typeof TextItemSchema> | z.infer<typeof FileItemSchema>;
+
+/** send_log.text：文字項目是文字本身，檔案項目是 agent 給的路徑（F2 send_log 沒有種類欄位）。 */
+export function logTextOf(item: SendItem): string {
+  return item.type === 'text' ? item.text : item.path;
+}
 
 export type SendToTargetInput = z.infer<typeof SendToTargetInputSchema>;
 
@@ -62,7 +80,7 @@ export function parseSendToTargetArgs(args: Record<string, unknown>): ParsedSend
 export const SEND_TO_TARGET_DEFINITION = {
   name: 'send_to_target',
   description:
-    'Sends text messages from the official LINE app on this computer to one chat, as the user. Give `title` (the exact chat name, `conversationTitle` from `list_targets`), and that row\'s `chatType` and `chatId`, and 1 to 10 `items` of `{ "type": "text", "text": "..." }` (one line each, no line breaks). The app checks the chat permission first: `read` chats are refused, `confirm` chats wait until the user approves on the LineBridge dashboard (up to 600 seconds), `auto` chats send at once. Items go out in order with a 1 to 5 second gap; the app opens the chat itself (as `find_chat_window` does) before each item. Each result is `sent`, `failed`, `unknown` or `skipped`; after a `failed` or `unknown` item the rest are `skipped`. When other chats have the same name, only one item goes out per call: the rest are `skipped` with code `send_same_name_single_item`; call again for them. Never resend an `unknown` item without asking the user: it may have gone out. LINE comes to the front while this runs.',
+    'Sends text messages, images and files from the official LINE app on this computer to one chat, as the user. Give `title` (the exact chat name, `conversationTitle` from `list_targets`), and that row\'s `chatType` and `chatId`, and 1 to 10 `items`: `{ "type": "text", "text": "..." }` (one line each, no line breaks) or `{ "type": "file", "path": "C:\\\\full\\\\path\\\\name.ext" }` (a local absolute path; .jpg, .jpeg, .png and .gif go as images up to 20 MB, other files up to 100 MB; program files such as .exe, .bat, .js are refused). A file item that fails these checks is `failed` with code `send_file_invalid`, `send_file_too_large` or `send_file_blocked`. The app checks the chat permission first: `read` chats are refused, `confirm` chats wait until the user approves on the LineBridge dashboard (up to 600 seconds), `auto` chats send at once. Items go out in order with a 1 to 5 second gap; the app opens the chat itself (as `find_chat_window` does) before each item. Each result is `sent`, `failed`, `unknown` or `skipped`; after a `failed` or `unknown` item the rest are `skipped`. When other chats have the same name, only one item goes out per call: the rest are `skipped` with code `send_same_name_single_item`; call again for them. Never resend an `unknown` item without asking the user: it may have gone out. LINE comes to the front while this runs.',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -73,8 +91,17 @@ export const SEND_TO_TARGET_DEFINITION = {
       items: {
         type: 'array', minItems: 1, maxItems: SEND_MAX_ITEMS,
         items: {
-          type: 'object', additionalProperties: false, required: ['type', 'text'],
-          properties: { type: { type: 'string', enum: ['text'] }, text: { type: 'string', minLength: 1, maxLength: MAX_TEXT_CHARS } },
+          oneOf: [
+            {
+              type: 'object', additionalProperties: false, required: ['type', 'text'],
+              properties: { type: { type: 'string', const: 'text' }, text: { type: 'string', minLength: 1, maxLength: MAX_TEXT_CHARS } },
+            },
+            {
+              type: 'object', additionalProperties: false, required: ['type', 'path'],
+              properties: { type: { type: 'string', const: 'file' },
+                path: { type: 'string', minLength: 1, maxLength: MAX_PATH_CHARS, description: 'Local absolute path of the file or image.' } },
+            },
+          ],
         },
       },
     },
@@ -90,6 +117,19 @@ export interface SendTextPorts {
   pressEnter(title: string, text: string, signal: AbortSignal):
     Promise<{ ok: true; before: { count: number; last: string | null } } | (Failure & { mayHaveSent: boolean })>;
   checkResult(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal):
+    Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
+}
+
+type Before = { count: number; last: string | null };
+
+/** T6.3 送圖片、送檔案的元件介面（uia clipboard、file-dialog、send-action、result-check 與 system send-file-check 同形）。 */
+export interface SendMediaPorts {
+  /** 送出那一項之前的檔案檢查（不碰 LINE）：圖片或一般檔案，以及要交給 LineUia 的完整路徑。 */
+  inspectFile(path: string): { ok: true; media: 'image' | 'file'; path: string } | Failure;
+  pasteImage(title: string, path: string, signal: AbortSignal): Promise<{ ok: true } | Failure>;
+  pressImageEnter(title: string, signal: AbortSignal): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
+  sendFile(title: string, path: string, signal: AbortSignal): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
+  checkMedia(title: string, media: 'image' | 'file', before: Before, signal: AbortSignal):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
 }
 
@@ -115,7 +155,31 @@ export async function sendText(ports: SendTextPorts, title: string, text: string
   return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
 }
 
-export type SendLogState = 'queued' | 'sent' | 'failed' | 'unknown' | 'skipped' | 'denied' | 'rejected' | 'expired';
+/**
+ * T6.3 發送工具的圖片、檔案版本（F3〈送檔案〉）。假設聊天室已經開啟、狀態檢查已通過、檔案已檢查過。
+ * - 圖片：貼上（剪貼簿）→ 送出 Enter → 結果檢查。貼上失敗是 failed（貼上不會送出）。
+ * - 檔案：選檔視窗按「開啟」（LINE 立刻送出）→ 結果檢查。按下前就失敗是 failed，可能已送出（mayHaveSent）是 unknown。
+ */
+export async function sendMedia(ports: SendMediaPorts, title: string, media: 'image' | 'file', path: string, signal: AbortSignal): Promise<ItemResult> {
+  let before: Before;
+  if (media === 'image') {
+    const pasted = await ports.pasteImage(title, path, signal);
+    if (!pasted.ok) return failureOf('failed', pasted);
+    const entered = await ports.pressImageEnter(title, signal);
+    if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
+    before = entered.before;
+  } else {
+    const opened = await ports.sendFile(title, path, signal);
+    if (!opened.ok) return failureOf(opened.mayHaveSent ? 'unknown' : 'failed', opened);
+    before = opened.before;
+  }
+  const checked = await ports.checkMedia(title, media, before, signal);
+  if (!checked.ok) return failureOf('unknown', checked);
+  if (checked.result === 'sent') return { state: 'sent' };
+  return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
+}
+
+export type SendLogState ='queued' | 'sent' | 'failed' | 'unknown' | 'skipped' | 'denied' | 'rejected' | 'expired';
 
 /** send_log.error：代碼，有下層代碼時接在後面（「代碼:下層代碼」），保留下層原因（ARCHITECTURE〈錯誤代碼〉，T5.5 第 1 輪審查 P2）。 */
 export function logError(code: string | undefined, cause?: string): string | null {
@@ -123,7 +187,7 @@ export function logError(code: string | undefined, cause?: string): string | nul
   return cause ? `${code}:${cause}` : code;
 }
 
-export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts {
+export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts, SendMediaPorts {
   /** 名稱 + 聊天室 → 找聊天室窗的預期內容；聊天室不在同名的 DB 聊天室裡（或 DB 無法使用）時回 null（同 find_chat_window）。 */
   expectations: (title: string, target: { chatType: string; chatId: string }) => Expectation | null;
   findWindow(title: string, signal: AbortSignal, expectation: Expectation): Promise<{ ok: true } & Record<string, unknown> | Failure>;
@@ -169,7 +233,7 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       if (!parsed.ok) return;
       const { chatType, chatId, items } = parsed.value;
       for (const item of items) {
-        deps.log.record({ chatType, chatId, text: item.text, requestedAt: deps.log.nextRequestedAt(), state: 'denied', error: code });
+        deps.log.record({ chatType, chatId, text: logTextOf(item), requestedAt: deps.log.nextRequestedAt(), state: 'denied', error: code });
       }
     },
     call: async (args, signal, context) => {
@@ -178,7 +242,7 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       const { title, chatType, chatId, items } = parsed.value;
       const target = { chatType, chatId };
       const approved = context?.approved === true;
-      const entries = items.map((item) => ({ text: item.text, requestedAt: deps.log.nextRequestedAt() }));
+      const entries = items.map((item) => ({ item, text: logTextOf(item), requestedAt: deps.log.nextRequestedAt() }));
       // 第一個寫入失敗（紀錄元件的代碼與下層代碼，T5.5 第 2 輪審查 P2）。
       let logFailure: LogFailure | null = null;
       const record = (entry: { text: string; requestedAt: number }, state: SendLogState, error: string | null = null): boolean => {
@@ -225,7 +289,7 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
         const current = deps.expectations(title, target);
         const result: ItemResult = current === null
           ? { state: 'failed', code: 'send_target_mismatch' }
-          : await sendOne(deps, title, target, entry.text, current, approved, itemSignal);
+          : await sendOne(deps, title, target, entry.item, current, approved, itemSignal);
         details[index] = result;
         if (result.sameName) { sameName.after = index; stop.abort(); }
         return result.state;
@@ -286,7 +350,7 @@ export function createSendApprovalGate(deps: SendApprovalDeps): {
       let logFailure: LogFailure | null = null;
       if (logged) {
         items.forEach((item, index) => {
-          const failure = logFailureOf(deps.log.record({ chatType, chatId, text: item.text,
+          const failure = logFailureOf(deps.log.record({ chatType, chatId, text: logTextOf(item),
             requestedAt: requestedAt[index] ?? deps.log.nextRequestedAt(), state: logged.state, error: logError(logged.error, cause) }));
           if (failure && !logFailure) logFailure = failure;
         });
@@ -299,16 +363,27 @@ export function createSendApprovalGate(deps: SendApprovalDeps): {
   };
 }
 
-/** 一項：權限再確認 → 找聊天室窗 → 狀態檢查 → 發送工具。前三步失敗都是 failed（還沒有碰輸入框）。 */
+/**
+ * 一項：權限再確認 →（檔案）檔案檢查 → 找聊天室窗 → 狀態檢查 → 發送工具。發送工具之前失敗都是 failed（還沒有碰輸入框）。
+ * 檔案檢查不通過不碰 LINE（F3〈已決定〉T6.3）。
+ */
 async function sendOne<Expectation>(deps: SendToTargetDeps<Expectation>, title: string, target: { chatType: string; chatId: string },
-  text: string, expectation: Expectation, approved: boolean, signal: AbortSignal): Promise<ItemResult> {
+  item: SendItem, expectation: Expectation, approved: boolean, signal: AbortSignal): Promise<ItemResult> {
   const denied = deps.recheck(target, approved);
   if (denied !== null) return { state: 'failed', code: denied };
+  let file: { media: 'image' | 'file'; path: string } | null = null;
+  if (item.type === 'file') {
+    const inspected = deps.inspectFile(item.path);
+    if (!inspected.ok) return failureOf('failed', inspected);
+    file = { media: inspected.media, path: inspected.path };
+  }
   const opened = await deps.findWindow(title, signal, expectation);
   if (!opened.ok) return failureOf('failed', opened);
   // 找聊天室窗用訊息內容確認過＝有同名聊天室（LINE 清單上有多個候選，或 DB 有其他同名聊天室）。
   const sameName = opened.contentVerified === true;
   const state = await deps.checkState(title, signal);
   if (!state.ok) return { ...failureOf('failed', state), sameName };
-  return { ...(await sendText(deps, title, text, signal)), sameName };
+  const result = item.type === 'text' ? await sendText(deps, title, item.text, signal)
+    : file ? await sendMedia(deps, title, file.media, file.path, signal) : { state: 'failed' as const, code: 'send_file_invalid' };
+  return { ...result, sameName };
 }

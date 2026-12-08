@@ -45,6 +45,8 @@ export type PressEnterResult =
 export interface SendAction {
   fillText(title: string, text: string, signal: AbortSignal): Promise<FillTextResult>;
   pressEnter(title: string, text: string, signal: AbortSignal): Promise<PressEnterResult>;
+  /** T6.3：同 pressEnter，但輸入框要是圖片草稿（clipboard.ts 貼上的圖片；LineUia send_enter media:"image"）。 */
+  pressImageEnter(title: string, signal: AbortSignal): Promise<PressEnterResult>;
 }
 
 /** uia-client 自己的失敗中，LineUia 程序可能已經送出 Enter 的那些（程序已啟動，但沒有拿到它的回應）。 */
@@ -78,6 +80,22 @@ function windowOf(response: UiaResponse): 'main' | 'separate' | null {
 }
 
 export function createSendAction(client: UiaClient, config: SendActionConfig): SendAction {
+  const enter = async (params: Record<string, unknown>, signal: AbortSignal): Promise<PressEnterResult> => {
+    const response = await client.request('send_enter', params, signal);
+    const lineVersion = versionOf(response);
+    const version = lineVersion ? { lineVersion } : {};
+    if (!response.ok) {
+      return { ok: false, code: pressEnterCode(response.code), cause: uiaCauseOf(response), mayHaveSent: enterMayHaveSent(response.code), ...version };
+    }
+    const window = windowOf(response);
+    const count = response.beforeCount;
+    const last = response.beforeLast;
+    if (!window || typeof count !== 'number' || !Number.isInteger(count) || count < 0 || (last !== null && typeof last !== 'string')) {
+      // LineUia 回了成功：Enter 已經送出，只是回應不完整。
+      return { ok: false, code: 'send_action_bad_response', mayHaveSent: true, ...version };
+    }
+    return { ok: true, window, before: { count, last }, lineVersion: lineVersion ?? null };
+  };
   return {
     async fillText(title, text, signal) {
       const response = await client.request('set_text', { title, text, timeoutMs: config.fillTimeoutMs, pollMs: config.fillPollMs }, signal);
@@ -92,21 +110,7 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
       return { ok: true, window, lineVersion: lineVersion ?? null };
     },
 
-    async pressEnter(title, text, signal) {
-      const response = await client.request('send_enter', { title, text }, signal);
-      const lineVersion = versionOf(response);
-      const version = lineVersion ? { lineVersion } : {};
-      if (!response.ok) {
-        return { ok: false, code: pressEnterCode(response.code), cause: uiaCauseOf(response), mayHaveSent: enterMayHaveSent(response.code), ...version };
-      }
-      const window = windowOf(response);
-      const count = response.beforeCount;
-      const last = response.beforeLast;
-      if (!window || typeof count !== 'number' || !Number.isInteger(count) || count < 0 || (last !== null && typeof last !== 'string')) {
-        // LineUia 回了成功：Enter 已經送出，只是回應不完整。
-        return { ok: false, code: 'send_action_bad_response', mayHaveSent: true, ...version };
-      }
-      return { ok: true, window, before: { count, last }, lineVersion: lineVersion ?? null };
-    },
+    pressEnter: (title, text, signal) => enter({ title, text }, signal),
+    pressImageEnter: (title, signal) => enter({ title, media: 'image' }, signal),
   };
 }

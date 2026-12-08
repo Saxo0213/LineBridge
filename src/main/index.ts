@@ -15,10 +15,11 @@ import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnap
 import { homedir } from 'node:os';
 import { createFindChatWindowTool, createReadTools, createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher,
   McpHttpServer, McpLocalClients, resolveStdioBridgePath, type McpApprovalGate, type McpTool } from './mcp/index.js';
-import { approvalLogState, createSendLogger, createSendQueue, SlidingWindowRateLimiter, type SendLogger } from './system/index.js';
+import { approvalLogState, checkSendFile, createSendLogger, createSendQueue, SlidingWindowRateLimiter, type SendLogger } from './system/index.js';
 import { createApprovalBroker, createPermissionGuard, createSendRecheck, isVisible, targetFromArguments, type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
-import { collectPlainTexts, createChatWindowFinder, createResultChecker, createSendAction, createStateChecker, createUiaClient,
+import { collectPlainTexts, createChatWindowFinder, createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
+  createStateChecker, createUiaClient,
   previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
@@ -109,6 +110,14 @@ const SEND_CONFIG = {
   approvalTimeoutMs: 600_000,
   sendAction: { fillTimeoutMs: 1_500, fillPollMs: 100 },
   resultCheck: { timeoutMs: 5_000, pollMs: 250, settleMs: 1_500 },
+  /**
+   * T6.3 圖片、檔案。超過上限的檔案約 7–10 秒才跳提示視窗（T6.2），所以檔案要觀察 12 秒沒有提示才算 sent；
+   * 這些指令比文字久，用另一個逾時較長的 LineUia 呼叫（逾時會結束程序，剪貼簿就來不及還原）。
+   */
+  mediaRequestTimeoutMs: 40_000,
+  imagePaste: { timeoutMs: 3_000, pollMs: 100 },
+  fileDialog: { dialogTimeoutMs: 5_000, pollMs: 50 },
+  mediaResultCheck: { timeoutMs: 15_000, pollMs: 250, settleMs: 1_500, imageAlertWatchMs: 3_000, fileAlertWatchMs: 12_000 },
 } as const;
 
 /** T5.4 核准元件；儀表板（T4.5）的核准、拒絕卡片呼叫它的 approve、reject。DB 開啟失敗時為 null。 */
@@ -475,10 +484,18 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     log,
   });
 
+  const mediaClient = createUiaClient({
+    exePath: join(binDir, UIA_CONFIG.exeName),
+    whitelistPath: join(binDir, UIA_CONFIG.whitelistName),
+    timeoutMs: SEND_CONFIG.mediaRequestTimeoutMs,
+  });
   const finder = createChatWindowFinder(sendClient, UIA_CONFIG.chatWindow);
   const stateChecker = createStateChecker(sendClient);
   const sendAction = createSendAction(sendClient, SEND_CONFIG.sendAction);
-  const resultChecker = createResultChecker(sendClient, SEND_CONFIG.resultCheck);
+  const mediaResultChecker = createResultChecker(mediaClient, SEND_CONFIG.resultCheck, SEND_CONFIG.mediaResultCheck);
+  const resultChecker = createResultChecker(sendClient, SEND_CONFIG.resultCheck, SEND_CONFIG.mediaResultCheck);
+  const imagePaster = createImagePaster(mediaClient, SEND_CONFIG.imagePaste);
+  const fileSender = createFileDialogSender(mediaClient, SEND_CONFIG.fileDialog);
   const tool = createSendToTargetTool<ChatContentExpectation>({
     expectations,
     findWindow: (title, signal, expectation) => finder.find(title, signal, expectation),
@@ -486,6 +503,11 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     fillText: (title, text, signal) => sendAction.fillText(title, text, signal),
     pressEnter: (title, text, signal) => sendAction.pressEnter(title, text, signal),
     checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
+    inspectFile: (path) => checkSendFile(path),
+    pasteImage: (title, path, signal) => imagePaster.pasteImage(title, path, signal),
+    pressImageEnter: (title, signal) => sendAction.pressImageEnter(title, signal),
+    sendFile: (title, path, signal) => fileSender.sendFile(title, path, signal),
+    checkMedia: (title, media, before, signal) => mediaResultChecker.checkMedia(title, media, before, signal),
     recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG),
     queue: createSendQueue(SEND_CONFIG.queue),
     log,

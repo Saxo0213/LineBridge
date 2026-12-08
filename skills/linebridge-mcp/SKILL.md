@@ -1,6 +1,6 @@
 ---
 name: linebridge-mcp
-description: Use the LineBridge MCP tools to read the local archive of the user's official Windows LINE (chats, messages, attachments), to open a chat window, and to send text through the official LINE app. Use when the user asks about chat content, asks for a summary, looks for a file, asks for the messages of a time period, or asks you to send a message in LINE.
+description: Use the LineBridge MCP tools to read the local archive of the user's official Windows LINE (chats, messages, attachments), to open a chat window, and to send text, images and files through the official LINE app. Use when the user asks about chat content, asks for a summary, looks for a file, asks for the messages of a time period, or asks you to send a message, an image or a file in LINE.
 ---
 
 # LineBridge MCP
@@ -28,7 +28,7 @@ The description of each tool gives its purpose, fields, defaults and usage. This
 | Which chats had messages in a time period | `list_active_chats` |
 | An attachment (image, file) of a message | `read_message_attachment` with the `attachmentId` from a message result. Open the returned local path |
 | Open a chat in the official LINE app | `find_chat_window` with the chat name |
-| Send text | `send_to_target` with the chat's `title`, `chatType` and `chatId` from `list_targets`, and `items` (each item is `{"type":"text","text":"..."}`). It opens the chat itself: you do not need `find_chat_window` first. Sending files is not available yet |
+| Send text, an image or a file | `send_to_target` with the chat's `title`, `chatType` and `chatId` from `list_targets`, and `items` (`{"type":"text","text":"..."}` or `{"type":"file","path":"C:\\full\\path\\name.ext"}`). It opens the chat itself: you do not need `find_chat_window` first |
 
 - Read tools return paged results. When the result has `nextCursor` and you need more: call the same tool again with that cursor.
 - A recalled or deleted message keeps its original text and has `recalled: true`. The flag does not tell who removed the message: the sender can recall it, or the official LINE app can remove it (for example, an admin removed a member). Say that the message was removed. Say who removed it only when nearby event messages show it.
@@ -36,6 +36,8 @@ The description of each tool gives its purpose, fields, defaults and usage. This
 - When `read_message_attachment` returns error `-32003` with `data.code: "SCOPE_DENIED"` and message `read_attachment_unavailable`: the `attachmentId` does not exist, or it belongs to a chat that you cannot use. The two cases give the same error. Tell the user that the attachment is not available. Do not try other ids.
 - Send at most 10 items in one `send_to_target` call. When an item fails or is `unknown`, the next items are `skipped`. Do not send `unknown` items again without the user's approval: the message can already be in LINE.
 - When an item is `skipped` with code `send_same_name_single_item`: other chats have the same name, so one call sends one item only. The earlier item went out. Call `send_to_target` again with the remaining items.
+- A `file` item needs a local absolute path of a file that exists. `.jpg`, `.jpeg`, `.png` and `.gif` go as images (up to 20 MB); other files go as files (up to 100 MB). Program files (for example `.exe`, `.bat`, `.js`, `.lnk`) are refused. A file that fails these checks is `failed` with code `send_file_invalid`, `send_file_too_large` or `send_file_blocked`: tell the user the reason. Do not rename or convert the file to get around the check.
+- When a file item is `failed` and has no `send_file_*` code: LINE refused it or a check stopped it before it was sent. Give the user the code. When it is `unknown`: the file can already be in LINE. Do not send it again without the user's approval.
 - When `send_to_target` returns error `-32602` with message `send_target_mismatch`: the `title` is not the name of that chat. Get the title and the ids again from `list_targets`.
 
 ## 3. More than one target

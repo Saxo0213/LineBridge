@@ -75,6 +75,7 @@ $uiaArguments = @(
   "/reference:$(Join-Path $wpfRoot 'UIAutomationClient.dll')",
   "/reference:$(Join-Path $wpfRoot 'UIAutomationTypes.dll')",
   "/reference:$(Join-Path $wpfRoot 'WindowsBase.dll')",
+  "/reference:$(Join-Path $frameworkRoot 'System.Drawing.dll')",
   (Join-Path $uiaRoot 'LineUia.cs')
 )
 & $compiler @uiaArguments

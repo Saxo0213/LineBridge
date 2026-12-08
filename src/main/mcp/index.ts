@@ -10,8 +10,9 @@ export type { McpApprovalGate, McpDispatchResult, McpDispatcherConfig, McpDispat
   McpToolCallDecision, McpToolCallGuard, McpToolRegistry } from './dispatcher.js';
 // T5.5 send_to_target（F4〈工具〉〈送出規則〉）。
 export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, SEND_ITEM_CODES, SEND_MAX_ITEMS, SEND_TO_TARGET_DEFINITION,
-  SEND_TO_TARGET_ERROR_CODES, logError, sendText } from './tools/index.js';
-export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendLogState, SendTextPorts, SendToTargetDeps, SendToTargetInput } from './tools/index.js';
+  SEND_TO_TARGET_ERROR_CODES, logError, logTextOf, sendMedia, sendText } from './tools/index.js';
+export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendItem, SendLogState, SendMediaPorts, SendTextPorts, SendToTargetDeps,
+  SendToTargetInput } from './tools/index.js';
 // T3.3 讀取工具（F4〈工具〉）。
 export { createListActiveChatsTool, createListTargetsTool, createQueryTargetMessagesByTimeTool, createQueryTargetMessagesTool,
   createReadMessageAttachmentTool, createReadTools, READ_TOOL_ERROR_CODES } from './tools/index.js';

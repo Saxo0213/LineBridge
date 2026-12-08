@@ -34,14 +34,47 @@ export type ResultCheckResult =
 export interface ResultChecker {
   /** `before` 是送出動作回傳的送鍵前訊息清單。 */
   check(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal): Promise<ResultCheckResult>;
+  /**
+   * T6.3：圖片、檔案的結果檢查（LineUia check_result media）。sent＝輸入框是空的、訊息清單在最後新增一項，而且觀察滿
+   * alertWatchMs 都沒有 LINE 提示視窗；出現提示視窗（超過上限、格式不支援）就關閉，回 failed（`alert`）。
+   * 圖片：時限到了草稿還在就清空，清單沒變才是 failed。其他都是 unknown。
+   */
+  checkMedia(title: string, media: 'image' | 'file', before: { count: number; last: string | null }, signal: AbortSignal):
+    Promise<MediaResultCheckResult>;
 }
+
+export interface MediaResultCheckConfig {
+  /** 輪詢上限（毫秒；LineUia 的範圍 500～30000，實際上限至少 alertWatchMs + 2 × pollMs）。 */
+  timeoutMs: number;
+  pollMs: number;
+  settleMs: number;
+  /** 要觀察多久沒有提示視窗才算 sent（毫秒；LineUia 的範圍 0～20000）。超過上限的檔案約 7–10 秒才跳提示（T6.2）。 */
+  imageAlertWatchMs: number;
+  fileAlertWatchMs: number;
+}
+
+export type MediaResultCheckResult =
+  | { ok: true; result: SendResult; cleared: boolean; /** 看過並關閉了 LINE 提示視窗。 */ alert: boolean; lineVersion: string | null }
+  | { ok: false; code: ResultCheckErrorCode; cause?: string; lineVersion?: string };
 
 function isSendResult(value: unknown): value is SendResult {
   return typeof value === 'string' && (SEND_RESULTS as readonly string[]).includes(value);
 }
 
-export function createResultChecker(client: UiaClient, config: ResultCheckConfig): ResultChecker {
+export function createResultChecker(client: UiaClient, config: ResultCheckConfig, media: MediaResultCheckConfig): ResultChecker {
   return {
+    async checkMedia(title, kind, before, signal) {
+      const response = await client.request('check_result', { title, media: kind, beforeCount: before.count, beforeLast: before.last,
+        timeoutMs: media.timeoutMs, pollMs: media.pollMs, settleMs: media.settleMs,
+        alertWatchMs: kind === 'image' ? media.imageAlertWatchMs : media.fileAlertWatchMs }, signal);
+      const lineVersion = typeof response.version === 'string' ? response.version : undefined;
+      const version = lineVersion ? { lineVersion } : {};
+      if (!response.ok) return { ok: false, code: 'result_check_failed', cause: uiaCauseOf(response), ...version };
+      if (!isSendResult(response.result) || typeof response.cleared !== 'boolean' || typeof response.alert !== 'boolean') {
+        return { ok: false, code: 'result_check_bad_response', ...version };
+      }
+      return { ok: true, result: response.result, cleared: response.cleared, alert: response.alert, lineVersion: lineVersion ?? null };
+    },
     async check(title, text, before, signal) {
       const response = await client.request('check_result', { title, text, beforeCount: before.count, beforeLast: before.last,
         timeoutMs: config.timeoutMs, pollMs: config.pollMs, settleMs: config.settleMs }, signal);
