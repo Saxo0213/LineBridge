@@ -170,3 +170,20 @@ export const FAKE_ZIP_TAIL_CASES: readonly [string, Uint8Array, unknown][] = [
   ['a comment length past the end', (() => { const t = fakeZipTail(new Uint8Array(0)); new DataView(t.buffer).setUint16(30, 5, true); return t; })(),
     { ok: false, code: 'package_zip_invalid' }],
 ];
+
+/** 中央目錄解析結果（假項目名稱）。 */
+const FAKE_DIRECTORY = ['LineBridge.exe', 'resources/app.asar'];
+const FAKE_OTHER_DIRECTORY = ['LineBridge.exe'];
+/**
+ * selectZipDirectory：輸入是各候選（與各讀法）解析成功的目錄，依解析順序。
+ * 假 EOCD 在真的前面（中央目錄項目的註解）或後面（zip 註解）時都解析成空目錄。
+ */
+export const FAKE_DIRECTORY_SELECTION_CASES: readonly [string, string[][], unknown][] = [
+  ['one directory', [FAKE_DIRECTORY], { ok: true, value: FAKE_DIRECTORY }],
+  ['a fake empty directory before the real one', [[], FAKE_DIRECTORY], { ok: true, value: FAKE_DIRECTORY }],
+  ['a fake empty directory after the real one', [FAKE_DIRECTORY, []], { ok: true, value: FAKE_DIRECTORY }],
+  ['the same directory read twice (ZIP64 and plain)', [FAKE_DIRECTORY, FAKE_DIRECTORY], { ok: true, value: FAKE_DIRECTORY }],
+  ['only empty directories', [[], []], { ok: true, value: [] }],
+  ['two different directories', [FAKE_DIRECTORY, FAKE_OTHER_DIRECTORY], { ok: false, code: 'package_zip_invalid' }],
+  ['nothing parsed', [], { ok: false, code: 'package_zip_invalid' }],
+];

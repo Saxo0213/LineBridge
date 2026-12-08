@@ -1,9 +1,11 @@
 // T8.5 發佈包內容規則：給定 zip 與 app.asar 的檔案清單（假清單），斷言檢查結果；給定假 asar 檔頭與 zip 檔尾，斷言解析結果。
 import { describe, expect, it } from 'vitest';
-import { asarHeaderSize, checkPackage, endOfCentralDirectoryCandidates, listAsarHeader } from '../../scripts/package-rules.ts';
+import {
+  asarHeaderSize, checkPackage, endOfCentralDirectoryCandidates, listAsarHeader, selectZipDirectory,
+} from '../../scripts/package-rules.ts';
 import {
   BACKSLASH_ZIP_ENTRIES, BAD_ASAR_HEADERS, EXPECTED_ASAR_FILES, EXPECTED_ASAR_HEADER_SIZE, EXPECTED_ASAR_INVALID, EXPECTED_FORBIDDEN_RESULT,
-  EXPECTED_GOOD_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_MISSING_RESULT, EXPECTED_UNEXPECTED_RESULT, FAKE_ASAR_TREE, FAKE_ZIP_TAIL_CASES,
+  EXPECTED_GOOD_RESULT, EXPECTED_INVALID_RESULT, EXPECTED_MISSING_RESULT, EXPECTED_UNEXPECTED_RESULT, FAKE_ASAR_TREE, FAKE_DIRECTORY_SELECTION_CASES, FAKE_ZIP_TAIL_CASES,
   FORBIDDEN_ASAR_EXTRA, FORBIDDEN_ZIP_EXTRA, GOOD_ASAR_ENTRIES, GOOD_ZIP_ENTRIES, INVALID_ASAR_EXTRA, INVALID_ZIP_EXTRA, MISSING_ASAR_ENTRIES,
   MISSING_ZIP_ENTRIES, UNEXPECTED_ASAR_EXTRA, UNEXPECTED_ZIP_EXTRA, fakeAsarHeader,
 } from '../fixtures/package.ts';
@@ -61,5 +63,11 @@ describe('app.asar header', () => {
 describe('zip end of central directory candidates', () => {
   it.each(FAKE_ZIP_TAIL_CASES)('lists them with %s', (_name, tail, expected) => {
     expect(outcome(() => endOfCentralDirectoryCandidates(tail))).toEqual(expected);
+  });
+});
+
+describe('zip central directory selection', () => {
+  it.each(FAKE_DIRECTORY_SELECTION_CASES)('selects with %s', (_name, parsed, expected) => {
+    expect(outcome(() => selectZipDirectory(parsed))).toEqual(expected);
   });
 });

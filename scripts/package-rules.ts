@@ -142,8 +142,8 @@ export function listAsarHeader(head: Uint8Array): string[] {
 /**
  * zip 檔尾裡所有可能的 End of Central Directory（EOCD）位置，由前到後（在 tail 中的位置）。
  * 候選：簽章 `PK\x05\x06`、「固定 22 bytes ＋ 註解長度」剛好到檔尾、只有一個磁碟（兩個磁碟編號都是 0，本磁碟項目數＝總項目數）。
- * 註解裡可以放一份看起來完整的假 EOCD，所以這裡不選；呼叫端由前到後逐一完整解析中央目錄，取第一個解析成功的
- * （真的 EOCD 一定在註解之前，假的只能在註解裡、位置比較後面）。一個都沒有時拋出 `package_zip_invalid`。
+ * 註解裡可以放一份看起來完整的假 EOCD，所以這裡不選；呼叫端逐一完整解析中央目錄，再用 selectZipDirectory 選。
+ * 一個都沒有時拋出 `package_zip_invalid`。
  */
 export function endOfCentralDirectoryCandidates(tail: Uint8Array): number[] {
   const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
@@ -157,6 +157,23 @@ export function endOfCentralDirectoryCandidates(tail: Uint8Array): number[] {
   }
   if (found.length === 0) throw new Error('package_zip_invalid');
   return found;
+}
+
+/**
+ * 從所有解析成功的中央目錄（每個 EOCD 候選；有 ZIP64 locator 時另有 ZIP64 讀法）選出一份。
+ * 假 EOCD 可以藏在 zip 註解裡（在真的後面），也可以藏在中央目錄最後一個項目的註解裡（在真的前面），
+ * 靠位置分不出真假。規則：有項目的目錄全部相同就用它；沒有任何有項目的目錄時用第一份（空目錄）；
+ * 有項目的目錄彼此不同時分不出哪份是真的，拋出 `package_zip_invalid`（不會誤判 PASS）。一份都沒有時也拋出。
+ */
+export function selectZipDirectory<T>(parsed: readonly (readonly T[])[]): readonly T[] {
+  const first = parsed[0];
+  if (first === undefined) throw new Error('package_zip_invalid');
+  const nonEmpty = parsed.filter((directory) => directory.length > 0);
+  const chosen = nonEmpty[0];
+  if (chosen === undefined) return first;
+  const key = JSON.stringify(chosen);
+  if (nonEmpty.some((directory) => JSON.stringify(directory) !== key)) throw new Error('package_zip_invalid');
+  return chosen;
 }
 
 /** asar 檔頭需要讀的長度：offset 4 的 uint32 LE 是檔頭 pickle 的大小，加上前 8 bytes。 */
