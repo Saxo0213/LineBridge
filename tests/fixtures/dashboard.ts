@@ -63,6 +63,37 @@ export const FAKE_SEND_LOG_ENTRIES: DashboardSendLogEntry[] = [
     requestedAt: new Date(1_765_000_000_000).toISOString(), state: 'queued', error: null },
 ];
 
+/** T4.3：送出紀錄只取最新幾筆（輸入筆數、預期的 id）。 */
+export const FAKE_SEND_LOG_LIMIT_CASE = { limit: 2, ids: [4, 3] } as const;
+
+/** T4.3：全域停送開關的權限設定（送出前再確認用）。 */
+export const FAKE_SEND_STOP_LEVELS = [
+  { chatType: 'group', chatId: FAKE_GROUP_CHAT, level: 'auto' },
+  { chatType: 'direct', chatId: FAKE_DIRECT_CHAT, level: 'confirm' },
+] as const;
+
+/** 送出前再確認的一筆：目標、是否已核准、預期代碼（null＝可以送出）。 */
+export type FakeRecheckCase = [{ chatType: string; chatId: string }, boolean, string | null];
+
+/** T4.3：停送開關的初始值與送出前再確認的結果。 */
+export const FAKE_SEND_STOP_INITIAL: { result: DashboardIpcResult<boolean>; rechecks: FakeRecheckCase[] } = {
+  result: { ok: true, value: false },
+  rechecks: [[{ chatType: 'group', chatId: FAKE_GROUP_CHAT }, false, null]],
+};
+
+/** T4.3：依序切換停送開關：輸入、回傳結果、之後送出前再確認的結果。 */
+export const FAKE_SEND_STOP_STEPS: { input: { stopped: boolean }; result: DashboardIpcResult<boolean>; rechecks: FakeRecheckCase[] }[] = [
+  { input: { stopped: true }, result: { ok: true, value: true }, rechecks: [
+    [{ chatType: 'group', chatId: FAKE_GROUP_CHAT }, false, 'permission_send_stopped'],
+    [{ chatType: 'direct', chatId: FAKE_DIRECT_CHAT }, true, 'permission_send_stopped'],
+  ] },
+  { input: { stopped: false }, result: { ok: true, value: false }, rechecks: [[{ chatType: 'group', chatId: FAKE_GROUP_CHAT }, false, null]] },
+];
+
+/** T4.3：DB 寫入失敗的錯誤，與對應的 IPC 結果。 */
+export const FAKE_STORE_WRITE_ERROR = Object.assign(new Error('fake'), { code: 'ERR_SQLITE_ERROR' });
+export const FAKE_STORE_WRITE_FAILED: DashboardIpcResult<boolean> = { ok: false, code: 'dashboard_write_failed', cause: 'ERR_SQLITE_ERROR' };
+
 /** T4.3：不影響同步狀態的事件。 */
 export const FAKE_NON_SYNC_EVENT: DashboardEvent = { type: 'sendLogAppended', id: 1, state: 'sent' };
 
@@ -71,6 +102,7 @@ export const FAKE_INVALID_SEND_STOPPED_INPUTS: unknown[] = [{ stopped: 'yes' }, 
 
 /** T4.5：不是陣列的 items。 */
 export const FAKE_PENDING_ITEMS_NOT_A_LIST: unknown = 'not a list';
+export const FAKE_PENDING_ITEMS_NOT_A_LIST_VIEW = [{ kind: 'unknown' }];
 
 /** T4.3：匯入進度 → 百分比（M4 里程碑審查 P3：假資料集中在 fixtures）。 */
 export const FAKE_PROGRESS_PERCENT_CASES: [DashboardSyncProgress, number | null][] = [
@@ -89,6 +121,19 @@ export const FAKE_PENDING_IDS = ['00000000-0000-4000-8000-00000000000a', '000000
 /** T4.5：固定的現在時刻與等待上限（F5：600 秒）。 */
 export const FAKE_PENDING_NOW = 1_765_000_000_000;
 export const FAKE_PENDING_TIMEOUT_MS = 600_000;
+
+/** T4.5：核准第一筆、拒絕第二筆之後，等待中的呼叫拿到的結果與 pending_sends 的資料列。 */
+export const FAKE_PENDING_DECIDED = {
+  outcomes: [{ outcome: 'approved', id: FAKE_PENDING_IDS[0] }, { outcome: 'rejected', id: FAKE_PENDING_IDS[1], code: 'approval_rejected' }],
+  rows: [{ state: 'approved', decidedAt: FAKE_PENDING_NOW }, { state: 'rejected', decidedAt: FAKE_PENDING_NOW }],
+  decisions: ['approve', 'reject'],
+} as const;
+
+/** T4.5：IPC 的成功與固定錯誤結果。 */
+export const FAKE_DECIDE_OK: DashboardIpcResult<null> = { ok: true, value: null };
+export const FAKE_DECIDE_NOT_FOUND: DashboardIpcResult<null> = { ok: false, code: 'dashboard_pending_not_found', cause: 'approval_not_pending' };
+export const FAKE_DECIDE_INVALID: DashboardIpcResult<null> = { ok: false, code: 'dashboard_invalid_input', cause: null };
+export const FAKE_DECIDE_UNAVAILABLE: DashboardIpcResult<null> = { ok: false, code: 'dashboard_unavailable', cause: null };
 
 /** T4.5：核准元件的回傳結果 → dashboard IPC 的結果（下層代碼保留在 cause，M4 里程碑審查 P2）。 */
 export const FAKE_DECIDE_RESULT_CASES: [ApprovalDecideResult, DashboardIpcResult<null>][] = [
