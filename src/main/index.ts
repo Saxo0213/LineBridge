@@ -176,11 +176,12 @@ function openAppDatabase(): DatabaseSync | null {
 }
 
 /**
- * log 只記代碼（ARCHITECTURE〈錯誤代碼〉）：`code` 或 `code:phase:detail` 形式才保留，其他（自由文字）換成 fallback。
+ * log 只記代碼（ARCHITECTURE〈錯誤代碼〉）：`code` 或 `code:phase:detail` 形式（大小寫英數與底線）才保留，其他（自由文字）換成 fallback。
  * 代碼清單：sync_import_failed（匯入失敗，但下層沒有給代碼）。
  */
 function syncLogCode<T extends string | null>(message: string | null | undefined, fallback: T): string | T {
-  return message && /^[a-z][a-z0-9_]{0,63}(:[a-z][a-z0-9_]{0,63}){0,3}$/.test(message) ? message : fallback;
+  // 小寫的元件代碼（external_monitor_*）與大寫的結果代碼（EXTERNAL_IMPORT_UNAVAILABLE）都保留；有空白或標點的自由文字不保留。
+  return message && /^[A-Za-z][A-Za-z0-9_]{0,63}(:[A-Za-z][A-Za-z0-9_]{0,63}){0,3}$/.test(message) ? message : fallback;
 }
 
 /**
