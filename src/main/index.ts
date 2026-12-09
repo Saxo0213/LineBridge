@@ -640,6 +640,8 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   const resultChecker = createResultChecker(sendClient, SEND_CONFIG.resultCheck, SEND_CONFIG.mediaResultCheck);
   const imagePaster = createImagePaster(mediaClient, SEND_CONFIG.imagePaste);
   const fileSender = createFileDialogSender(mediaClient, SEND_CONFIG.fileDialog);
+  // 送出佇列一次只送一項，所以用一個變數記住這一項的輸入方式，給 restoreForeground 的 log 用。
+  let lastInputMode: 'background' | 'foreground' | null = null;
   const tool = createSendToTargetTool<ChatContentExpectation>({
     expectations,
     findWindow: (title, signal, expectation) => finder.find(title, signal, expectation),
@@ -648,6 +650,7 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       const filled = await sendAction.fillText(title, text, signal);
       // 只記輸入方式（background／foreground），不記內容。
       if (filled.ok) logger.info('send', 'input_mode', { mode: filled.inputMode });
+      lastInputMode = filled.ok ? filled.inputMode : null;
       return filled;
     },
     pressEnter: (title, text, signal, inputTick) => sendAction.pressEnter(title, text, signal, inputTick),
@@ -655,7 +658,10 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     restoreForeground: async (prev, signal) => {
       // 只記代碼（決定、是否還原、方法），不記視窗。
       const restored = await sendAction.restoreForeground(prev, signal);
-      logger.info('send', 'foreground', { decision: restored.decision, restored: restored.restored, method: restored.method });
+      // 0.1.19：背景輸入時 LINE 本來就沒有被拉到前景，skip_user_moved 會被誤讀成「使用者在送出途中切走」（對聊實測），改記 not_needed。
+      const decision = lastInputMode === 'background' && restored.decision === 'skip_user_moved' ? 'not_needed' : restored.decision;
+      lastInputMode = null;
+      logger.info('send', 'foreground', { decision, restored: restored.restored, method: restored.method });
     },
     checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
     inspectFile: (path) => checkSendFile(path),
