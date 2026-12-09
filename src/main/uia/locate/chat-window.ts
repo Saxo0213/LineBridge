@@ -188,8 +188,10 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
         const read = await client.request('read_messages', { title, count: config.verifyItemCount }, signal);
         const names = read.ok && Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
         if (read.ok && names && (read.window === 'main' || read.window === 'separate') && verifyMessages(names, expectation, config.format)) {
-          return { ok: true, title, window: read.window, alreadyOpen: true, titleMatch: null, chatKind: null, contentVerified: true,
-            lineVersion: versionOf(read) ?? null };
+          // contentVerified 的意義是「同名聊天室要靠內容分辨」（呼叫者據此只送一則，send_same_name_single_item）。
+          // 捷徑一律比對內容，但只有 DB 有其他同名聊天室時才算同名（0.1.12 誤設成 true，每批只送得出一則；測試電腦實測）。
+          return { ok: true, title, window: read.window, alreadyOpen: true, titleMatch: null, chatKind: null,
+            contentVerified: expectation.others.length > 0, lineVersion: versionOf(read) ?? null };
         }
       }
       const found = await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);

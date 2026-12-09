@@ -124,7 +124,16 @@ const closedUntilOpened = (open: (params: Record<string, unknown>) => UiaRespons
     read_messages: (): UiaResponse => (opened ? messages(names) : { ok: false, code: 'uia_chat_not_open', version: MEASURED_VERSION }),
   };
 };
-/** 已經開著、內容相符：只讀訊息清單，不呼叫 find_chat、open_chat（表裡沒有它們，呼叫就會失敗）。 */
+/** 已經開著、內容相符、DB 沒有其他同名聊天室：contentVerified false（不算同名，同一批可以送多則）。 */
+export const CONTENT_ALREADY_OPEN_FAST_SINGLE_CASE: ContentFinderCase = {
+  table: { read_messages: messages([FAKE_DATE_LABEL, `${WINDOW_NAME}, fake hello, 上午 7:26`]) },
+  expectation: { ...WINDOW_EXPECTATION, others: [] },
+  expected: {
+    ok: true, title: WINDOW_NAME, window: 'main', alreadyOpen: true, titleMatch: null, chatKind: null, contentVerified: false,
+    lineVersion: MEASURED_VERSION,
+  },
+};
+/** 已經開著、內容相符：只讀訊息清單，不呼叫 find_chat、open_chat（表裡沒有它們，呼叫就會失敗）。DB 有同名 → contentVerified true。 */
 export const CONTENT_ALREADY_OPEN_FAST_CASE: ContentFinderCase = {
   table: { read_messages: messages([FAKE_DATE_LABEL, `${WINDOW_NAME}, fake hello, 上午 7:26`]) },
   expectation: WINDOW_EXPECTATION,

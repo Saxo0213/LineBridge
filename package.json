@@ -1,6 +1,6 @@
 {
   "name": "linebridge",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "private": true,
   "description": "MCP server bridging AI agents to the official LINE desktop client on Windows x64.",
   "type": "module",

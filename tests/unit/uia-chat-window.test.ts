@@ -19,6 +19,7 @@ import {
   CHECK_VERSION_COMMAND,
   CONTENT_NAME_UNCERTAIN_CASE,
   CONTENT_ALREADY_OPEN_FAST_CASE,
+  CONTENT_ALREADY_OPEN_FAST_SINGLE_CASE,
   CONTENT_CHAT_TYPE_CASE,
   CONTENT_OPEN_CASE,
   CONTENT_PREEXISTING_CASES,
@@ -136,6 +137,7 @@ describe('createChatWindowFinder with message content (F3 同名聊天室)', () 
 
   it('uses an already-open chat whose messages match without touching the chat list (0.1.12)', async () => {
     expect(await findWithContent(CONTENT_ALREADY_OPEN_FAST_CASE)).toEqual(CONTENT_ALREADY_OPEN_FAST_CASE.expected);
+    expect(await findWithContent(CONTENT_ALREADY_OPEN_FAST_SINGLE_CASE)).toEqual(CONTENT_ALREADY_OPEN_FAST_SINGLE_CASE.expected);
   });
 
   it('passes the target chat type to find_chat and open_chat (T9.2)', async () => {
