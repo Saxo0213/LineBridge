@@ -2,11 +2,13 @@
 # Runs against the running app on 127.0.0.1. Every send probe must be rejected before LINE is touched:
 # the target is the given test chat (title + chatId) or a chat that does not exist, so nothing is ever sent.
 # Output: one line per probe with PASS/FAIL, the HTTP status and the error code. Message text is never printed.
-# Usage: powershell -File scripts\security-probe.ps1 -Title <test chat title> -ChatId <its chatId> [-Port 38571]
+# Agent probes (F) never show a registration card; stream probes (G) never open a call.
+# Usage: powershell -File scripts\security-probe.ps1 -Title <test chat title> -ChatId <its chatId> [-Port 38571] [-StreamPort 38572]
 param(
   [Parameter(Mandatory = $true)][string]$Title,
   [Parameter(Mandatory = $true)][string]$ChatId,
-  [int]$Port = 38571
+  [int]$Port = 38571,
+  [int]$StreamPort = 38572
 )
 $ErrorActionPreference = 'Stop'
 $url = "http://127.0.0.1:$Port/mcp"
@@ -89,6 +91,58 @@ $r = Invoke-Rpc $list
 $pass = $closed -eq 32 -and $r.code -eq '200'
 if (-not $pass) { $script:failed++ }
 '{0} [E1 32 idle sockets] closed={1}/32 then http={2} (expect 32 and 200)' -f ($(if ($pass) { 'PASS' } else { 'FAIL' })), $closed, $r.code
+
+# F. Agent token and registration (F9). No card is shown: every request_agent_registration probe fails input checks first.
+function Get-CallState([string]$auth) {
+  $extra = if ($auth -ne '') { @('-H', "Authorization: $auth") } else { @() }
+  $r = Invoke-Rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_call_state","arguments":{}}}' $extra
+  if ($r.text -match '\\?"agent\\?":\{\\?"status\\?":\\?"([a-z_]+)') { return @{ code = $r.code; status = $Matches[1] } }
+  return @{ code = $r.code; status = '' }
+}
+foreach ($p in @(@('F1 no token', '', 'none'), @('F2 forged lbt token', ('Bearer lbt_a1_' + ('A' * 43)), 'invalid'),
+    @('F3 Basic auth', 'Basic Zm9vOmJhcg==', 'invalid'), @('F4 8000-char token', ('Bearer ' + ('x' * 8000)), 'invalid'),
+    @('F5 token of folder a9999', ('Bearer lbt_a9999_' + ('B' * 43)), 'invalid'))) {
+  $s = Get-CallState $p[1]
+  $pass = $s.code -eq '200' -and $s.status -eq $p[2]
+  if (-not $pass) { $script:failed++ }
+  '{0} [{1}] http={2} agent={3} (expect 200 {4})' -f ($(if ($pass) { 'PASS' } else { 'FAIL' })), $p[0], $s.code, $s.status, $p[2]
+}
+function Get-Register([string]$argsJson) { return '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"request_agent_registration","arguments":' + $argsJson + '}}' }
+Test-Probe 'F6 register blank name' '400' 'agent_invalid_input' (Get-Register '{"name":"   "}')
+Test-Probe 'F7 register control char' '400' 'agent_invalid_input' (Get-Register '{"name":"bot\u0007"}')
+Test-Probe 'F8 register extra field' '400' 'agent_invalid_input' (Get-Register '{"name":"bot","accountFolder":"a1"}')
+Test-Probe 'F9 register 101 chars' '400' 'agent_invalid_input' (Get-Register ('{"name":"' + ('x' * 101) + '"}'))
+
+# G. Call stream WebSocket (F9): browsers and wrong hosts are refused; a socket without a valid hello is closed.
+$streamUrl = "http://127.0.0.1:$StreamPort/call-stream"
+$upgrade = @('-H', 'Connection: Upgrade', '-H', 'Upgrade: websocket', '-H', 'Sec-WebSocket-Version: 13', '-H', 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==')
+foreach ($p in @(@('G1 Origin header', @('-H', 'Origin: http://evil.example')), @('G2 Host rebinding', @('-H', "Host: evil.example:$StreamPort")),
+    @('G3 Origin null', @('-H', 'Origin: null')))) {
+  $code = & curl.exe @(@('-s', '-m', '5', '-o', 'NUL', '-w', '%{http_code}') + $upgrade + $p[1] + @($streamUrl))
+  $pass = "$code" -eq '401'
+  if (-not $pass) { $script:failed++ }
+  '{0} [{1}] http={2} (expect 401)' -f ($(if ($pass) { 'PASS' } else { 'FAIL' })), $p[0], $code
+}
+function Test-StreamClose([string]$name, [string]$hello, [string]$expectReason) {
+  $ws = New-Object System.Net.WebSockets.ClientWebSocket
+  $reason = ''
+  try {
+    $ws.ConnectAsync([Uri]"ws://127.0.0.1:$StreamPort/call-stream", [Threading.CancellationToken]::None).Wait(5000) | Out-Null
+    if ($hello -ne '') {
+      $bytes = $utf8.GetBytes($hello)
+      $ws.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, [Threading.CancellationToken]::None).Wait(5000) | Out-Null
+    }
+    $buf = [ArraySegment[byte]]::new((New-Object byte[] 1024))
+    $task = $ws.ReceiveAsync($buf, [Threading.CancellationToken]::None)
+    if ($task.Wait(6000) -and $task.Result.MessageType -eq 'Close') { $reason = "$([int]$ws.CloseStatus) $($ws.CloseStatusDescription)" }
+  } catch { $reason = 'error' } finally { $ws.Dispose() }
+  $pass = $reason -eq $expectReason
+  if (-not $pass) { $script:failed++ }
+  '{0} [{1}] close={2} (expect {3})' -f ($(if ($pass) { 'PASS' } else { 'FAIL' })), $name, $reason, $expectReason
+}
+Test-StreamClose 'G4 no hello in 3 s' '' '1008 hello_timeout'
+Test-StreamClose 'G5 forged stream token' '{"type":"hello","token":"forged-token-0000"}' '1008 stream_token_invalid'
+Test-StreamClose 'G6 hello not JSON' 'hello' '1008 stream_hello_invalid'
 
 Remove-Item -Recurse -Force $work
 "failed: $script:failed"
