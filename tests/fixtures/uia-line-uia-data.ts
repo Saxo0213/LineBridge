@@ -487,11 +487,11 @@ export const ARGUMENT_CHECK_CASE: ContractCase = {
     { command: 'send_enter', title: NAME, media: 'file' },
     { command: 'check_result', title: NAME, media: 'image' },
     { command: 'check_result', title: NAME, media: 'file', beforeCount: 0, alertWatchMs: 60_000 },
-    // 0.1.44：open_chat_by_message 的 query 只收一行、前後沒有空白、最多 100 字。
+    // 0.1.44：open_chat_by_message 的 query 只收一行、前後沒有空白、最多 20 字（搜尋框上限）。
     { command: 'open_chat_by_message', title: NAME },
     { command: 'open_chat_by_message', title: NAME, query: 'fake a\nb' },
     { command: 'open_chat_by_message', title: NAME, query: ' fake' },
-    { command: 'open_chat_by_message', title: NAME, query: 'x'.repeat(101) },
+    { command: 'open_chat_by_message', title: NAME, query: 'x'.repeat(21) },
   ],
   expected: [
     invalidArg('title'),

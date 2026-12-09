@@ -190,9 +190,19 @@ export function decideByContent(candidates: ReadonlyArray<{ index: number; itemN
   return { action: 'open', index: only.index };
 }
 
-/** 搜尋字串的最少、最多字數（code point）。 */
+/** 搜尋字串的最少字數（code point）與最多長度（UTF-16；LINE 聊天清單搜尋框最多收 20 字，多的被截掉，0.1.44 測試電腦實測）。 */
 export const MESSAGE_QUERY_MIN_CHARS = 4;
-export const MESSAGE_QUERY_MAX_CHARS = 40;
+export const MESSAGE_QUERY_MAX_LENGTH = 20;
+
+/** 前幾個 code point，總長度（UTF-16）不超過 max；不切開 surrogate pair。 */
+function leadingChars(chars: readonly string[], max: number): string {
+  let out = '';
+  for (const char of chars) {
+    if (out.length + char.length > max) break;
+    out += char;
+  }
+  return out;
+}
 
 function searchText(text: string): string {
   return text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
@@ -200,7 +210,7 @@ function searchText(text: string): string {
 
 /**
  * 0.1.44：用訊息搜尋開同名聊天室的搜尋字串：目標最新的純文字訊息中，第一則（新到舊）空白正規化後至少 MESSAGE_QUERY_MIN_CHARS 字、
- * 取前 MESSAGE_QUERY_MAX_CHARS 字，而且不在任何其他同名聊天室的預覽或最新純文字訊息裡出現。沒有可用的回 null。
+ * 取前 MESSAGE_QUERY_MAX_LENGTH 長度，而且不在任何其他同名聊天室的預覽或最新純文字訊息裡出現。沒有可用的回 null。
  */
 export function messageSearchQuery(expectation: Pick<ChatContentExpectation, 'recent' | 'others'>): string | null {
   const otherTexts = expectation.others.flatMap((other) => [
@@ -209,7 +219,7 @@ export function messageSearchQuery(expectation: Pick<ChatContentExpectation, 're
   for (const message of expectation.recent) {
     const chars = Array.from(searchText(message.text));
     if (chars.length < MESSAGE_QUERY_MIN_CHARS) continue;
-    const query = chars.slice(0, MESSAGE_QUERY_MAX_CHARS).join('').trim();
+    const query = leadingChars(chars, MESSAGE_QUERY_MAX_LENGTH).trim();
     if (!otherTexts.some((text) => text.includes(query))) return query;
   }
   return null;

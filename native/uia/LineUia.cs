@@ -156,7 +156,7 @@ internal static partial class LineUia {
   const int MaxMessageCount = 200;
   const int MaxTextChars = 10000;  // LINE 一則文字訊息的上限
   const int MaxPathChars = 1024;   // T6.3：檔案路徑長度上限
-  const int MaxSearchQueryChars = 100;  // 0.1.44：open_chat_by_message 的 query（逐字背景打進搜尋框）
+  const int MaxSearchQueryChars = 20;  // open_chat_by_message 的 query：LINE 聊天清單搜尋框最多收 20 字（0.1.44 測試電腦實測）
   const long MaxImageBytes = 20L * 1024 * 1024;  // T6.3：圖片上限（同 LINEJS SEND_IMAGE_MAX_BYTES；呼叫者已先檢查，這裡再擋一次）
   const int FocusWaitMs = 500;   // SetFocus 後等「全部」拿到鍵盤焦點的上限
   const int FocusPollMs = 25;
