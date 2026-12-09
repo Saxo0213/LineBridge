@@ -332,7 +332,14 @@ function applyLocale(locale: Locale): void {
 }
 
 function showWindow(): void {
-  if (!mainWindow) return;
+  // 0.1.24（測試電腦實測）：結束流程中（視窗已關閉、還在等同步與附件停止）再開一次程式，second-instance 會呼叫這裡；
+  // 視窗已銷毀時呼叫 isMinimized 會拋 TypeError 讓主程序崩潰。結束中就不處理；不是結束中而視窗不見了就重建。
+  if (quitting) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (!app.isReady()) return;
+    mainWindow = createWindow(currentLocale);
+    return;
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -881,6 +888,9 @@ async function startMcpServer(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     event.preventDefault();
+    // 0.1.24：記錄結束花了多久（系統匣「結束」後程序要等同步、附件收集停止，最多約 30 秒），診斷「按了結束沒反應」用。
+    const quitStartedAt = Date.now();
+    logger.info('app', 'quitting');
     // T3.1：先停止 MCP（不再收新的 request、中止進行中的 request），DB 關閉前等它結束。
     const mcpStopped = (mcpServer?.shutdown() ?? Promise.resolve()).catch(() => undefined);
     // M2 里程碑審查：中止啟動中的工作（建立 importer、讀取帳號）並等它結束，再停止已建立的匯入或監控。
@@ -897,6 +907,7 @@ async function startMcpServer(): Promise<void> {
       officialSync = null;
       database?.close();
       database = null;
+      logger.info('app', 'quit ready', { elapsedMs: Date.now() - quitStartedAt });
       app.quit();
     });
   });
