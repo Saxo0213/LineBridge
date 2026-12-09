@@ -50,7 +50,8 @@ internal static partial class LineUia {
       }
     }
     if (!WaitValue(t, text, timeoutMs, pollMs)) {
-      throw new UiaFailure("uia_text_mismatch").With("cleared", ClearOwn(t, window, text)).With("mode", mode);
+      bool cleared = window == IntPtr.Zero ? ClearAfterSetValue(t, text, idleBaseline) : ClearOwn(t, window, text);
+      throw new UiaFailure("uia_text_mismatch").With("cleared", cleared).With("mode", mode);
     }
     if (idleBaseline.HasValue) AbortIfInput(t, window, text, idleBaseline.Value);
     Dictionary<string, object> r = Ok();
@@ -139,6 +140,20 @@ internal static partial class LineUia {
 
   // 背景清掉自己填的字（Backspace 是否生效要測試電腦確認；不生效時回 cleared=false，字留在輸入框、不送出）：輸入框內容要是 text 的前綴，才送一個 Backspace，等內容變短，重複到清空。
   // 內容不是 text 的前綴（使用者打了字）就停手，不動別人的字。window 是 Zero（前景模式）時改用 ClearOwnText（SetValue）。
+  // 0.1.18：LINE 輸入框把 SetValue 的文字當 Qt rich text 解析（測試電腦實測：<b>x</b>→x、&amp;→&、a < b > c→a c），
+  // Value 不會等於 text，ClearOwnText 的「完全相等」清不掉，殘字留在輸入框。寫入前輸入框是空的（draft 檢查），
+  // 寫入後使用者沒有任何輸入（GetLastInputInfo 等於基準），輸入框的內容只可能是 SetValue 寫進去的，用 SetValue("") 清掉。
+  static bool ClearAfterSetValue(InputTarget t, string text, uint? baseline) {
+    if (ClearOwnText(t, text)) return true;
+    if (!baseline.HasValue || DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) == "abort") return false;
+    try {
+      t.Value.SetValue("");
+      return InputValue(t).Length == 0;
+    } catch (Exception) {
+      return false;
+    }
+  }
+
   static bool ClearOwn(InputTarget t, IntPtr window, string text) {
     return window == IntPtr.Zero ? ClearOwnText(t, text) : ClearOwnTextBackground(t, window, text);
   }
