@@ -115,16 +115,27 @@ internal static partial class LineUia {
     } catch (Exception) {
       return false;
     }
-    if (r.IsEmpty || r.Width < 4 || r.Height < 4 || Double.IsInfinity(r.X) || Double.IsInfinity(r.Y)) return false;
-    var p = new POINT { X = (int)(r.X + r.Width / 2), Y = (int)(r.Y + r.Height / 2) };
+    if (r.IsEmpty || r.Width < 40 || r.Height < 12 || Double.IsInfinity(r.X) || Double.IsInfinity(r.Y)) return false;
+    // 0.1.15：點右下角，不點正中央。輸入框已有多行文字時（send_enter），點中央會把游標放到文字中間，
+    // 0.1.15 對聊實測 Enter 後輸入框剩下前半段加一個換行、沒有送出。點在最後一行右側之後，Qt 把游標放在文字結尾；
+    // 離右邊 BackgroundClickInsetX 避開捲軸。點完再送 End，確保游標在行尾。
+    var p = new POINT { X = (int)(r.Right - BackgroundClickInsetX), Y = (int)(r.Bottom - BackgroundClickInsetY) };
     if (!ScreenToClient(window, ref p) || p.X < 0 || p.Y < 0 || p.X > 0x7FFF || p.Y > 0x7FFF) return false;
     IntPtr lParam = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
     if (!PostMessageW(window, WmLButtonDown, (IntPtr)MkLButton, lParam)) return false;
     Thread.Sleep(BackgroundClickMs);
     PostMessageW(window, WmLButtonUp, IntPtr.Zero, lParam);
     Thread.Sleep(BackgroundSettleMs);
+    PostMessageW(window, WmKeyDown, (IntPtr)VkEnd, (IntPtr)EndDownLParam);
+    PostMessageW(window, WmKeyUp, (IntPtr)VkEnd, unchecked((IntPtr)EndUpLParam));
+    Thread.Sleep(BackgroundSettleMs);
     return true;
   }
+
+  const int BackgroundClickInsetX = 24, BackgroundClickInsetY = 6;
+  const int VkEnd = 0x23;
+  const int EndDownLParam = 0x014F0001;                    // extended key、scan code 0x4F
+  const int EndUpLParam = unchecked((int)0xC14F0001);
 
   // 背景清掉自己填的字（Backspace 是否生效要測試電腦確認；不生效時回 cleared=false，字留在輸入框、不送出）：輸入框內容要是 text 的前綴，才送一個 Backspace，等內容變短，重複到清空。
   // 內容不是 text 的前綴（使用者打了字）就停手，不動別人的字。window 是 Zero（前景模式）時改用 ClearOwnText（SetValue）。
