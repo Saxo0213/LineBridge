@@ -279,6 +279,10 @@ internal static partial class LineUia {
     if (BackgroundClickRow(item, mainWindow)) {
       openMode = "background";
     } else {
+      // 0.1.41：那一列不在可見範圍內或主視窗最小化時，先用搜尋框找同一列再背景點（搜尋結果跟著目前的篩選，
+      // 0.1.40 測試電腦實測；目標在這個篩選的清單裡，搜尋一定也找得到）。搜尋不到剛好一列才退回 Invoke。
+      Dictionary<string, object> searched = TryOpenBySearch(profile, scene, line, title, LiveName(item), timeoutMs, pollMs);
+      if (searched != null) return searched;
       openMode = "invoke";
       // Invoke 會把 LINE 拉到前景：使用者在別的程式打字也會被打斷，所以先等閒置。
       WaitIdle(GuardIdleMs, GuardIdleWaitMs);
@@ -520,6 +524,27 @@ internal static partial class LineUia {
       RequireOpenableCandidate(LiveName(item), title, itemName, profile, kind, items.Count);
       if (!BackgroundClickRow(item, window, true)) throw new UiaFailure("uia_search_click_failed");
       opened = WaitOpened(profile, line, title, index, "search", timeoutMs, pollMs);
+    } finally {
+      bool cleared = ClearSearch(profile, line, window, title, pollMs);
+      if (opened != null) opened["searchCleared"] = cleared;
+    }
+    return opened;
+  }
+
+  // open_chat 退回 Invoke 前：搜尋 title，聊天區裡 Name 和 itemName 完全相同的列剛好一個才背景點它。
+  // 搜尋不能用（沒有 chatSearch、搜尋框有字、搜尋失敗）或沒有剛好一列 → null（呼叫者照舊 Invoke）。點下去之後的失敗照常丟出。
+  static Dictionary<string, object> TryOpenBySearch(Profile profile, Scene scene, LineProcess line, string title, string itemName,
+      int timeoutMs, int pollMs) {
+    if (profile.ChatSearch == null) return null;
+    IntPtr window;
+    try { window = EnterSearch(profile, scene, line, title, pollMs); } catch (UiaFailure) { return null; }
+    Dictionary<string, object> opened = null;
+    try {
+      List<Node> rows;
+      try { rows = SearchChatRows(profile, line, pollMs); } catch (UiaFailure) { return null; }
+      List<Node> same = rows.FindAll(delegate (Node n) { return LiveName(n) == itemName; });
+      if (same.Count != 1 || !BackgroundClickRow(same[0], window, true)) return null;
+      opened = WaitOpened(profile, line, title, rows.IndexOf(same[0]), "search", timeoutMs, pollMs);
     } finally {
       bool cleared = ClearSearch(profile, line, window, title, pollMs);
       if (opened != null) opened["searchCleared"] = cleared;

@@ -35,7 +35,7 @@ internal static partial class LineUia {
         bool cleared = ClearOwnTextBackground(t, window, text);
         // 0.1.39：LINE 在前景、填字途中使用者打了字（0.1.38 測試電腦 A3）：回 uia_user_input，不重打。
         // 輸入框混著使用者的字時不會清（分不出哪些是自己的），cleared=false，字留給使用者處理；Value 不等於 text，不會送出。
-        if (idleBaseline.HasValue && CountsAsUserInput(LastInputTick() != idleBaseline.Value, InputCursor, CursorNow())) {
+        if (idleBaseline.HasValue && UserInputSince(idleBaseline.Value)) {
           throw new UiaFailure("uia_user_input").With("cleared", cleared).With("mode", mode);
         }
         if (!cleared || attempt >= BackgroundRetries || !BackgroundClick(t, window)) {
@@ -227,6 +227,7 @@ internal static partial class LineUia {
   // 背景點擊後讀不到 HasKeyboardFocus（不在前景），改以「重新定位後同一個輸入框、Value 等於 text」為準；Enter 之後由 check_result 確認。
   // 拿不到輸入框矩形時才退回 SetFocus（前景）。
   static Dictionary<string, object> SendEnter(Profile profile, Scene scene, LineProcess line, string title, string text, uint? inputTick) {
+    if (inputTick.HasValue) StartGapWatch(inputTick.Value);
     InputTarget t = LocateInput(profile, scene, title);
     if (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
     IntPtr window = TopWindowHandle(t, line);
@@ -634,6 +635,57 @@ internal static partial class LineUia {
     return baseline.Value.X == now.Value.X && baseline.Value.Y == now.Value.Y;
   }
 
+  // 0.1.41：輸入監看。每 WatchPollMs 取樣最後輸入 tick 與游標；tick 變了而游標沒動 → 使用者的按鍵或原地點擊。
+  // 只比對基準點和目前點時，來回移動的滑鼠兩點常常重合，被當成使用者輸入（0.1.40 測試電腦 A2：±15 px 來回移動回 uia_user_input）。
+  const int WatchPollMs = 5;
+  const int GapWatchMs = 300;
+
+  sealed class InputWatch {
+    volatile bool userInput;
+    public bool UserInput { get { return userInput; } }
+
+    public static InputWatch Start() {
+      var w = new InputWatch();
+      var thread = new Thread(w.Run);
+      thread.IsBackground = true;
+      thread.Start();
+      return w;
+    }
+
+    void Run() {
+      uint seen = LastInputTick();
+      ScreenPoint? cursor = CursorNow();
+      while (true) {
+        Thread.Sleep(WatchPollMs);
+        uint last;
+        try { last = LastInputTick(); } catch (UiaFailure) { userInput = true; return; }
+        ScreenPoint? now = CursorNow();
+        if (last != seen) {
+          if (CountsAsUserInput(true, cursor, now)) userInput = true;
+          seen = last;
+        }
+        cursor = now;
+      }
+    }
+  }
+
+  // 這個程序裡的監看（等到閒置或 send_enter 入口時開始，程序結束時一起結束）。
+  static InputWatch Watch;
+
+  // send_enter 入口：開始監看。set_text 結束到 send_enter 之間（另一個程序）有輸入時，多看 GapWatchMs：
+  // 那段期間的單一按鍵看不到，打進輸入框的字由「Value 必須等於 text」擋下。
+  static void StartGapWatch(uint baseline) {
+    Watch = InputWatch.Start();
+    if (LastInputTick() != baseline) Thread.Sleep(GapWatchMs);
+  }
+
+  // 基準之後是否有使用者的操作（按鍵、原地點擊）。有監看時用監看的結果；沒有時比對基準點和目前點。
+  static bool UserInputSince(uint baseline) {
+    if (Watch != null) return Watch.UserInput;
+    bool changed = DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) == "abort";
+    return CountsAsUserInput(changed, InputCursor, CursorNow());
+  }
+
   // 等使用者閒置 idleMs；waitMs 內等不到回 uia_user_active（還沒碰 LINE）。回傳閒置時的最後輸入 tick（之後比對的基準），同時記下游標位置。
   // 0.1.39：輪詢之間的輸入伴隨游標移動時當成單純移動滑鼠，不重新計時（0.1.38 測試電腦 A2：移動滑鼠 9 秒，送出就晚了 9 秒）。
   static uint WaitIdle(int idleMs, int waitMs) {
@@ -649,7 +701,11 @@ internal static partial class LineUia {
         seen = last;
       }
       cursor = now;
-      if (DecideInputGate(unchecked((uint)Environment.TickCount), effective, null, idleMs) == "proceed") { InputCursor = now; return last; }
+      if (DecideInputGate(unchecked((uint)Environment.TickCount), effective, null, idleMs) == "proceed") {
+        InputCursor = now;
+        Watch = InputWatch.Start();
+        return last;
+      }
       if (watch.ElapsedMilliseconds >= waitMs) throw new UiaFailure("uia_user_active");
       Thread.Sleep(IdlePollMs);
     }
@@ -660,8 +716,7 @@ internal static partial class LineUia {
   // 清字前記下使用者當下的前景視窗，清完前景變了就還給它。
   // window 不是 Zero（背景模式）時用背景 Backspace 清字，不會碰前景。
   static void AbortIfInput(InputTarget t, IntPtr window, string text, uint baseline) {
-    bool changed = DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) == "abort";
-    if (!CountsAsUserInput(changed, InputCursor, CursorNow())) return;
+    if (!UserInputSince(baseline)) return;
     IntPtr userWindow = GetForegroundWindow();
     bool cleared = ClearOwn(t, window, text);
     string returned = ReturnForeground(userWindow);
