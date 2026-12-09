@@ -46,9 +46,9 @@ export function AgentRegistrations() {
       <button type="button" onClick={() => setError(null)}>{text('dashboard.close')}</button>
     </div>}
     {list && !list.account.verified && <p className="dashboard-empty">{text('agent.reg.unverified')}</p>}
-    <div className="button-row">
-      <label>{text('agent.reg.name')}
-        <input type="text" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} /></label>
+    <label className="agent-reg-label" htmlFor="agent-reg-name">{text('agent.reg.name')}</label>
+    <div className="agent-reg-row">
+      <input id="agent-reg-name" type="text" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
       <button type="button" className="primary" disabled={busy || !list?.account.verified || name.trim().length === 0}
         onClick={() => run(async () => { setRegisterPreview(await client.previewRegister(name)); })}>{text('agent.reg.register')}</button>
     </div>
