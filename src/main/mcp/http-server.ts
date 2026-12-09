@@ -12,7 +12,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from 'node:net';
 
 export const MCP_HTTP_HOST = '127.0.0.1' as const;
-export const DEFAULT_MCP_HTTP_PORT = 38471;
+// 〔補強〕（0.1.14）：LINEJS 也用 38471，同一台電腦會撞 port；LineBridge 改用 38571（app-settings.ts DEFAULT_MCP_PORT）。
+export const DEFAULT_MCP_HTTP_PORT = 38571;
 export const MAX_MCP_BODY_BYTES = 64 * 1024;
 export const MAX_MCP_OPEN_SOCKETS = 32;
 export const MCP_REQUEST_TIMEOUT_MS = 5_000;

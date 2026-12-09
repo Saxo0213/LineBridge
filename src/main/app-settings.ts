@@ -16,7 +16,13 @@ export interface AppSettings {
   locale: Locale | null;
 }
 
-export const DEFAULT_MCP_PORT = 38471;
+/**
+ * 〔補強〕（0.1.14，2026-12-09）：原本照 LINEJS 用 38471，但開發電腦上 LINEJS 也聽 38471，LineBridge 每次都退到隨機 port，
+ * 重啟後 port 會變。改成 LineBridge 自己的固定 port。
+ */
+export const DEFAULT_MCP_PORT = 38571;
+/** 0.1.13 以前的預設值。settings.json 存的是它，代表使用者沒改過 port，改讀成新的預設值。 */
+export const LEGACY_DEFAULT_MCP_PORT = 38471;
 
 export function defaultSettings(): AppSettings {
   return { window: null, mcpPort: DEFAULT_MCP_PORT, locale: null };
@@ -82,7 +88,7 @@ export function parseSettings(text: string): AppSettings {
   const locale = r['locale'];
   return {
     window: parseWindow(r['window']),
-    mcpPort: isInt(port) && port >= 1024 && port <= 65535 ? port : defaults.mcpPort,
+    mcpPort: isInt(port) && port >= 1024 && port <= 65535 && port !== LEGACY_DEFAULT_MCP_PORT ? port : defaults.mcpPort,
     locale: isLocale(locale) ? locale : null,
   };
 }

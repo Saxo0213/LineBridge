@@ -28,3 +28,11 @@ export const FAKE_OPENING_BOUNDS_CASES = [
   // 記錄看不到（外接螢幕拔掉）：預設大小，不指定位置。
   [{ x: 2100, y: 100, width: 640, height: 600 }, [FAKE_PRIMARY_AREA], { width: 1100, height: 720 }],
 ] as const;
+
+/** settings.json 的 mcpPort 解析（0.1.14 預設改成 38571；存的 38471 是舊預設值）。 */
+export const FAKE_MCP_PORT_CASES: Array<{ name: string; text: string; expected: number }> = [
+  { name: 'old default 38471 reads as the new default', text: '{"mcpPort":38471}', expected: 38571 },
+  { name: 'missing port uses the default', text: '{}', expected: 38571 },
+  { name: 'user-chosen port is kept', text: '{"mcpPort":40000}', expected: 40000 },
+  { name: 'out of range uses the default', text: '{"mcpPort":80}', expected: 38571 },
+];
