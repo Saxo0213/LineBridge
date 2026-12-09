@@ -27,7 +27,9 @@ function Invoke-Rpc([string]$body, [string[]]$extra = @()) {
 }
 function Get-ErrorCode([string]$text) {
   if ($text -match '"message":"([a-z_]+)"') { return $Matches[1] }
-  if ($text -match '\\"code\\":\\"([a-z_]+)\\"') { return $Matches[1] }
+  # send_incomplete wraps per-item codes; print the innermost (last) one, e.g. send_file_invalid.
+  $all = [regex]::Matches($text, '\\"code\\":\\"([a-z_]+)\\"')
+  if ($all.Count -gt 0) { return $all[$all.Count - 1].Groups[1].Value }
   return ''
 }
 function Test-Probe([string]$name, [string]$expectHttp, [string]$expectCode, [string]$body, [string[]]$extra = @()) {
