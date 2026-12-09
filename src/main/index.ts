@@ -436,7 +436,10 @@ function checkOfficialAccount(mid: string, meta: MetaRepository): 'ok' | 'change
 }
 
 let accountChangePrompted = false;
-/** M12（0.1.23）：這次啟動已確認電腦版 LINE 的帳號和目前資料夾相同（checkOfficialAccount 回 ok）。沒確認前停送。 */
+/**
+ * M12：電腦版 LINE 的帳號已確認和目前資料夾相同時才允許送出。
+ * checkOfficialAccount 回 ok 或同步進入 monitoring 時設為 true；同步離開監控（重試、停止、結構變更）時設為 false。
+ */
 let accountVerified = false;
 
 /**
@@ -538,6 +541,14 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     busy: () => runtime().state.closing || runtime().state.externalImportOwner !== null,
     // syncStatus：寫 log（只記狀態與代碼），並發到 event bus（T4.1）。
     onStatus: (status) => {
+      // M12（0.1.25）：執行中換帳號時，監控用原帳號的 MID 讀新帳號的 DB，回 mid_or_schema_mismatch 停止，
+      // 而重試走 resumeExternalMonitor，不會再經過 checkAccount。所以同步離開監控就停送；
+      // 回到 monitoring 代表 bridge 又用原帳號的 MID 驗證通過，才恢復。importing 只在 checkAccount 通過後出現，維持原值。
+      if (status.state === 'monitoring') accountVerified = true;
+      else if (status.state !== 'importing' && accountVerified) {
+        accountVerified = false;
+        logger.info('accounts', 'send blocked', { reason: 'sync_not_monitoring' });
+      }
       logger.info('sync', 'status', { state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });
       eventBus.emit({ type: 'syncStatus', seq: nextSyncSeq(), state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });
     },
