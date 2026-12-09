@@ -466,6 +466,9 @@ internal sealed class WindowsOfficialSourceInventoryEnvironment : IOfficialSourc
     List<string> files = new List<string>();
     foreach (string path in Directory.EnumerateFiles(directory, "*.edb", SearchOption.TopDirectoryOnly)) {
       string name = Path.GetFileName(path).ToLowerInvariant();
+      // 〔補強〕（LineBridge 0.1.23，測試電腦實測 2026-12-09）：有 8.3 短檔名時，"*.edb" 也會列出 .edb-wal、.edb-shm，
+      // 一個帳號算成 3 個，4 個帳號就超過上限 8 回 candidate_limit。只數副檔名剛好是 .edb 的檔（和呼叫端 Inspect 的檢查相同）。
+      if (!String.Equals(Path.GetExtension(name), ".edb", StringComparison.Ordinal)) continue;
       if (name.StartsWith("album", StringComparison.Ordinal) || name.StartsWith("chatstats", StringComparison.Ordinal) ||
           name.StartsWith("keep", StringComparison.Ordinal)) continue;
       files.Add(path);

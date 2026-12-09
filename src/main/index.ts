@@ -409,6 +409,8 @@ function checkOfficialAccount(mid: string, meta: MetaRepository): 'ok' | 'change
   const key = accountKey(mid);
   const boundMid = meta.getSelectedExternalSource()?.ownMid ?? null;
   const decision = decideAccount(accountRegistry, key, boundMid ? accountKey(boundMid) : null, listAccountFolders(paths.accountsDir));
+  accountVerified = decision.action !== 'switch';
+  if (!accountVerified) logger.info('accounts', 'send blocked', { reason: 'account_changed' });
   if (decision.action === 'ok') return 'ok';
   const next = applyDecision(accountRegistry, key, decision);
   try {
@@ -427,6 +429,8 @@ function checkOfficialAccount(mid: string, meta: MetaRepository): 'ok' | 'change
 }
 
 let accountChangePrompted = false;
+/** M12（0.1.23）：這次啟動已確認電腦版 LINE 的帳號和目前資料夾相同（checkOfficialAccount 回 ok）。沒確認前停送。 */
+let accountVerified = false;
 
 /**
  * M12：官方 LINE 換了帳號。先停止 MCP（不再讀舊帳號的資料、也不會送到錯的聊天室），
@@ -681,7 +685,9 @@ function createPermissionStore(db: DatabaseSync | null): PermissionStore {
   const settingsStore = new SettingsRepository(db);
   return {
     getLevel: (chatType, chatId) => permissions.getLevel(chatType, chatId) ?? settingsStore.getDefaultPermissionLevel(),
-    isSendStopped: () => settingsStore.isSendStopped(),
+    // M12（0.1.23）：這次啟動還沒確認電腦版 LINE 的帳號就是目前資料夾的帳號時，一律停送。
+    // 帳號讀不到（例如 candidate_limit）時，資料夾可能是別的帳號的，送出可能送到另一個帳號同名的聊天室。
+    isSendStopped: () => !accountVerified || settingsStore.isSendStopped(),
   };
 }
 
