@@ -24,7 +24,7 @@ internal static partial class LineUia {
     InputTarget t = LocateInput(profile, scene, title);
     if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
     IntPtr window = TopWindowHandle(t, line);
-    string mode;
+    string mode = null;
     if (BackgroundClick(t, window)) {
       mode = "background";
       // 0.1.15：0.1.14 實測一則 66 字掉了中間 6 字（PostMessage 的 WM_CHAR 沒進輸入框），殘字留在輸入框。
@@ -32,6 +32,8 @@ internal static partial class LineUia {
       for (int attempt = 0; ; attempt++) {
         TypeBackground(window, text);
         if (WaitValue(t, text, timeoutMs, pollMs)) break;
+        // 0.1.42：最小化時背景點擊沒讓字進輸入框（輸入框仍是空的）→ 改走前景模式。
+        if (attempt == 0 && IsIconic(window) && InputValue(t).Length == 0) { mode = null; break; }
         bool cleared = ClearOwnTextBackground(t, window, text);
         // 0.1.39：LINE 在前景、填字途中使用者打了字（0.1.38 測試電腦 A3）：回 uia_user_input，不重打。
         // 輸入框混著使用者的字時不會清（分不出哪些是自己的），cleared=false，字留給使用者處理；Value 不等於 text，不會送出。
@@ -42,7 +44,8 @@ internal static partial class LineUia {
           throw new UiaFailure("uia_text_mismatch").With("cleared", cleared).With("mode", mode).With("attempts", attempt + 1);
         }
       }
-    } else {
+    }
+    if (mode == null) {
       mode = "foreground";
       window = IntPtr.Zero;
       if (!idleBaseline.HasValue) idleBaseline = WaitIdle(idleMs, idleWaitMs);
@@ -123,7 +126,7 @@ internal static partial class LineUia {
   static bool BackgroundClick(InputTarget t, IntPtr window) {
     System.Windows.Rect r;
     try {
-      if (IsIconic(window)) return false;
+      // 0.1.42：最小化時也點（ToClient 用還原後的位置換算；research-chatlist-search.md B5 搜尋框實測可行）。
       r = t.Input.Element.Current.BoundingRectangle;
     } catch (Exception) {
       return false;
