@@ -37,6 +37,8 @@ import {
   PASTE_FAILURE_CASES,
   PASTE_OK_ENTRY,
   PASTE_OK_EXPECTED,
+  PASTE_BACKGROUND_EXPECTED,
+  PASTE_BACKGROUND_RESPONSE,
   RESULT_BEFORE,
   RESULT_CONFIG,
   RESULT_DECIDED_CASES,
@@ -170,6 +172,10 @@ describe('image paste (T6.3)', () => {
 
   it('passes the path and limits, and reports whether the clipboard was restored', async () => {
     expect(await paster(PASTE_OK_ENTRY).pasteImage(SEND_NAME, SEND_IMAGE_PATH, signal)).toEqual(PASTE_OK_EXPECTED);
+  });
+
+  it('reports a background paste without an input gate', async () => {
+    expect(await paster(PASTE_BACKGROUND_RESPONSE).pasteImage(SEND_NAME, SEND_IMAGE_PATH, signal)).toEqual(PASTE_BACKGROUND_EXPECTED);
   });
 
   it('maps each LineUia failure to its own code and keeps the cause and whether the draft was cleared', async () => {

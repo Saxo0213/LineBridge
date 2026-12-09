@@ -880,6 +880,8 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       sendGlow.setAlert(true);
       const pasted = await imagePaster.pasteImage(title, path, signal);
       if (!pasted.ok) sendGlow.setAlert(false);
+      if (pasted.ok) logger.info('send', 'input_mode', { mode: pasted.inputMode, media: 'image' });
+      lastInputMode = pasted.ok ? pasted.inputMode : null;
       return pasted;
     },
     pressImageEnter: async (title, signal, gate) => {

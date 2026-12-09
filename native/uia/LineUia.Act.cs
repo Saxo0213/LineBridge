@@ -533,6 +533,7 @@ internal static partial class LineUia {
     uint ours = 0;
     bool placed = false;
     bool restored = false;
+    bool background = false;
     try {
       backup = BackupClipboard(owner);
       bool modified, restoredInline;
@@ -545,41 +546,50 @@ internal static partial class LineUia {
       }
       placed = true;
       AutomationElement input = t.Input.Element;
+      // 0.1.48：LINE 不在前景時先走背景貼上（PostMessage 右鍵輸入框 → 選單 Invoke「貼上」），不切前景、不產生輸入。
+      // 選單沒出來、沒有可用的「貼上」：關掉選單，改走下面的 Ctrl+V。已經 Invoke 就不再 Ctrl+V（避免貼兩次），由 Value 判斷結果。
+      if (GetForegroundWindow() != window && profile.InputMenu != null) {
+        if (!StillOurs(owner, ours)) throw new UiaFailure("uia_clipboard_changed");
+        background = BackgroundPaste(profile.InputMenu, line, t, window);
+      }
       // 0.1.47：前景不是 LINE 時，UIA SetFocus 為了越過前景鎖會自己送一次 Alt，更新最後輸入 tick，下面的比對就誤判成使用者輸入
       // （測試電腦 0.1.46：前景是記事本／Explorer 時幾乎每次 uia_user_input）。先比一次輸入，再用 AttachThreadInput 把聊天室視窗切到前景（不產生輸入）。
-      if (GetForegroundWindow() != window) {
+      if (!background && GetForegroundWindow() != window) {
         if (LastInputTick() != idleBaseline) throw new UiaFailure("uia_user_input").With("cleared", true);
         AttachedSetForeground(window);
       }
-      if (!input.Current.HasKeyboardFocus) {
-        try { input.SetFocus(); } catch (InvalidOperationException) { throw new UiaFailure("uia_paste_focus_failed"); }
-        Stopwatch focusWatch = Stopwatch.StartNew();
-        while (!input.Current.HasKeyboardFocus) {
-          if (focusWatch.ElapsedMilliseconds >= FocusWaitMs) throw new UiaFailure("uia_paste_focus_failed");
-          Thread.Sleep(FocusPollMs);
+      if (!background) {
+        if (!input.Current.HasKeyboardFocus) {
+          try { input.SetFocus(); } catch (InvalidOperationException) { throw new UiaFailure("uia_paste_focus_failed"); }
+          Stopwatch focusWatch = Stopwatch.StartNew();
+          while (!input.Current.HasKeyboardFocus) {
+            if (focusWatch.ElapsedMilliseconds >= FocusWaitMs) throw new UiaFailure("uia_paste_focus_failed");
+            Thread.Sleep(FocusPollMs);
+          }
         }
+        InputTarget now = LocateInput(profile, Observe(line, profile), title);
+        if (TopWindowHandle(now, line) != window || !Automation.Compare(now.Input.Element, input)) throw new UiaFailure("uia_send_target_changed");
+        if (InputValue(now).Length != 0) throw new UiaFailure("uia_state_draft_present");
+        if (!now.Input.Element.Current.HasKeyboardFocus || GetForegroundWindow() != window) throw new UiaFailure("uia_paste_focus_failed");
+        if (!StillOurs(owner, ours)) throw new UiaFailure("uia_clipboard_changed");
+        if (LastInputTick() != idleBaseline) throw new UiaFailure("uia_user_input").With("cleared", true);
+        PressCtrlV();
+        pastedTick = LastInputTick();
+        InputCursor = CursorNow();
       }
-      InputTarget now = LocateInput(profile, Observe(line, profile), title);
-      if (TopWindowHandle(now, line) != window || !Automation.Compare(now.Input.Element, input)) throw new UiaFailure("uia_send_target_changed");
-      if (InputValue(now).Length != 0) throw new UiaFailure("uia_state_draft_present");
-      if (!now.Input.Element.Current.HasKeyboardFocus || GetForegroundWindow() != window) throw new UiaFailure("uia_paste_focus_failed");
-      if (!StillOurs(owner, ours)) throw new UiaFailure("uia_clipboard_changed");
-      if (LastInputTick() != idleBaseline) throw new UiaFailure("uia_user_input").With("cleared", true);
-      PressCtrlV();
-      pastedTick = LastInputTick();
-      InputCursor = CursorNow();
+      IntPtr clearWindow = background ? window : IntPtr.Zero;
       Stopwatch watch = Stopwatch.StartNew();
       while (true) {
         Scene seen = Observe(line, profile);
         List<Node> alerts = Alerts(profile, seen);
         if (alerts.Count > 0) {
           if (!CloseAlerts(profile, line, alerts)) throw new UiaFailure("uia_alert_close_failed");
-          throw new UiaFailure("uia_paste_alert").With("cleared", ClearOwnText(LocateInput(profile, Observe(line, profile), title), profile.ImageDraftValue));
+          throw new UiaFailure("uia_paste_alert").With("cleared", ClearOwn(LocateInput(profile, Observe(line, profile), title), clearWindow, profile.ImageDraftValue));
         }
         InputTarget current = LocateInput(profile, seen, title);
         string value = InputValue(current);
         if (String.Equals(value, profile.ImageDraftValue, StringComparison.Ordinal)) break;
-        if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_paste_mismatch").With("cleared", ClearOwnText(current, profile.ImageDraftValue));
+        if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_paste_mismatch").With("cleared", ClearOwn(current, clearWindow, profile.ImageDraftValue));
         Thread.Sleep(pollMs);
       }
     } finally {
@@ -591,10 +601,84 @@ internal static partial class LineUia {
     r["window"] = t.Chat.Window;
     r["restored"] = restored;
     r["droppedFormats"] = backup.Dropped;
-    r["inputTick"] = (long)pastedTick;
-    AddInputCursor(r, true);
+    // 背景貼上沒有切前景，send_enter 也走背景，不需要比對使用者輸入（同 set_text 的背景模式）。
+    r["inputTick"] = background ? null : (object)(long)pastedTick;
+    AddInputCursor(r, !background);
     r["prevForeground"] = foreground.ToInt64();
+    r["mode"] = background ? "background" : "foreground";
     return r;
+  }
+
+  // ---------------- 0.1.48 背景貼上（測試電腦實驗：PostMessage 右鍵輸入框 → LcContextMenu「貼上」Invoke，前景與最後輸入 tick 都不變） ----------------
+  const uint WmMouseMove = 0x0200, WmRButtonDown = 0x0204, WmRButtonUp = 0x0205;
+  const int MkRButton = 0x0002;
+  const int MenuWaitMs = 1500, MenuCloseWaitMs = 500, MenuPollMs = 30;
+
+  // 回 true：已 Invoke「貼上」（之後不可再 Ctrl+V）。回 false：沒有貼（沒有右鍵、選單沒出來、沒有可用的「貼上」），選單已關。
+  static bool BackgroundPaste(InputMenuSpec spec, LineProcess line, InputTarget t, IntPtr window) {
+    System.Windows.Rect r;
+    try { r = t.Input.Element.Current.BoundingRectangle; } catch (Exception) { return false; }
+    if (r.IsEmpty || r.Width < 40 || r.Height < 12 || Double.IsInfinity(r.X) || Double.IsInfinity(r.Y)) return false;
+    POINT p;
+    if (!ToClient(window, r.X + r.Width / 2, r.Y + r.Height / 2, out p)) return false;
+    if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
+    HashSet<IntPtr> before = new HashSet<IntPtr>(InputMenus(spec, line));
+    IntPtr lParam = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
+    PostMessageW(window, WmMouseMove, IntPtr.Zero, lParam);
+    if (!PostMessageW(window, WmRButtonDown, (IntPtr)MkRButton, lParam)) return false;
+    Thread.Sleep(BackgroundClickMs);
+    PostMessageW(window, WmRButtonUp, IntPtr.Zero, lParam);
+    IntPtr menu = IntPtr.Zero;
+    Stopwatch watch = Stopwatch.StartNew();
+    while (menu == IntPtr.Zero && watch.ElapsedMilliseconds < MenuWaitMs) {
+      Thread.Sleep(MenuPollMs);
+      foreach (IntPtr m in InputMenus(spec, line)) if (!before.Contains(m)) { menu = m; break; }
+    }
+    if (menu == IntPtr.Zero) return false;
+    bool invoked = false;
+    try {
+      AutomationElement root = AutomationElement.FromHandle(menu);
+      AutomationElementCollection items = root.FindAll(TreeScope.Descendants,
+        new PropertyCondition(AutomationElement.ClassNameProperty, spec.ItemClass));
+      foreach (AutomationElement item in items) {
+        if (!spec.PasteName.Contains(item.Current.Name) || !item.Current.IsEnabled) continue;
+        object pattern;
+        if (!item.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) break;
+        ((InvokePattern)pattern).Invoke();
+        invoked = true;
+        break;
+      }
+    } catch (Exception) {
+      // 讀選單失敗：沒有 Invoke 就當成沒有貼。
+    } finally {
+      CloseMenu(menu);
+    }
+    return invoked;
+  }
+
+  // LINE 程序的可見頂層視窗中，UIA ClassName 是右鍵選單的。
+  static List<IntPtr> InputMenus(InputMenuSpec spec, LineProcess line) {
+    var found = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr w, IntPtr param) {
+      if (!IsWindowVisible(w)) return true;
+      uint pid;
+      if (GetWindowThreadProcessId(w, out pid) == 0 || !line.ProcessIds.Contains((int)pid)) return true;
+      try {
+        if (String.Equals(AutomationElement.FromHandle(w).Current.ClassName, spec.MenuClass, StringComparison.Ordinal)) found.Add(w);
+      } catch (Exception) {
+        // 視窗剛關掉。
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  // Invoke 之後選單不會自己關（實測）：對選單 hwnd PostMessage Esc，等它不可見。
+  static void CloseMenu(IntPtr menu) {
+    PostMessageW(menu, WmKeyDown, (IntPtr)VkEscape, (IntPtr)EscapeDownLParam);
+    PostMessageW(menu, WmKeyUp, (IntPtr)VkEscape, unchecked((IntPtr)EscapeUpLParam));
+    Stopwatch watch = Stopwatch.StartNew();
+    while (IsWindow(menu) && IsWindowVisible(menu) && watch.ElapsedMilliseconds < MenuCloseWaitMs) Thread.Sleep(MenuPollMs);
   }
 
   // ---------------- 不打擾使用者（2026-12-09；F3〈待補研究〉R7、R8） ----------------

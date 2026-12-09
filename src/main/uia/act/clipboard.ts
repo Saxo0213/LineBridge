@@ -33,7 +33,7 @@ export interface ImagePasteConfig {
 
 export type PasteImageResult =
   | { ok: true; window: 'main' | 'separate'; /** 剪貼簿是否還原（被別的程式改過就不還原）。 */ restored: boolean; droppedFormats: number; lineVersion: string | null;
-    gate: InputGate | null }
+    gate: InputGate | null; /** background：右鍵選單「貼上」，沒有切前景；foreground：Ctrl+V。 */ inputMode: 'background' | 'foreground' }
   | { ok: false; code: ClipboardErrorCode; cause?: string; cleared?: boolean; lineVersion?: string };
 
 export interface ImagePaster {
@@ -74,7 +74,7 @@ export function createImagePaster(client: UiaClient, config: ImagePasteConfig): 
         return { ok: false, code: 'clipboard_bad_response', ...version };
       }
       return { ok: true, window, restored: response.restored, droppedFormats: dropped, lineVersion: lineVersion ?? null,
-        gate: inputGateOf(response) };
+        gate: inputGateOf(response), inputMode: response.mode === 'background' ? 'background' : 'foreground' };
     },
   };
 }

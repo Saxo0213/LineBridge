@@ -234,6 +234,7 @@ internal static partial class LineUia {
     public HashSet<string> SendFileName;  // 「傳送檔案」鈕的 Name（LINE 介面固定文字；T8.2 各語言）
     public Selector AlertWindow;      // T6.3：LINE 的提示視窗（貼上格式詢問、檔案超過上限、格式不支援），owned window
     public string ImageDraftValue;    // T6.3：圖片貼進輸入框後的 Value（U+FFFC + \n）
+    public InputMenuSpec InputMenu;   // 0.1.48：輸入框右鍵選單（背景貼上）；白名單沒有時為 null，只用 Ctrl+V
     public FileDialogSpec FileDialog; // T6.3：選檔視窗（Win32）
     public ChatSearchSpec ChatSearch; // 0.1.40：聊天清單搜尋框（白名單沒有時為 null，find_chat/open_chat 的 search 回 uia_search_unsupported）
     public List<Checkpoint> Checkpoints = new List<Checkpoint>();
@@ -245,6 +246,13 @@ internal static partial class LineUia {
     public HashSet<string> ChatsSection;
     public HashSet<string> MessagesSection;  // 0.1.44：「訊息」區的區名（open_chat_by_message）；白名單沒有時為 null
     public HashSet<string> SectionSuffix;
+  }
+
+  // 輸入框右鍵選單：頂層視窗的 UIA ClassName、項目的 ClassName、「貼上」項目的 Name（各語言）。
+  internal sealed class InputMenuSpec {
+    public string MenuClass;
+    public string ItemClass;
+    public HashSet<string> PasteName;
   }
 
   internal sealed class FileDialogSpec {
@@ -314,6 +322,13 @@ internal static partial class LineUia {
         p.SendFileName = Names(v, "sendFileName");
         p.AlertWindow = Sel(Obj(v, "alertWindow"));
         p.ImageDraftValue = Str(v, "imageDraftValue");
+        if (v.ContainsKey("inputMenu")) {
+          Dictionary<string, object> im = Obj(v, "inputMenu");
+          p.InputMenu = new InputMenuSpec();
+          p.InputMenu.MenuClass = Str(im, "class");
+          p.InputMenu.ItemClass = Str(im, "itemClass");
+          p.InputMenu.PasteName = Names(im, "paste");
+        }
         Dictionary<string, object> fd = Obj(v, "fileDialog");
         p.FileDialog = new FileDialogSpec();
         p.FileDialog.ClassName = Str(fd, "class");

@@ -156,7 +156,12 @@ export const PASTE_OK_ENTRY: SendTableEntry = (p) => (p.title === SEND_NAME && p
   ? { ok: true, version: MEASURED_VERSION, window: 'separate', restored: true, droppedFormats: 1, inputTick: 120 }
   : uiaFail('uia_argument_invalid'));
 export const PASTE_OK_EXPECTED = { ok: true, window: 'separate', restored: true, droppedFormats: 1, lineVersion: MEASURED_VERSION,
-  gate: { inputTick: 120 } };
+  gate: { inputTick: 120 }, inputMode: 'foreground' };
+/** 背景貼上（右鍵選單「貼上」）：沒有 inputTick，送出不比對使用者輸入。 */
+export const PASTE_BACKGROUND_RESPONSE: UiaResponse = { ok: true, version: MEASURED_VERSION, window: 'main', restored: true, droppedFormats: 0, inputTick: null,
+  mode: 'background' };
+export const PASTE_BACKGROUND_EXPECTED = { ok: true, window: 'main', restored: true, droppedFormats: 0, lineVersion: MEASURED_VERSION,
+  gate: null, inputMode: 'background' };
 
 // ── 前景（開聊天室前記下、結果確定後還原）──
 export const RESTORE_RESULT_CASES: { response: UiaResponse; expected: Record<string, unknown> }[] = [

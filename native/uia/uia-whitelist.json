@@ -29,6 +29,7 @@
       "sendFileName": ["傳送檔案", "Send file", "ファイル送信", "파일 전송"],
       "alertWindow": { "chain": "^(AllInOneWindow|ChatWindow)/AlertWindow$" },
       "imageDraftValue": "￼\n",
+      "inputMenu": { "class": "LcContextMenu", "itemClass": "LcContextMenuItem", "paste": ["貼上"] },
       "fileDialog": { "class": "#32770", "title": "開啟", "openId": 1, "cancelId": 2, "fileNameId": 1148, "openText": "開啟(&O)", "cancelText": "取消" },
       "chatSearch": { "box": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcWidget/LcTextField$", "controlType": "Edit" }, "chatsSection": ["聊天"], "messagesSection": ["訊息"], "sectionSuffix": [", 關閉清單"] },
       "checkpoints": [
