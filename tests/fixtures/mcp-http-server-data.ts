@@ -7,6 +7,12 @@ export const FAKE_ENDPOINT_PATTERN = /^http:\/\/127\.0\.0\.1:\d+\/mcp$/;
 export const FAKE_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
 /** 測試用 server 綁定隨機 port。 */
 export const FAKE_RANDOM_PORT_OPTIONS = { port: 0 };
+/** 〔補強〕空連線逾時：測試縮短到 200 ms；開滿 32 條空連線，逾時後正常呼叫要能通過。 */
+export const FAKE_IDLE_SOCKET_OPTIONS = { port: 0, idleSocketTimeoutMs: 200 };
+export const FAKE_IDLE_SOCKET_COUNT = 32;
+export const FAKE_IDLE_WAIT_MS = 600;
+/** 每條空連線在逾時後的狀態：都被伺服器關掉。 */
+export const EXPECTED_IDLE_SOCKETS_CLOSED = Array.from({ length: FAKE_IDLE_SOCKET_COUNT }, () => 'closed');
 /** POST 的預設路徑與標頭；不加任何標頭的請求；帶 Content-Length 的標頭。 */
 export const FAKE_MCP_PATH = '/mcp';
 export const FAKE_POST_METHOD = 'POST';

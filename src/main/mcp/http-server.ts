@@ -18,6 +18,11 @@ export const MAX_MCP_BODY_BYTES = 64 * 1024;
 export const MAX_MCP_OPEN_SOCKETS = 32;
 export const MCP_REQUEST_TIMEOUT_MS = 5_000;
 export const MCP_SHUTDOWN_TIMEOUT_MS = 2_000;
+/**
+ * 〔補強〕（0.1.17 資安測試）：連線後這段時間內沒有開始送 request 就關掉。Node 的 headersTimeout 不管一個位元組都沒送的連線，
+ * 本機任何程式開 32 條空連線就能讓 MCP 一直拒絕正常呼叫（實測 90 秒沒恢復）。收到 request 後取消，送出工具的長等待不受影響。
+ */
+export const MCP_IDLE_SOCKET_TIMEOUT_MS = 3_000;
 
 /** 傳輸把解析後的 JSON-RPC body 交給這個介面（LINEJS `McpService.handleExternalJsonRpc` 的形狀）。body 為 null 時只回 HTTP 狀態。 */
 export interface McpJsonRpcResponse {
@@ -36,6 +41,7 @@ export interface McpHttpServerOptions {
   sendRequestTimeoutMs?: number;
   /** 使用送出 timeout 的工具名稱（LINEJS 為 SEND_TO_TARGET_TOOL_NAME、WAIT_FOR_ADMIN_REPLY_TOOL_NAME）。 */
   sendToolNames?: readonly string[];
+  idleSocketTimeoutMs?: number;
   unref?: boolean;
 }
 
@@ -61,6 +67,7 @@ export class McpHttpServer {
   private closing = false;
   private shutdownPromise: Promise<void> | null = null;
   private readonly sockets = new Set<Socket>();
+  private readonly idleTimers = new Map<Socket, ReturnType<typeof setTimeout>>();
   private readonly inFlightResponses = new Set<ServerResponse>();
   private readonly inFlightControllers = new Set<AbortController>();
   private readonly maxBodyBytes: number;
@@ -124,7 +131,14 @@ export class McpHttpServer {
           return;
         }
         this.sockets.add(socket);
+        // 〔補強〕空連線逾時（MCP_IDLE_SOCKET_TIMEOUT_MS）；handleRequest 收到 request 時取消。
+        // 只送一部分 header 的連線也會在逾時後關掉，因為只有完整的 request 才會取消計時。
+        const idleTimer = setTimeout(() => socket.destroy(), this.options.idleSocketTimeoutMs ?? MCP_IDLE_SOCKET_TIMEOUT_MS);
+        idleTimer.unref();
+        this.idleTimers.set(socket, idleTimer);
         socket.once('close', () => {
+          clearTimeout(idleTimer);
+          this.idleTimers.delete(socket);
           this.sockets.delete(socket);
         });
       };
@@ -156,6 +170,11 @@ export class McpHttpServer {
   }
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const idleTimer = this.idleTimers.get(req.socket);
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      this.idleTimers.delete(req.socket);
+    }
     if (this.closing) {
       this.sendJson(res, 503, {
         jsonrpc: '2.0',
