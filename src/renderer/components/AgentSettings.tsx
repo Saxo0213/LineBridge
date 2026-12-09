@@ -82,21 +82,21 @@ export function AgentSettings() {
         <label>{text(FIELD_TEXT.cwd)}
           <input type="text" value={form.cwd} maxLength={4096} spellCheck={false} onChange={(e) => set('cwd', e.target.value)} /></label>
         <fieldset><legend>{text(FIELD_TEXT.permissionAllow)}</legend>
-          {AGENT_TOOL_KIND_OPTIONS.map((kind) => <label key={kind} className="agent-check">
+          {AGENT_TOOL_KIND_OPTIONS.map((kind) => <label key={kind} className="agent-check">{kind}
             <input type="checkbox" checked={form.permissionAllow.includes(kind)}
-              onChange={() => set('permissionAllow', toggleItem(form.permissionAllow, kind))} />{kind}</label>)}
+              onChange={() => set('permissionAllow', toggleItem(form.permissionAllow, kind))} /></label>)}
         </fieldset>
         <label>{text(FIELD_TEXT.idleMinutes)}
           <input type="number" min={1} max={240} value={form.idleMinutes} onChange={(e) => set('idleMinutes', e.target.value)} /></label>
         <label>{text(FIELD_TEXT.turnTimeoutMinutes)}
           <input type="number" min={1} max={120} value={form.turnTimeoutMinutes} onChange={(e) => set('turnTimeoutMinutes', e.target.value)} /></label>
         <fieldset><legend>{text(FIELD_TEXT.events)}</legend>
-          {AGENT_EVENT_OPTIONS.map((name) => <label key={name} className="agent-check">
+          {AGENT_EVENT_OPTIONS.map((name) => <label key={name} className="agent-check">{text(`agent.event.${name}`)}
             <input type="checkbox" checked={form.events.includes(name)} onChange={() => set('events', toggleItem(form.events, name))} />
-            {text(`agent.event.${name}`)}</label>)}
+          </label>)}
         </fieldset>
-        <label className="agent-check">
-          <input type="checkbox" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} />{text(FIELD_TEXT.enabled)}</label>
+        <label className="agent-check">{text(FIELD_TEXT.enabled)}
+          <input type="checkbox" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} /></label>
       </div>
       <div className="button-row">
         <button type="button" onClick={test} disabled={busy}>{text('agent.test')}</button>

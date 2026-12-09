@@ -61,4 +61,10 @@
 .dashboard-pending-items { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
 .dashboard-pending-items .dashboard-send-text { max-width: none; white-space: pre-wrap; }
 .dashboard-pending-items code { font-size: 12px; }
+/* F9「來電與 agent」頁：欄位上下排列；勾選框在文字右邊。 */
+.agent-form { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
+.agent-form > label:not(.agent-check) { display: flex; flex-direction: column; gap: 4px; }
+.agent-form fieldset { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.agent-check { display: inline-flex; align-items: center; gap: 6px; }
+.agent-token { display: block; padding: 8px; border-radius: 6px; background: var(--subtle); overflow-wrap: anywhere; user-select: all; }
 .dashboard-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 8px; background: var(--subtle); }
