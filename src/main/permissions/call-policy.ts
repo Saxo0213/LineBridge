@@ -1,0 +1,40 @@
+// F9〈權限〉：通話動作的判斷（純函式，LineBridge 新寫；policy.ts 不改）。
+// - hidden 聊天室：一律拒絕，get_call_state 也不列出。
+// - answer、open_stream、set_camera：要「可接聽」開著。
+// - decline、hang_up：只要不是 hidden。
+// - 聊天室認不出來（同名、DB 沒有）時：不能接聽、不能串流；拒接、掛斷照樣允許（不會讓對方聽到或看到任何東西）。
+// - LINE 帳號還沒確認（M12 send guard）：不能接聽、不能串流、不能開鏡頭。
+import { effectiveLevel } from './policy.js';
+import type { PermissionLevel } from '../db/index.js';
+
+export const CALL_PERMISSION_ACTIONS = ['answer', 'open_stream', 'set_camera', 'decline', 'hang_up'] as const;
+export type CallPermissionAction = typeof CALL_PERMISSION_ACTIONS[number];
+
+export const CALL_PERMISSION_ERROR_CODES = ['permission_hidden', 'permission_call_answer_off', 'permission_call_chat_unknown',
+  'permission_account_unverified'] as const;
+export type CallPermissionErrorCode = typeof CALL_PERMISSION_ERROR_CODES[number];
+
+export interface CallPermissionInput {
+  action: CallPermissionAction;
+  /** 認出的聊天室；認不出來是 null。 */
+  chat: { level: PermissionLevel | null; callAnswer: boolean } | null;
+  accountVerified: boolean;
+}
+
+export type CallPermissionDecision = { allowed: true } | { allowed: false; code: CallPermissionErrorCode };
+
+const NEEDS_ANSWER_SWITCH: readonly CallPermissionAction[] = ['answer', 'open_stream', 'set_camera'];
+
+export function decideCallAction(input: CallPermissionInput): CallPermissionDecision {
+  if (input.chat && effectiveLevel(input.chat.level) === 'hidden') return { allowed: false, code: 'permission_hidden' };
+  if (!NEEDS_ANSWER_SWITCH.includes(input.action)) return { allowed: true };
+  if (!input.accountVerified) return { allowed: false, code: 'permission_account_unverified' };
+  if (!input.chat) return { allowed: false, code: 'permission_call_chat_unknown' };
+  if (!input.chat.callAnswer) return { allowed: false, code: 'permission_call_answer_off' };
+  return { allowed: true };
+}
+
+/** get_call_state、call_incoming 事件：hidden 聊天室的來電不列出。 */
+export function callVisible(chat: { level: PermissionLevel | null } | null): boolean {
+  return chat === null || effectiveLevel(chat.level) !== 'hidden';
+}

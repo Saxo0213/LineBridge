@@ -11,10 +11,11 @@ import { DEFAULT_MCP_PORT, MIN_WINDOW_WIDTH, openingBounds, readSettings, writeS
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-sync.js';
 import { ATTACHMENT_SCHEME, type DashboardSyncSnapshot, type UpdateStatus } from '../shared/ipc-contract.js';
-import { AgentEventRepository, AttachmentRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate,
+import { AgentEventRepository, AttachmentRepository, CallRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate,
   openDatabase, PendingSendRepository, PermissionRepository, SendLogRepository, SETTINGS_KEYS, SettingsRepository, ViewerRepository,
   type DatabaseSync } from './db/index.js';
 import { agentWantsEvent, AgentRunner, checkAcpBotPaths, MessageTrigger, parseAgentConfigText, PermissionQuestions } from './agent/index.js';
+import { CallStreamServer, CallWatcher, type CallState, type CallStatePort } from './call/index.js';
 import { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, createDashboardIpcHandlers, createDataIpcHandlers,
   createUpdateIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerUpdateIpc,
   registerViewerIpc, resolveAttachmentPath, type DashboardStore } from './ipc/index.js';
@@ -25,10 +26,11 @@ import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnap
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
 import { homedir } from 'node:os';
-import { createFindChatWindowTool, createReadTools, createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher,
+import { createCallTools, createFindChatWindowTool, createReadTools, createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher,
   McpHttpServer, McpLocalClients, resolveStdioBridgePath, type McpApprovalGate, type McpTool } from './mcp/index.js';
 import { approvalLogState, checkSendFile, createSendLogger, createSendQueue, SlidingWindowRateLimiter, type SendLogger } from './system/index.js';
-import { createApprovalBroker, createPermissionGuard, createSendRecheck, isVisible, targetFromArguments, type ApprovalBroker,
+import { callVisible, createApprovalBroker, createPermissionGuard, createSendRecheck, decideCallAction, isVisible, targetFromArguments,
+  type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
 import { collectPlainTexts, createChatWindowFinder, createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
   createStateChecker, createUiaClient,
@@ -82,8 +84,16 @@ const PERMISSION_CONFIG: PermissionGuardConfig = {
     list_targets: 'read', query_target_messages: 'read', query_target_messages_by_time: 'read',
     list_active_chats: 'read', read_message_attachment: 'read',
     find_chat_window: 'find_window', send_to_target: 'send',
+    // F9：參數沒有聊天室，dispatcher 當成 read；通話權限在工具的 authorize（permissions/call-policy.ts）判斷。
+    get_call_state: 'read', answer_call: 'read', decline_call: 'read', hang_up: 'read', set_camera: 'read', open_call_stream: 'read',
   },
 };
+
+/** F9 通話的設定值。 */
+const CALL_CONFIG = {
+  streamPort: 38572,
+  watchIntervalMs: 1_000,
+} as const;
 
 /**
  * T5.2 UIA 的設定（F3）。find_chat_window 走一般 request 的 5 秒 timeout（F4〈Transport〉），
@@ -190,6 +200,9 @@ let agentRunner: AgentRunner | null = null;
 let messageTrigger: MessageTrigger | null = null;
 /** F9 agent 的工具詢問（儀表板確認／取消）。 */
 const permissionQuestions = new PermissionQuestions();
+/** F9 通話：來電偵測與串流接口（MCP 啟動時建立）。 */
+let callWatcher: CallWatcher | null = null;
+let callStream: CallStreamServer | null = null;
 
 /**
  * T3.4：寫入 Claude（stdio bridge，用 node 執行）與 Codex（HTTP）的 MCP 設定。
@@ -853,6 +866,78 @@ function createAgentTrigger(db: DatabaseSync): void {
 }
 
 /**
+ * F9 通話的組裝：來電偵測（CallWatcher）、串流接口（CallStreamServer）、6 個通話工具。
+ * LINE 通話視窗的 UIA 讀取與操作（LineUia.Call.cs）要等 T11.2 調查；在那之前 port 回 call_watch_unavailable／call_action_unavailable。
+ * call_log 只記 callId、聊天室、動作與結果碼。
+ */
+function createCallWiring(db: DatabaseSync, permissionStore: PermissionStore, queries: MessageQueryRepository): McpTool[] {
+  const calls = new CallRepository(db);
+  const settingsStore = new SettingsRepository(db);
+  const statePort: CallStatePort = { read: () => Promise.resolve({ ok: false, code: 'call_watch_unavailable' }) };
+  const chatOf = (state: { chatType: string | null; chatId: string | null }) => state.chatType && state.chatId
+    ? { level: permissionStore.getLevel(state.chatType, state.chatId), callAnswer: calls.isCallAnswer(state.chatType, state.chatId) }
+    : null;
+  const stream = new CallStreamServer({
+    port: CALL_CONFIG.streamPort,
+    isActive: (callId) => callWatcher?.current.callId === callId && callWatcher.current.phase === 'active',
+    onLog: (entry) => {
+      const state = callWatcher?.current;
+      try {
+        calls.appendLog({ callId: entry.callId, chatType: state?.callId === entry.callId ? state.chatType : null,
+          chatId: state?.callId === entry.callId ? state.chatId : null, action: entry.action, result: entry.result });
+      } catch { logger.warn('call', 'log failed', { code: 'call_log_write_failed' }); }
+    },
+  });
+  callStream = stream;
+  const watcher = new CallWatcher({
+    port: statePort,
+    intervalMs: CALL_CONFIG.watchIntervalMs,
+    resolveChat: (title) => {
+      const same = queries.listTargetsByExactName(title);
+      const only = same.length === 1 ? same[0] : undefined;
+      return only ? { chatType: only.chatType, chatId: only.chatId } : null;
+    },
+    onChange: (next: CallState, prev: CallState) => {
+      logger.info('call', 'state', { phase: next.phase, media: next.media, camera: next.camera });
+      if (prev.callId && prev.callId !== next.callId) stream.endCall(prev.callId);
+      if (next.callId && prev.callId === next.callId && prev.camera !== next.camera && next.camera !== null) {
+        stream.sendControl(next.callId, { type: 'camera', state: next.camera ? 'on' : 'off' });
+      }
+      // 新的來電：聊天室認得出來、不是 hidden、「可接聽」開著，agent 選了 call_incoming 才觸發。
+      const chat = chatOf(next);
+      if (next.phase === 'ringing' && next.callId && next.callId !== prev.callId && next.chatType && next.chatId && next.title && next.media
+          && chat && chat.callAnswer && callVisible(chat) && accountVerified
+          && agentWantsEvent(parseAgentConfigText(settingsStore.getText(SETTINGS_KEYS.agentConfig)), 'call_incoming')) {
+        agentRunner?.enqueue({ event: 'call_incoming', callId: next.callId, chatId: next.chatId, title: next.title, chatType: next.chatType,
+          media: next.media });
+      }
+    },
+    onError: (code) => logger.info('call', 'watch unavailable', { code }),
+  });
+  callWatcher = watcher;
+  watcher.start();
+  void stream.start().then((port) => logger.info('call', 'stream listening', { port }))
+    .catch(() => logger.warn('call', 'stream start failed', { code: 'stream_unavailable' }));
+  const hiddenAsNone = (state: CallState): CallState => callVisible(chatOf(state)) ? state : { ...state, phase: 'none', callId: null,
+    chatId: null, title: null, chatType: null, media: null, camera: null };
+  return createCallTools({
+    current: () => ({ state: hiddenAsNone(watcher.current), error: watcher.error }),
+    authorize: (action, state) => {
+      const decision = decideCallAction({ action, chat: chatOf(state), accountVerified });
+      return decision.allowed ? null : decision.code;
+    },
+    act: () => Promise.resolve({ ok: false, code: 'call_action_unavailable' }),
+    openStream: (callId) => ({ url: stream.url(), token: stream.tokens.issue(callId) }),
+    log: (entry) => {
+      try {
+        calls.appendLog({ callId: entry.state.callId, chatType: entry.state.chatType, chatId: entry.state.chatId, action: entry.action,
+          result: entry.result });
+      } catch { logger.warn('call', 'log failed', { code: 'call_log_write_failed' }); }
+    },
+  });
+}
+
+/**
  * T3.1：組裝 MCP（F4〈Transport〉〈系統元件〉）。傳輸只綁 127.0.0.1；dispatcher、速率限制、工具清單在這裡建立後傳入。
  * 權限判斷在 T3.2 接上。T3.3 加入 5 個讀取工具：查詢走 db 的 MessageQueryRepository；讀取工具不認識權限，
  * 這裡用 permissions 的 isVisible 與權限判斷同一個 store 的等級組出結果過濾的判斷式（hidden → false）再傳入。
@@ -919,7 +1004,8 @@ async function startMcpServer(): Promise<void> {
   const send = database ? createSendWiring(database, binDir, permissionStore, expectations) : null;
   const dispatcher = new McpDispatcher({
     config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
-    tools: createToolRegistry([...readTools, findTool, ...(send ? [send.tool] : [])]),
+    tools: createToolRegistry([...readTools, findTool, ...(send ? [send.tool] : []),
+      ...(database && queries ? createCallWiring(database, permissionStore, queries) : [])]),
     rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),
     guard: createPermissionGuard({ store: permissionStore, config: PERMISSION_CONFIG, resolveTarget }),
     ...(send ? { approval: send.approval } : {}),
@@ -961,6 +1047,8 @@ async function startMcpServer(): Promise<void> {
     // F9：agent 先停（中止這一輪、結束程序），工具詢問全部取消。
     permissionQuestions.cancelAll();
     const agentStopped = (agentRunner?.halt() ?? Promise.resolve()).catch(() => undefined);
+    callWatcher?.stop();
+    void callStream?.shutdown().catch(() => undefined);
     const mcpStopped = agentStopped.then(() => mcpServer?.shutdown()).catch(() => undefined);
     // M2 里程碑審查：中止啟動中的工作（建立 importer、讀取帳號）並等它結束，再停止已建立的匯入或監控。
     syncStartAbort.abort();

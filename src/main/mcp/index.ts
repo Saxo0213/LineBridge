@@ -20,6 +20,9 @@ export type { ChatVisibility, ReadMessageAttachmentDeps, ReadToolDeps, ReadToolE
 // 操作工具（tools/uia/）：T5.2 find_chat_window（F4〈工具〉）。
 export { createFindChatWindowTool, FIND_CHAT_WINDOW_DEFINITION, FIND_CHAT_WINDOW_ERROR_CODES } from './tools/uia/index.js';
 export type { FindChatWindowDeps, FindChatWindowPort } from './tools/uia/index.js';
+// 通話工具（tools/call/）：F9。
+export { CALL_TOOL_DEFINITIONS, CALL_TOOL_ERROR_CODES, createCallTools } from './tools/call/call-tools.js';
+export type { CallStateView, CallToolAction, CallToolsDeps } from './tools/call/call-tools.js';
 // T3.4 寫入 Claude（stdio）、Codex（HTTP）的 MCP 設定。F6〈變更確認〉：previewConnect 只回傳計畫，使用者確認後才呼叫 applyConnect。
 export { CLIENT_CONFIG_BACKUP_SUFFIX, CLIENT_CONFIG_ERROR_CODES, LOCAL_CLIENT_KINDS, MCP_CLIENT_SERVER_NAME, McpLocalClients,
   mcpEndpointUrl, resolveStdioBridgePath } from './client-config.js';
