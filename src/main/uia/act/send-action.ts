@@ -1,5 +1,6 @@
 // F3 T5.3「文字輸入」與「送出動作」元件（F3〈元件拆分〉、〈送出流程〉第 3、4 步；ARCHITECTURE：send-action.ts）。LineBridge 新寫。
-// - fillText：LineUia set_text。輸入框是空的才 SetValue，等 Value 等於文字；不相等就清空（不留下這次填的內容）。
+// - fillText：LineUia set_text。輸入框是空的才填字（0.1.11 起預設背景點擊＋WM_CHAR，不碰前景；退路 SetValue），等 Value 等於文字；
+//   不相等就清空（不留下這次填的內容）。
 // - pressEnter：LineUia send_enter。輸入框是這段文字、鍵盤焦點在輸入框，才用 PostMessage 把 Enter 送到該視窗的頂層 hwnd；
 //   回傳送鍵前訊息清單的項目數與最後一項 Name，交給結果檢查比對。
 // 兩個步驟各呼叫一次 LineUia，彼此不互相呼叫，由系統組合（F3〈元件拆分〉）。只依賴 uia-client 的介面，不碰 db。
@@ -75,7 +76,9 @@ export function tailOf(value: unknown, count: unknown): string[] | null {
 }
 
 export type FillTextResult =
-  | { ok: true; window: 'main' | 'separate'; lineVersion: string | null; gate: InputGate | null }
+  | { ok: true; window: 'main' | 'separate'; lineVersion: string | null; gate: InputGate | null;
+    /** background：背景訊息打字（不碰前景）；foreground：退回 SetValue（會切前景）；舊版 LineUia 沒有這欄為 null。 */
+    inputMode: 'background' | 'foreground' | null }
   | { ok: false; code: SendActionErrorCode; cause?: string; cleared?: boolean; lineVersion?: string };
 
 export type PressEnterResult =
@@ -156,7 +159,8 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
       }
       const window = windowOf(response);
       if (!window) return { ok: false, code: 'send_action_bad_response', ...version };
-      return { ok: true, window, lineVersion: lineVersion ?? null, gate: inputGateOf(response) };
+      const inputMode = response.mode === 'background' || response.mode === 'foreground' ? response.mode : null;
+      return { ok: true, window, lineVersion: lineVersion ?? null, gate: inputGateOf(response), inputMode };
     },
 
     pressEnter: (title, text, signal, inputTick) => enter({ title, text, ...(inputTick === undefined ? {} : { inputTick }) }, signal),

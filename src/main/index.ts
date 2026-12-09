@@ -644,7 +644,12 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     expectations,
     findWindow: (title, signal, expectation) => finder.find(title, signal, expectation),
     checkState: (title, signal) => stateChecker.check(title, signal),
-    fillText: (title, text, signal) => sendAction.fillText(title, text, signal),
+    fillText: async (title, text, signal) => {
+      const filled = await sendAction.fillText(title, text, signal);
+      // 只記輸入方式（background／foreground），不記內容。
+      if (filled.ok) logger.info('send', 'input_mode', { mode: filled.inputMode });
+      return filled;
+    },
     pressEnter: (title, text, signal, inputTick) => sendAction.pressEnter(title, text, signal, inputTick),
     captureForeground: (signal) => sendAction.captureForeground(signal),
     restoreForeground: async (prev, signal) => {

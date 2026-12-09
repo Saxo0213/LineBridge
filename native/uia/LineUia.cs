@@ -479,6 +479,8 @@ internal static partial class LineUia {
         return 2;
       }
     }
+    // 背景點擊要把 UIA 的螢幕座標換成 client 座標，兩者都要用實體像素（2026-12-09 測試電腦背景輸入實驗同樣先呼叫）。
+    if (!pure) SetProcessDPIAware();
     if (whitelistPath == null) whitelistPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "uia-whitelist.json");
     Whitelist whitelist = null;
     string whitelistError = null;
@@ -749,12 +751,14 @@ internal static partial class LineUia {
       Profile profile = RequireProfile(whitelist, line.Version);
       ChatTypeKind chatKind = ChatTypeOf(chatType, profile);  // 白名單沒有這個 chatType 時，在讀 LINE 畫面之前回參數錯誤
       // 等閒置在讀畫面之前：等待期間畫面可能變了。前景視窗在動手前記下，送完由 TS 呼叫 restore_foreground 還回去。
-      uint idleBaseline = 0;
+      // 背景輸入（2026-12-09）：set_text 走背景訊息，不碰前景；只有 LINE 正在前景（使用者可能正在 LINE 打字）時才等閒置。
+      // paste_image 用 SendInput Ctrl+V，一定要等閒置。
+      uint? idleBaseline = null;
       IntPtr foreground = IntPtr.Zero;
-      if (command == "set_text" || command == "paste_image") {
+      if (command == "paste_image" || (command == "set_text" && IsLineWindow(GetForegroundWindow(), line))) {
         idleBaseline = WaitIdle(idleMs, idleWaitMs);
-        foreground = GetForegroundWindow();
       }
+      if (command == "set_text" || command == "paste_image") foreground = GetForegroundWindow();
       Scene scene = Observe(line, profile);
       List<object> checkpoints = CheckStructure(profile, scene);
       if (command == "version") {
@@ -771,13 +775,13 @@ internal static partial class LineUia {
       }
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
-      if (command == "set_text") return SetText(profile, scene, title, text, timeoutMs, pollMs, line.Version, idleBaseline, foreground);
+      if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs);
       if (command == "send_enter") return SendEnter(profile, scene, line, title, media == "image" ? profile.ImageDraftValue : text, inputTick);
       if (command == "check_result" && media != null) {
         return CheckMediaResult(profile, line, title, media, beforeCount, beforeTail, Math.Max(timeoutMs, alertWatchMs + 2 * pollMs), pollMs, settleMs, alertWatchMs);
       }
       if (command == "check_result") return CheckResult(profile, line, title, text, beforeCount, beforeLast, timeoutMs, pollMs, settleMs);
-      if (command == "paste_image") return PasteImage(profile, scene, line, title, filePath, timeoutMs, pollMs, idleBaseline, foreground);
+      if (command == "paste_image") return PasteImage(profile, scene, line, title, filePath, timeoutMs, pollMs, idleBaseline.Value, foreground);
       if (command == "send_file") return SendFile(profile, scene, line, title, filePath, timeoutMs, pollMs);
       return CurrentTitle(profile, scene, line.Version);
     } catch (UiaFailure f) {

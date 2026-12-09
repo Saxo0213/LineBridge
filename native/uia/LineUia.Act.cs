@@ -12,31 +12,109 @@ internal static partial class LineUia {
   // 文字輸入：再確認一次輸入框是空的（狀態檢查之後使用者可能又打字），SetValue，等 Value 等於 text。
   // 不相等（或 SetValue 失敗）時，只有輸入框的內容剛好是這次填的 text 才清空（ClearOwnText）；是別的內容（使用者在這期間打的字、
   // 或 LINE 改過的文字）就不動它（第 1 輪審查 P1-1）。這段文字不會被送出：送出動作要求 Value 完全等於 text。
-  // 不打擾使用者（2026-12-09）：呼叫前 RunLine 已等使用者閒置（idleBaseline 是那時的最後輸入 tick）；Value 等於 text 後再比一次，
-  // 期間有新輸入就清掉自己的字、回 uia_user_input。回傳 inputTick 給 send_enter 比對，prevForeground 給 restore_foreground。
-  static Dictionary<string, object> SetText(Profile profile, Scene scene, string title, string text, int timeoutMs, int pollMs, string version,
-      uint idleBaseline, IntPtr foreground) {
+  // 不打擾使用者（2026-12-09）：
+  // - 背景模式（預設）：對聊天室所在的頂層 hwnd PostMessage 左鍵點輸入框中心（移動 Qt 焦點，避開搜尋框），再逐個 UTF-16 code unit
+  //   送 WM_CHAR。前景不變、LINE 最小化也可以、使用者同時在別的視窗打字互不干擾（測試電腦 E1～E6 實測）。UIA 只用來讀。
+  //   清字也用背景 Backspace（ClearOwnTextBackground）。
+  // - 前景模式（退路）：拿不到輸入框矩形（最小化等）時才用 SetValue（會切前景，送完由 restore_foreground 還回去）。
+  // idleBaseline：RunLine 只有在 LINE 已在前景時才等閒置；前景模式沒有基準時在這裡補等。有基準時 Value 等於 text 後再比一次，
+  // 期間有新輸入就清掉自己的字、回 uia_user_input。回傳 mode、inputTick（沒有基準時 null）、prevForeground。
+  static Dictionary<string, object> SetText(Profile profile, Scene scene, LineProcess line, string title, string text, int timeoutMs, int pollMs,
+      uint? idleBaseline, IntPtr foreground, int idleMs, int idleWaitMs) {
     InputTarget t = LocateInput(profile, scene, title);
     if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
-    try {
-      t.Value.SetValue(text);
-    } catch (ElementNotAvailableException) {
-      throw;
-    } catch (Exception) {
-      throw new UiaFailure("uia_text_set_failed").With("cleared", ClearOwnText(t, text));
+    IntPtr window = TopWindowHandle(t, line);
+    string mode;
+    if (BackgroundClick(t, window)) {
+      mode = "background";
+      foreach (char ch in text) {
+        PostMessageW(window, WmChar, (IntPtr)ch, (IntPtr)1);
+        Thread.Sleep(BackgroundCharMs);
+      }
+    } else {
+      mode = "foreground";
+      window = IntPtr.Zero;
+      if (!idleBaseline.HasValue) idleBaseline = WaitIdle(idleMs, idleWaitMs);
+      try {
+        t.Value.SetValue(text);
+      } catch (ElementNotAvailableException) {
+        throw;
+      } catch (Exception) {
+        throw new UiaFailure("uia_text_set_failed").With("cleared", ClearOwnText(t, text)).With("mode", mode);
+      }
     }
     Stopwatch watch = Stopwatch.StartNew();
     while (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) {
-      if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_text_mismatch").With("cleared", ClearOwnText(t, text));
+      if (watch.ElapsedMilliseconds >= timeoutMs) {
+        throw new UiaFailure("uia_text_mismatch").With("cleared", ClearOwn(t, window, text)).With("mode", mode);
+      }
       Thread.Sleep(pollMs);
     }
-    AbortIfInput(t, text, idleBaseline);
+    if (idleBaseline.HasValue) AbortIfInput(t, window, text, idleBaseline.Value);
     Dictionary<string, object> r = Ok();
-    r["version"] = version;
+    r["version"] = line.Version;
     r["window"] = t.Chat.Window;
-    r["inputTick"] = (long)idleBaseline;
+    r["mode"] = mode;
+    r["inputTick"] = idleBaseline.HasValue ? (object)(long)idleBaseline.Value : null;
     r["prevForeground"] = foreground.ToInt64();
     return r;
+  }
+
+  // ---------------- 背景輸入（2026-12-09 測試電腦實驗 E1～E6） ----------------
+  const uint WmChar = 0x0102, WmLButtonDown = 0x0201, WmLButtonUp = 0x0202;
+  const int MkLButton = 0x0001, VkBack = 0x08;
+  const int BackgroundCharMs = 30;     // 實驗用 40 ms；訊息依序進佇列，間隔只是讓 Qt 逐字處理
+  const int BackgroundClickMs = 60;    // 按下到放開
+  const int BackgroundSettleMs = 120;  // 點擊後等 Qt 移動焦點
+  const int BackspaceWaitMs = 300;
+
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr window, ref POINT point);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+  // 對 window PostMessage 左鍵點輸入框中心。輸入框矩形拿不到（最小化、不在畫面上）或換算後不在視窗內時回 false（不點）。
+  static bool BackgroundClick(InputTarget t, IntPtr window) {
+    System.Windows.Rect r;
+    try {
+      if (IsIconic(window)) return false;
+      r = t.Input.Element.Current.BoundingRectangle;
+    } catch (Exception) {
+      return false;
+    }
+    if (r.IsEmpty || r.Width < 4 || r.Height < 4 || Double.IsInfinity(r.X) || Double.IsInfinity(r.Y)) return false;
+    var p = new POINT { X = (int)(r.X + r.Width / 2), Y = (int)(r.Y + r.Height / 2) };
+    if (!ScreenToClient(window, ref p) || p.X < 0 || p.Y < 0 || p.X > 0x7FFF || p.Y > 0x7FFF) return false;
+    IntPtr lParam = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
+    if (!PostMessageW(window, WmLButtonDown, (IntPtr)MkLButton, lParam)) return false;
+    Thread.Sleep(BackgroundClickMs);
+    PostMessageW(window, WmLButtonUp, IntPtr.Zero, lParam);
+    Thread.Sleep(BackgroundSettleMs);
+    return true;
+  }
+
+  // 背景清掉自己填的字（Backspace 是否生效要測試電腦確認；不生效時回 cleared=false，字留在輸入框、不送出）：輸入框內容要是 text 的前綴，才送一個 Backspace，等內容變短，重複到清空。
+  // 內容不是 text 的前綴（使用者打了字）就停手，不動別人的字。window 是 Zero（前景模式）時改用 ClearOwnText（SetValue）。
+  static bool ClearOwn(InputTarget t, IntPtr window, string text) {
+    return window == IntPtr.Zero ? ClearOwnText(t, text) : ClearOwnTextBackground(t, window, text);
+  }
+
+  static bool ClearOwnTextBackground(InputTarget t, IntPtr window, string text) {
+    try {
+      // 逾時時字可能只進了一部分：內容是 text 的前綴就算自己的。
+      string value = InputValue(t);
+      for (int i = 0; i <= text.Length && value.Length > 0; i++) {
+        if (!text.StartsWith(value, StringComparison.Ordinal)) return false;
+        PostMessageW(window, WmKeyDown, (IntPtr)VkBack, (IntPtr)0x000E0001);
+        PostMessageW(window, WmKeyUp, (IntPtr)VkBack, unchecked((IntPtr)(int)0xC00E0001));
+        Stopwatch watch = Stopwatch.StartNew();
+        string before = value;
+        while ((value = InputValue(t)).Length >= before.Length && watch.ElapsedMilliseconds < BackspaceWaitMs) Thread.Sleep(20);
+        if (value.Length >= before.Length) return false;
+      }
+      return value.Length == 0;
+    } catch (Exception) {
+      return false;
+    }
   }
 
   // 送出動作：輸入框 Value 等於 text、鍵盤焦點在輸入框（〈實測〉第 6 項：搜尋列開著時焦點在搜尋框），才把 Enter 用 PostMessage
@@ -45,13 +123,18 @@ internal static partial class LineUia {
   // 要求還是同一個視窗、同一個輸入框元素（RuntimeId 相同），而且這個輸入框有焦點、Value 等於 text，才立刻送鍵；送鍵前的訊息清單也在這時讀。
   // 剩下的空窗是「最後一次確認」到「LINE 處理 PostMessage 的按鍵」之間（同一個程序內連續的呼叫，毫秒級），F3 已寫明。
   // inputTick（set_text、paste_image 回傳）：入口和 PostMessage 前各比一次最後輸入 tick，使用者在這期間有操作就清掉自己的字、不送鍵。
+  // 背景模式（2026-12-09）：輸入框沒有鍵盤焦點（LINE 不在前景時一律如此）就先背景點擊輸入框，不用 UIA SetFocus（會切前景）。
+  // 背景點擊後讀不到 HasKeyboardFocus（不在前景），改以「重新定位後同一個輸入框、Value 等於 text」為準；Enter 之後由 check_result 確認。
+  // 拿不到輸入框矩形時才退回 SetFocus（前景）。
   static Dictionary<string, object> SendEnter(Profile profile, Scene scene, LineProcess line, string title, string text, uint? inputTick) {
     InputTarget t = LocateInput(profile, scene, title);
     if (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
-    if (inputTick.HasValue) AbortIfInput(t, text, inputTick.Value);
     IntPtr window = TopWindowHandle(t, line);
     AutomationElement input = t.Input.Element;
-    if (!input.Current.HasKeyboardFocus) {
+    bool background = !input.Current.HasKeyboardFocus && BackgroundClick(t, window);
+    IntPtr clearWindow = background ? window : IntPtr.Zero;
+    if (inputTick.HasValue) AbortIfInput(t, clearWindow, text, inputTick.Value);
+    if (!background && !input.Current.HasKeyboardFocus) {
       try {
         input.SetFocus();
       } catch (InvalidOperationException) {
@@ -66,12 +149,12 @@ internal static partial class LineUia {
     // 送鍵前重新定位並確認目標沒有變。
     InputTarget now = LocateInput(profile, Observe(line, profile), title);
     if (TopWindowHandle(now, line) != window || !Automation.Compare(now.Input.Element, input)) throw new UiaFailure("uia_send_target_changed");
-    if (!now.Input.Element.Current.HasKeyboardFocus) throw new UiaFailure("uia_send_focus_failed");
+    if (!background && !now.Input.Element.Current.HasKeyboardFocus) throw new UiaFailure("uia_send_focus_failed");
     if (!String.Equals(InputValue(now), text, StringComparison.Ordinal)) throw new UiaFailure("uia_send_input_mismatch");
     string beforePrev, beforeLast;
     int beforeCount = MessageSnapshot(profile, now.Chat.Tree, out beforePrev, out beforeLast);
     List<string> beforeTail = MessageTail(profile, now.Chat.Tree, MediaTailSize);
-    if (inputTick.HasValue) AbortIfInput(now, text, inputTick.Value);
+    if (inputTick.HasValue) AbortIfInput(now, clearWindow, text, inputTick.Value);
     if (!PostMessageW(window, WmKeyDown, (IntPtr)VkReturn, (IntPtr)ReturnDownLParam)) throw new UiaFailure("uia_send_post_failed");
     PostMessageW(window, WmKeyUp, (IntPtr)VkReturn, (IntPtr)ReturnUpLParam);
     Dictionary<string, object> r = Ok();
@@ -80,6 +163,7 @@ internal static partial class LineUia {
     r["beforeCount"] = beforeCount;
     r["beforeLast"] = beforeLast;
     r["beforeTail"] = beforeTail;
+    r["mode"] = background ? "background" : "foreground";
     return r;
   }
 
@@ -439,10 +523,11 @@ internal static partial class LineUia {
   // 基準之後有新輸入：只清掉自己填的字（ClearOwnText），回 uia_user_input，不送鍵。
   // 清字用 SetValue，會把 LINE 拉回前景，蓋掉使用者剛切過去的視窗（2026-12-09 測試電腦 Alt+Tab 實測）：
   // 清字前記下使用者當下的前景視窗，清完前景變了就還給它。
-  static void AbortIfInput(InputTarget t, string text, uint baseline) {
+  // window 不是 Zero（背景模式）時用背景 Backspace 清字，不會碰前景。
+  static void AbortIfInput(InputTarget t, IntPtr window, string text, uint baseline) {
     if (DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) != "abort") return;
     IntPtr userWindow = GetForegroundWindow();
-    bool cleared = ClearOwnText(t, text);
+    bool cleared = ClearOwn(t, window, text);
     string returned = ReturnForeground(userWindow);
     throw new UiaFailure("uia_user_input").With("cleared", cleared).With("foreground", returned);
   }

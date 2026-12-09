@@ -60,8 +60,8 @@ export const STATE_BAD_EXPECTED = { ok: false, code: 'state_check_bad_response' 
 // ── 文字輸入 ──
 export const FILL_OK_ENTRY: SendTableEntry = (p) => (p.title === SEND_NAME && p.text === SEND_TEXT && p.timeoutMs === 1500 && p.pollMs === 100
   && p.idleMs === 1500 && p.idleWaitMs === 10000
-  ? { ok: true, version: MEASURED_VERSION, window: 'main', inputTick: 4294966000 } : uiaFail('uia_argument_invalid'));
-export const FILL_OK_EXPECTED = { ok: true, window: 'main', lineVersion: MEASURED_VERSION, gate: { inputTick: 4294966000 } };
+  ? { ok: true, version: MEASURED_VERSION, window: 'main', inputTick: 4294966000, mode: 'foreground' } : uiaFail('uia_argument_invalid'));
+export const FILL_OK_EXPECTED = { ok: true, window: 'main', lineVersion: MEASURED_VERSION, gate: { inputTick: 4294966000 }, inputMode: 'foreground' };
 
 export const FILL_FAILURE_CASES: SendCase[] = [
   // 不打擾使用者：一直在操作、途中有輸入（2026-12-09）。
@@ -70,7 +70,10 @@ export const FILL_FAILURE_CASES: SendCase[] = [
   { response: uiaFail('uia_user_input', { cleared: true }),
     expected: { ok: false, code: 'send_action_user_busy', cause: 'uia_user_input', cleared: true, lineVersion: MEASURED_VERSION } },
   // 舊版 LineUia 沒有 inputTick：gate 為 null（不比對、不還原前景）。
-  { response: { ok: true, window: 'separate' }, expected: { ok: true, window: 'separate', lineVersion: null, gate: null } },
+  { response: { ok: true, window: 'separate' }, expected: { ok: true, window: 'separate', lineVersion: null, gate: null, inputMode: null } },
+  // 0.1.11 背景模式：LINE 不在前景時不等閒置，inputTick 為 null。
+  { response: { ok: true, window: 'separate', mode: 'background', inputTick: null },
+    expected: { ok: true, window: 'separate', lineVersion: null, gate: null, inputMode: 'background' } },
   { response: uiaFail('uia_state_draft_present'),
     expected: { ok: false, code: 'send_action_draft_present', cause: 'uia_state_draft_present', lineVersion: MEASURED_VERSION } },
   { response: uiaFail('uia_text_mismatch', { cleared: true }),
