@@ -774,7 +774,11 @@ internal static partial class LineUia {
       if (command == "paste_image" || (command == "set_text" && IsLineWindow(GetForegroundWindow(), line))) {
         idleBaseline = WaitIdle(idleMs, idleWaitMs);
       }
-      if (command == "open_chat" || (command == "find_chat" && !currentFilter)) WaitIdle(GuardIdleMs, GuardIdleWaitMs);
+      // 0.1.37：只在會打擾使用者時才等閒置：切篩選（一定切前景）；開聊天室時 LINE 在前景（使用者可能正在 LINE 打字，
+      // 換掉主視窗的聊天室會取消組字）。LINE 不在前景時背景點擊開啟不影響使用者，不等；退回 Invoke（會切前景）前在 OpenChat 裡等。
+      if ((command == "open_chat" && IsLineWindow(GetForegroundWindow(), line)) || (command == "find_chat" && !currentFilter)) {
+        WaitIdle(GuardIdleMs, GuardIdleWaitMs);
+      }
       if (command == "set_text" || command == "paste_image") foreground = GetForegroundWindow();
       Scene scene = Observe(line, profile);
       List<object> checkpoints = CheckStructure(profile, scene);

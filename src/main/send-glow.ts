@@ -18,7 +18,7 @@ const GLOW_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
-.glow{position:absolute;inset:${GLOW_MARGIN - 4}px;border:3px solid rgba(255,153,51,.95);border-radius:10px;
+.glow{position:absolute;inset:${GLOW_MARGIN - 4}px;border:3px solid rgba(255,153,51,.95);border-radius:0;
 box-shadow:0 0 12px 4px rgba(255,153,51,.75),inset 0 0 10px 2px rgba(255,153,51,.45);animation:pulse 1.6s ease-in-out infinite}
 @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
 </style></head><body><div class="glow"></div></body></html>`;

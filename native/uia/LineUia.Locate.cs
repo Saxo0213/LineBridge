@@ -279,6 +279,8 @@ internal static partial class LineUia {
       openMode = "background";
     } else {
       openMode = "invoke";
+      // Invoke 會把 LINE 拉到前景：使用者在別的程式打字也會被打斷，所以先等閒置。
+      WaitIdle(GuardIdleMs, GuardIdleWaitMs);
       try {
         ((InvokePattern)pattern).Invoke();
       } catch (ElementNotAvailableException) {
