@@ -17,6 +17,8 @@
 //                                                0.1.44：搜尋框背景打 query（目標聊天室獨有的一句訊息），「訊息」區名稱可能是 title 的列剛好一列
 //                                                而且名稱確定才背景點開，確認標題；之後只清空主搜尋框，聊天室內的搜尋欄留著
 //   current_title                                目前開著的聊天室標題與 chatKind（主視窗與個別視窗 ChatWindow）
+//   call_state                                   T11.6：目前的通話（phase、kind、media、title、camera、locked）；1 對 1 來電者用 PrintWindow＋OCR
+//   call_action {action}                         T11.6：answer、decline、hang_up、set_camera（背景操作，見 LineUia.Call.cs）
 //   read_messages {title, count?}                T5.2：標題相符的已開聊天室（剛好一個）訊息清單最後 count 項的 Name
 //                                                （F3〈同名聊天室〉：呼叫者用 DB 組出預期 Name 比對；不切篩選、不 Invoke、不送鍵）
 //   T5.3（F3〈元件拆分〉，每個指令是一個元件的一步，彼此不互相呼叫；都先做同一個「定位」：標題相符的已開聊天室剛好一個
@@ -98,6 +100,18 @@ internal static partial class LineUia {
     "uia_search_no_result",         // search：時限內沒有出現搜尋結果（第一列不是區標題），或結果一直在變
     "uia_search_incomplete",        // search：聊天區的列數和區標題的數量不同（收合或沒有全部列出；回應帶 expected、listed）
     "uia_search_ambiguous",         // open_chat_by_message：「訊息」區名稱可能是 title 的列不是剛好一列，或那一列名稱不確定（回應帶 matched）
+    "uia_call_unsupported",         // call_state／call_action：這個 LINE 版本的白名單沒有 call
+    "uia_call_not_ringing",         // call_action answer／decline：沒有來電（或已經在通話中）
+    "uia_call_not_active",          // call_action hang_up：沒有通話中視窗
+    "uia_call_ambiguous",           // call_action answer（群組）：聊天清單不只一項「通話已開始」
+    "uia_call_click_failed",        // call_action：背景點擊或 Invoke 失敗
+    "uia_call_join_not_found",      // call_action answer（群組）：聊天室沒有出現「加入」，或預覽視窗沒有「加入」
+    "uia_call_confirm_not_found",   // call_action：確認框（「開始」、「結束通話」、「退出」）沒有出現
+    "uia_call_button_not_found",    // call_action hang_up：通話視窗找不到掛斷鈕
+    "uia_call_answer_timeout",      // call_action answer：時限內通話視窗沒有出現
+    "uia_call_decline_timeout",     // call_action decline：時限內來電通知沒有消失
+    "uia_call_hang_up_timeout",     // call_action hang_up：時限內通話視窗沒有關閉
+    "uia_call_action_unavailable",  // call_action set_camera：沒有背景方式
     "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
     "uia_candidate_name_mismatch",  // open_chat：候選的聊天室名稱不確定等於 title（chatName 為 null），不 Invoke
     "uia_open_title_preexisting",   // open_chat：Invoke 前已有標題相符的聊天室開著，無法確認開啟的是候選，不 Invoke（回應帶 window）
@@ -235,6 +249,7 @@ internal static partial class LineUia {
     public Selector AlertWindow;      // T6.3：LINE 的提示視窗（貼上格式詢問、檔案超過上限、格式不支援），owned window
     public string ImageDraftValue;    // T6.3：圖片貼進輸入框後的 Value（U+FFFC + \n）
     public InputMenuSpec InputMenu;   // 0.1.48：輸入框右鍵選單（背景貼上）；白名單沒有時為 null，只用 Ctrl+V
+    public CallSpec Call;             // T11.6：通話視窗（F9〈LINE 通話視窗〉）；白名單沒有時為 null，call_state／call_action 回 uia_call_unsupported
     public FileDialogSpec FileDialog; // T6.3：選檔視窗（Win32）
     public ChatSearchSpec ChatSearch; // 0.1.40：聊天清單搜尋框（白名單沒有時為 null，find_chat/open_chat 的 search 回 uia_search_unsupported）
     public List<Checkpoint> Checkpoints = new List<Checkpoint>();
@@ -349,6 +364,7 @@ internal static partial class LineUia {
           if (cs.ContainsKey("messagesSection")) p.ChatSearch.MessagesSection = Names(cs, "messagesSection");
           p.ChatSearch.SectionSuffix = Names(cs, "sectionSuffix");
         }
+        if (v.ContainsKey("call")) p.Call = ParseCallSpec(Obj(v, "call"));
         object[] checkpoints = Arr(v, "checkpoints");
         if (checkpoints.Length == 0) throw Invalid();
         foreach (object item in checkpoints) {
@@ -480,6 +496,45 @@ internal static partial class LineUia {
       object v; object[] a;
       if (!d.TryGetValue(key, out v) || (a = v as object[]) == null) throw Invalid();
       return a;
+    }
+    // 非負整數陣列，長度固定。
+    static int[] Ints(Dictionary<string, object> d, string key, int length) {
+      object[] a = Arr(d, key);
+      if (a.Length != length) throw Invalid();
+      var r = new int[length];
+      for (int i = 0; i < length; i++) {
+        if (!(a[i] is int) || (int)a[i] < 0) throw Invalid();
+        r[i] = (int)a[i];
+      }
+      return r;
+    }
+    static CallSpec ParseCallSpec(Dictionary<string, object> c) {
+      var s = new CallSpec();
+      s.ProcessName = Str(c, "processName");
+      s.ToastClass = Str(c, "toastClass");
+      s.GroupNotiClass = Str(c, "groupNotiClass");
+      s.VoiceClass = Str(c, "voiceClass");
+      s.GroupClass = Str(c, "groupClass");
+      s.VideoClass = Str(c, "videoClass");
+      s.PreviewClass = Str(c, "previewClass");
+      s.AlertClass = Str(c, "alertClass");
+      s.ButtonClass = Str(c, "buttonClass");
+      s.ToastWidth = OptInt(c, "toastWidth");
+      s.VideoToastMinHeight = OptInt(c, "videoToastMinHeight");
+      s.MinButtonSide = OptInt(c, "minButtonSide");
+      if (s.ToastWidth <= 0 || s.VideoToastMinHeight <= 0 || s.MinButtonSide <= 0) throw Invalid();
+      s.AnswerPoint = Ints(c, "answerPoint", 2);
+      s.AnswerVideoPoint = Ints(c, "answerVideoPoint", 2);
+      s.DeclinePoint = Ints(c, "declinePoint", 2);
+      s.NameRegion = Ints(c, "nameRegion", 4);
+      s.OcrLanguage = Str(c, "ocrLanguage");
+      s.GroupVoiceMarker = Names(c, "groupVoiceMarker");
+      s.GroupVideoMarker = Names(c, "groupVideoMarker");
+      s.JoinName = Names(c, "joinName");
+      s.StartName = Names(c, "startName");
+      s.EndName = Names(c, "endName");
+      s.GroupCountSuffix = Rx(Str(c, "groupCountSuffix"));
+      return s;
     }
     static Regex Rx(string pattern) {
       return new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
@@ -640,6 +695,11 @@ internal static partial class LineUia {
       sub["subsequence"] = IsSubsequence(value, full);
       return sub;
     }
+    if (command == "normalize_ocr_name") {
+      Dictionary<string, object> ocr = Ok();
+      ocr["name"] = NormalizeOcrName(RequireString(request, "text", MaxRequestChars));
+      return ocr;
+    }
     if (command == "counts_as_user_input") {
       // 0.1.38：基準 tick 之後有輸入（tickChanged）時，游標位置（baseline、now，各為 [x, y] 或 null）相同才算使用者的操作。
       bool tickChanged = RequireBool(request, "tickChanged");
@@ -759,7 +819,14 @@ internal static partial class LineUia {
         && command != "current_title" && command != "read_messages"
         && command != "check_state" && command != "set_text" && command != "send_enter" && command != "check_result"
         && command != "paste_image" && command != "send_file" && command != "restore_foreground" && command != "foreground"
-        && command != "line_windows") throw new UiaFailure("uia_command_unknown");
+        && command != "line_windows" && command != "call_state" && command != "call_action") throw new UiaFailure("uia_command_unknown");
+    string callAction = null;
+    if (command == "call_action") {
+      callAction = RequireString(request, "action", 20);
+      if (callAction != "answer" && callAction != "decline" && callAction != "hang_up" && callAction != "set_camera") {
+        throw new UiaFailure("uia_argument_invalid").With("argument", "action");
+      }
+    }
     // 前景視窗：send_to_target 在開聊天室之前記下（開聊天室就會把 LINE 拉到前景），結果確定後用 restore_foreground 還原。不碰 LINE。
     if (command == "foreground") {
       Dictionary<string, object> fg = Ok();
@@ -857,6 +924,17 @@ internal static partial class LineUia {
     if (command == "restore_foreground") return RestoreForeground(line, prevForeground);
     // 送出中的光暈（0.1.36）：LINE 可見頂層視窗的螢幕矩形，只讀，不碰 LINE。
     if (command == "line_windows") return LineWindows(line);
+    if (command == "call_state" || command == "call_action") {
+      try {
+        Profile callProfile = RequireProfile(whitelist, line.Version);
+        return command == "call_state" ? CallState(callProfile, line) : CallAction(callProfile, line, callAction);
+      } catch (UiaFailure f) {
+        if (!f.Extra.ContainsKey("version")) f.Extra["version"] = line.Version;
+        throw;
+      } catch (ElementNotAvailableException) {
+        throw new UiaFailure("uia_element_unavailable").With("version", line.Version);
+      }
+    }
     try {
       Profile profile = RequireProfile(whitelist, line.Version);
       ChatTypeKind chatKind = ChatTypeOf(chatType, profile);  // 白名單沒有這個 chatType 時，在讀 LINE 畫面之前回參數錯誤

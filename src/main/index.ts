@@ -36,7 +36,7 @@ import { approvalLogState, checkSendFile, createSendLogger, createSendQueue, Sli
 import { callVisible, createApprovalBroker, createPermissionGuard, createSendRecheck, decideCallAction, isVisible, targetFromArguments,
   type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
-import { collectPlainTexts, createChatWindowFinder, createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
+import { collectPlainTexts, createCallControl, createChatWindowFinder, createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
   createLineWindowReader, createStateChecker, createUiaClient,
   previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
 
@@ -99,7 +99,11 @@ const PERMISSION_CONFIG: PermissionGuardConfig = {
 /** F9 通話的設定值。 */
 const CALL_CONFIG = {
   streamPort: 38572,
-  watchIntervalMs: 1_000,
+  // 每次讀取啟動一次 LineUia（含聊天清單快照），2 秒一次。
+  watchIntervalMs: 2_000,
+  readTimeoutMs: 8_000,
+  // 群組加入最長：開聊天室、加入、確認、等通話視窗（約 20 秒）。
+  actionTimeoutMs: 30_000,
 } as const;
 
 /**
@@ -990,13 +994,25 @@ function createAgentIpcDeps(db: DatabaseSync | null): AgentIpcDeps {
 
 /**
  * F9 通話的組裝：來電偵測（CallWatcher）、串流接口（CallStreamServer）、6 個通話工具。
- * LINE 通話視窗的 UIA 讀取與操作（LineUia.Call.cs）要等 T11.2 調查；在那之前 port 回 call_watch_unavailable／call_action_unavailable。
- * call_log 只記 callId、聊天室、動作與結果碼。
+ * LINE 通話視窗的 UIA 讀取與操作走 LineUia call_state／call_action（T11.6，F9〈LINE 通話視窗〉）。
+ * call_log 只記 callId、聊天室、動作與結果碼；log 不記名稱。
  */
-function createCallWiring(db: DatabaseSync, permissionStore: PermissionStore, queries: MessageQueryRepository): McpTool[] {
+function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: PermissionStore, queries: MessageQueryRepository): McpTool[] {
   const calls = new CallRepository(db);
   const settingsStore = new SettingsRepository(db);
-  const statePort: CallStatePort = { read: () => Promise.resolve({ ok: false, code: 'call_watch_unavailable' }) };
+  const uia = (timeoutMs: number) => createUiaClient({
+    exePath: join(binDir, UIA_CONFIG.exeName), whitelistPath: join(binDir, UIA_CONFIG.whitelistName), timeoutMs });
+  const reader = createCallControl(uia(CALL_CONFIG.readTimeoutMs));
+  const actor = createCallControl(uia(CALL_CONFIG.actionTimeoutMs));
+  const statePort: CallStatePort = {
+    read: async (signal) => {
+      const read = await reader.read(signal);
+      if (!read.ok) return { ok: false, code: read.code };
+      const c = read.call;
+      return { ok: true, call: c.phase === 'none' ? { phase: 'none' }
+        : { phase: c.phase, title: c.title, media: c.media, camera: c.camera, kind: c.kind } };
+    },
+  };
   const chatOf = (state: { chatType: string | null; chatId: string | null }) => state.chatType && state.chatId
     ? { level: permissionStore.getLevel(state.chatType, state.chatId), callAnswer: calls.isCallAnswer(state.chatType, state.chatId) }
     : null;
@@ -1015,8 +1031,10 @@ function createCallWiring(db: DatabaseSync, permissionStore: PermissionStore, qu
   const watcher = new CallWatcher({
     port: statePort,
     intervalMs: CALL_CONFIG.watchIntervalMs,
-    resolveChat: (title) => {
-      const same = queries.listTargetsByExactName(title);
+    resolveChat: (title, kind) => {
+      // 1 對 1 只找 direct，群組只找 group／room；名稱要完全相同而且只有一個（OCR 讀錯就對不到，不能接）。
+      const same = queries.listTargetsByExactName(title).filter((t) => kind === null
+        || (kind === 'direct' ? t.chatType === 'direct' : t.chatType === 'group' || t.chatType === 'room'));
       const only = same.length === 1 ? same[0] : undefined;
       return only ? { chatType: only.chatType, chatId: only.chatId } : null;
     },
@@ -1049,7 +1067,13 @@ function createCallWiring(db: DatabaseSync, permissionStore: PermissionStore, qu
       const decision = decideCallAction({ action, chat: chatOf(state), accountVerified, agent: caller.status });
       return decision.allowed ? null : decision.code;
     },
-    act: () => Promise.resolve({ ok: false, code: 'call_action_unavailable' }),
+    act: async (action, _options, signal) => {
+      const done = await actor.act(action, signal);
+      // 只記代碼；操作完立刻重讀一次狀態。
+      if (!done.ok) logger.info('call', 'action failed', { action, code: done.code, cause: done.cause });
+      void watcher.tick();
+      return done.ok ? { ok: true } : { ok: false, code: done.code };
+    },
     openStream: (callId) => ({ url: stream.url(), token: stream.tokens.issue(callId) }),
     log: (entry) => {
       try {
@@ -1143,7 +1167,7 @@ async function startMcpServer(): Promise<void> {
   const dispatcher = new McpDispatcher({
     config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
     tools: createToolRegistry([...readTools, findTool, ...(send ? [send.tool] : []),
-      ...(database && queries ? createCallWiring(database, permissionStore, queries) : []),
+      ...(database && queries ? createCallWiring(database, binDir, permissionStore, queries) : []),
       ...(database ? [createRegistrationWiring(database)] : [])]),
     rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),
     guard: createPermissionGuard({ store: permissionStore, config: PERMISSION_CONFIG, resolveTarget }),

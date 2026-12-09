@@ -44,7 +44,8 @@ describe('decideCallAction', () => {
 });
 
 describe('nextCallState', () => {
-  const prevOf: Record<string, CallState> = { none: NO_CALL, ringing: RINGING as CallState, active: ACTIVE as CallState };
+  const prevOf: Record<string, CallState> = { none: NO_CALL, ringing: RINGING as CallState, active: ACTIVE as CallState,
+    unnamed: { ...NO_CALL, phase: 'ringing', callId: 'call-3', media: 'voice', camera: false } };
   it.each(NEXT_CALL_CASES)('$name', ({ prev, observed, chat, newId, expected }) => {
     expect(nextCallState(prevOf[prev] ?? NO_CALL, observed as ObservedCall, chat as ResolvedChat, newId)).toEqual(expected);
   });

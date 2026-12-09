@@ -369,6 +369,15 @@ export const SUBSEQUENCE_CASE: ContractCase = {
     { ok: true, subsequence: false }, { ok: true, subsequence: true }, invalidArg('value'),
   ],
 };
+/** T11.6：OCR 在中日韓字之間插入的空白拿掉，英文單字之間的空白保留（假名稱）。 */
+const ocrName = (text: unknown) => ({ command: 'normalize_ocr_name', text });
+export const OCR_NAME_CASE: ContractCase = {
+  requests: [ocrName('測 試 名 稱'), ocrName(' 假 名  Ab cd '), ocrName('Fake Name'), ocrName('假 Ab 名'), ocrName('   '), ocrName(3)],
+  expected: [
+    { ok: true, name: '測試名稱' }, { ok: true, name: '假名  Ab cd' }, { ok: true, name: 'Fake Name' }, { ok: true, name: '假 Ab 名' },
+    invalidArg('text'), invalidArg('text'),
+  ],
+};
 /** 0.1.38：基準之後有輸入時，游標沒動才算使用者的操作（移動滑鼠不算）。 */
 const userInput = (tickChanged: unknown, baseline: unknown, now: unknown) => ({ command: 'counts_as_user_input', tickChanged, baseline, now });
 export const USER_INPUT_CASE: ContractCase = {

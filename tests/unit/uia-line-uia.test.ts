@@ -61,6 +61,7 @@ import {
   INPUT_GATE_INVALID_CASE,
   RESTORE_CASE,
   SUBSEQUENCE_CASE,
+  OCR_NAME_CASE,
   USER_INPUT_CASE,
   SEARCH_RANGE_CASE,
   MESSAGE_RANGE_CASE,
@@ -359,6 +360,10 @@ describe('not disturbing the user (decide_input_gate, decide_restore)', () => {
 
   it('treats only a subsequence of the typed text as our own leftover (background clear)', () => {
     expectPure(SUBSEQUENCE_CASE);
+  });
+
+  it('removes the spaces OCR puts between CJK characters and keeps the ones between Latin words', () => {
+    expectPure(OCR_NAME_CASE);
   });
 
   it('rejects missing or out-of-range ticks and idleMs', () => {

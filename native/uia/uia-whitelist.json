@@ -30,6 +30,18 @@
       "alertWindow": { "chain": "^(AllInOneWindow|ChatWindow)/AlertWindow$" },
       "imageDraftValue": "￼\n",
       "inputMenu": { "class": "LcContextMenu", "itemClass": "LcContextMenuItem", "paste": ["貼上"] },
+      "call": {
+        "processName": "LineCall",
+        "toastClass": "CallMessageToastWindow_QMLTYPE_4", "groupNotiClass": "GroupCallNotiWindow_QMLTYPE_2",
+        "voiceClass": "VoiceCallWindow", "groupClass": "GroupCallWindow", "videoClass": "VideoCallWindow_QMLTYPE_75",
+        "previewClass": "CallPreviewWindow_QMLTYPE_91", "alertClass": "AlertWindow", "buttonClass": "LcButton",
+        "toastWidth": 304, "videoToastMinHeight": 150, "minButtonSide": 50,
+        "answerPoint": [272, 32], "answerVideoPoint": [272, 36], "declinePoint": [226, 33], "nameRegion": [55, 4, 160, 28],
+        "ocrLanguage": "zh-Hant-TW",
+        "groupVoiceMarker": ["群組語音通話已開始。"], "groupVideoMarker": ["群組視訊通話已開始。"],
+        "joinName": ["加入"], "startName": ["開始"], "endName": ["結束通話", "退出"],
+        "groupCountSuffix": " \\(\\d+\\)$"
+      },
       "fileDialog": { "class": "#32770", "title": "開啟", "openId": 1, "cancelId": 2, "fileNameId": 1148, "openText": "開啟(&O)", "cancelText": "取消" },
       "chatSearch": { "box": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcWidget/LcTextField$", "controlType": "Edit" }, "chatsSection": ["聊天"], "messagesSection": ["訊息"], "sectionSuffix": [", 關閉清單"] },
       "checkpoints": [

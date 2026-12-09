@@ -68,18 +68,33 @@ if ($LASTEXITCODE -ne 0) { throw "csc failed for AttachmentBroker (exit $LASTEXI
 $uiaRoot = Join-Path $nativeRoot 'uia'
 $wpfRoot = Join-Path $frameworkRoot 'WPF'
 $uiaOutput = Join-Path $binRoot 'LineUia.exe'
+# T11.6: Windows.Media.Ocr (WinRT) for the 1:1 caller name. Build time needs the Windows SDK union metadata and the
+# .NET Framework System.Runtime facade; at run time Windows 10 provides the WinRT types.
+$kitsRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\UnionMetadata'
+$winmd = Get-ChildItem -LiteralPath $kitsRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d+(\.\d+){3}$' } |
+  Sort-Object { [version]$_.Name } -Descending |
+  ForEach-Object { Join-Path $_.FullName 'Windows.winmd' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $winmd) { throw "Windows SDK Windows.winmd not found under $kitsRoot" }
+$refRoot = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework'
+$facade = Get-ChildItem -LiteralPath $refRoot -Directory -Filter 'v4.*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending |
+  ForEach-Object { Join-Path $_.FullName 'Facades\System.Runtime.dll' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $facade) { throw ".NET Framework System.Runtime facade not found under $refRoot" }
 $uiaArguments = @(
-  '/nologo', '/target:exe', '/platform:x64', '/optimize+',
+  '/nologo', '/target:exe', '/platform:x64', '/optimize+', '/nowarn:1701',
   "/out:$uiaOutput",
   "/reference:$(Join-Path $frameworkRoot 'System.Web.Extensions.dll')",
   "/reference:$(Join-Path $wpfRoot 'UIAutomationClient.dll')",
   "/reference:$(Join-Path $wpfRoot 'UIAutomationTypes.dll')",
   "/reference:$(Join-Path $wpfRoot 'WindowsBase.dll')",
   "/reference:$(Join-Path $frameworkRoot 'System.Drawing.dll')",
+  "/reference:$(Join-Path $frameworkRoot 'System.Runtime.WindowsRuntime.dll')",
+  "/reference:$facade",
+  "/reference:$winmd",
   (Join-Path $uiaRoot 'LineUia.cs'),
   (Join-Path $uiaRoot 'LineUia.Locate.cs'),
   (Join-Path $uiaRoot 'LineUia.Act.cs'),
-  (Join-Path $uiaRoot 'LineUia.Check.cs')
+  (Join-Path $uiaRoot 'LineUia.Check.cs'),
+  (Join-Path $uiaRoot 'LineUia.Call.cs')
 )
 & $compiler @uiaArguments
 if ($LASTEXITCODE -ne 0) { throw "csc failed for LineUia (exit $LASTEXITCODE)" }

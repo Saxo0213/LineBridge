@@ -62,4 +62,12 @@ export const NEXT_CALL_CASES = [
     observed: { phase: 'ringing', title: 'Fake B', media: 'video', camera: false }, chat: null,
     expected: { phase: 'ringing', callId: 'call-2', chatId: null, title: 'Fake B', chatType: null, media: 'video', camera: false } },
   { name: 'the call ends', prev: 'active', newId: 'call-9', observed: { phase: 'none' }, chat: null, expected: NONE },
+  { name: 'an answered 1:1 voice call without a name keeps the caller', prev: 'ringing', newId: 'call-9',
+    observed: { phase: 'active', title: null, media: 'voice', camera: false }, chat: null, expected: ACTIVE },
+  { name: 'a ringing call whose name could not be read has no chat', prev: 'none', newId: 'call-3',
+    observed: { phase: 'ringing', title: null, media: 'voice', camera: false }, chat: null,
+    expected: { phase: 'ringing', callId: 'call-3', chatId: null, title: null, chatType: null, media: 'voice', camera: false } },
+  { name: 'a name read later fills in the same call', prev: 'unnamed', newId: 'call-9',
+    observed: { phase: 'ringing', title: 'Fake A', media: 'voice', camera: false }, chat: { chatType: 'direct', chatId: 'uA' },
+    expected: { ...RINGING, callId: 'call-3' } },
 ] as const;

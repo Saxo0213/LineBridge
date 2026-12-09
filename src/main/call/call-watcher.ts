@@ -7,7 +7,8 @@ import { NO_CALL, type CallState } from './call-types.js';
 /** UIA 讀到的樣子（還沒有 callId，也還沒對到聊天室）。 */
 export type ObservedCall =
   | { phase: 'none' }
-  | { phase: 'ringing' | 'active'; title: string; media: 'voice' | 'video'; camera: boolean };
+  /** title：讀不到時是 null（1 對 1 語音通話視窗沒有名稱、OCR 失敗、鎖定中）；camera：讀不到時是 null（視訊視窗）。 */
+  | { phase: 'ringing' | 'active'; title: string | null; media: 'voice' | 'video'; camera: boolean | null; kind?: 'direct' | 'group' | null };
 
 export interface CallStatePort {
   read(signal: AbortSignal): Promise<{ ok: true; call: ObservedCall } | { ok: false; code: string }>;
@@ -19,17 +20,19 @@ export type ResolvedChat = { chatType: ChatType; chatId: string } | null;
  * 純函式：前一個狀態 + 這次讀到的 → 新的狀態。
  * - none → ringing／active：新的一通，用 newId。
  * - 通話中（ringing ↔ active）名稱不變：同一通，保留 callId。名稱變了視為另一通。
+ * - 這次或上次讀不到名稱（null）：當成同一通，沿用讀得到的那個名稱與聊天室（1 對 1 接通後的語音視窗沒有名稱）。
  * - → none：結束。
  */
 export function nextCallState(prev: CallState, observed: ObservedCall, chat: ResolvedChat, newId: string): CallState {
   if (observed.phase === 'none') return NO_CALL;
-  const same = prev.phase !== 'none' && prev.callId !== null && prev.title === observed.title;
+  const same = prev.phase !== 'none' && prev.callId !== null && (observed.title === null || prev.title === null || prev.title === observed.title);
+  const keep = same && observed.title === null;
   return {
     phase: observed.phase,
     callId: same ? prev.callId : newId,
-    chatId: chat?.chatId ?? null,
-    title: observed.title,
-    chatType: chat?.chatType ?? null,
+    chatId: keep ? prev.chatId : chat?.chatId ?? null,
+    title: keep ? prev.title : observed.title,
+    chatType: keep ? prev.chatType : chat?.chatType ?? null,
     media: observed.media,
     camera: observed.camera,
   };
@@ -37,7 +40,8 @@ export function nextCallState(prev: CallState, observed: ObservedCall, chat: Res
 
 export interface CallWatcherDeps {
   port: CallStatePort;
-  resolveChat(title: string): ResolvedChat;
+  /** 名稱 → 聊天室（kind 是 direct／group 時只找那一種）。 */
+  resolveChat(title: string, kind: 'direct' | 'group' | null): ResolvedChat;
   intervalMs: number;
   /** 狀態改變時（callId、phase 或鏡頭）。 */
   onChange(next: CallState, prev: CallState): void;
@@ -88,7 +92,7 @@ export class CallWatcher {
         return;
       }
       this.lastError = null;
-      const chat = result.call.phase === 'none' ? null : this.deps.resolveChat(result.call.title);
+      const chat = result.call.phase === 'none' || result.call.title === null ? null : this.deps.resolveChat(result.call.title, result.call.kind ?? null);
       const next = nextCallState(this.state, result.call, chat, randomUUID());
       const prev = this.state;
       this.state = next;

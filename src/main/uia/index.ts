@@ -20,6 +20,9 @@ export type { FillTextResult, MessageListSnapshot, PressEnterResult, RestoreFore
 export { CLIPBOARD_ERROR_CODES, createImagePaster, pasteImageCode } from './act/clipboard.js';
 export type { ClipboardErrorCode, ImagePaster, ImagePasteConfig, PasteImageResult } from './act/clipboard.js';
 export { createFileDialogSender, FILE_DIALOG_ERROR_CODES, fileMayHaveSent, sendFileCode } from './act/file-dialog.js';
+// 通話（T11.6）：讀通話狀態、接聽／拒接／掛斷。
+export { callActionCode, createCallControl, parseCallState } from './act/call-control.js';
+export type { CallControl, CallControlAction, CallControlErrorCode, ObservedCallState } from './act/call-control.js';
 export type { FileDialogConfig, FileDialogErrorCode, FileDialogSender, SendFileResult } from './act/file-dialog.js';
 // 檢查層：狀態檢查、結果檢查（T5.3），由系統組合。
 export { createStateChecker, STATE_CHECK_ERROR_CODES, stateCheckCode } from './check/state-check.js';
