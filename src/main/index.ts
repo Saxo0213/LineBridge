@@ -3,8 +3,8 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_ACCOUNT_FOLDER, ensureAccountDirs, ensureAppDirs, LEGACY_DATA_ITEMS, resolveAppPaths, type AppPaths } from './paths.js';
-import { accountKey, applyDecision, decideAccount, listAccountFolders, moveLegacyData, readRegistry, writeRegistry,
-  type AccountRegistry } from './accounts/index.js';
+import { accountKey, applyDecision, decideAccount, INITIAL_SEND_GUARD, listAccountFolders, moveLegacyData, nextSendGuard, readRegistry,
+  writeRegistry, type AccountRegistry } from './accounts/index.js';
 import { clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest, writeClearDataRequest } from './data-reset.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, MIN_WINDOW_WIDTH, openingBounds, readSettings, writeSettings, type AppSettings } from './app-settings.js';
@@ -440,7 +440,9 @@ let accountChangePrompted = false;
  * M12：電腦版 LINE 的帳號已確認和目前資料夾相同時才允許送出。
  * checkOfficialAccount 回 ok 或同步進入 monitoring 時設為 true；同步離開監控（重試、停止、結構變更）時設為 false。
  */
-let accountVerified = false;
+let accountVerified = INITIAL_SEND_GUARD.verified;
+/** 這次離開監控後已經重讀過帳號（accounts/send-guard.ts）。 */
+let accountRecheckUsed = INITIAL_SEND_GUARD.recheckUsed;
 
 /**
  * M12：官方 LINE 換了帳號。先停止 MCP（不再讀舊帳號的資料、也不會送到錯的聊天室），
@@ -541,13 +543,16 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     busy: () => runtime().state.closing || runtime().state.externalImportOwner !== null,
     // syncStatus：寫 log（只記狀態與代碼），並發到 event bus（T4.1）。
     onStatus: (status) => {
-      // M12（0.1.25）：執行中換帳號時，監控用原帳號的 MID 讀新帳號的 DB，回 mid_or_schema_mismatch 停止，
-      // 而重試走 resumeExternalMonitor，不會再經過 checkAccount。所以同步離開監控就停送；
-      // 回到 monitoring 代表 bridge 又用原帳號的 MID 驗證通過，才恢復。importing 只在 checkAccount 通過後出現，維持原值。
-      if (status.state === 'monitoring') accountVerified = true;
-      else if (status.state !== 'importing' && accountVerified) {
-        accountVerified = false;
-        logger.info('accounts', 'send blocked', { reason: 'sync_not_monitoring' });
+      // M12：執行中換帳號時，監控用原帳號的 MID 讀新帳號的 DB，回 mid_or_schema_mismatch 停止，
+      // 而重試走 resumeExternalMonitor，不會再經過 checkAccount。規則見 accounts/send-guard.ts。
+      const guard = nextSendGuard({ verified: accountVerified, recheckUsed: accountRecheckUsed }, status);
+      if (accountVerified && !guard.verified) logger.info('accounts', 'send blocked', { reason: 'sync_not_monitoring' });
+      accountVerified = guard.verified;
+      accountRecheckUsed = guard.recheckUsed;
+      if (guard.recheck) {
+        // 0.1.26：走同步啟動重讀帳號；換了帳號時 checkAccount 跳「LINE 帳號已變更」視窗。
+        logger.info('accounts', 'recheck', { reason: 'mid_or_schema_mismatch' });
+        setImmediate(() => { void supervisor.run(); });
       }
       logger.info('sync', 'status', { state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });
       eventBus.emit({ type: 'syncStatus', seq: nextSyncSeq(), state: status.state, code: syncLogCode(status.code, null), retryInMs: status.retryInMs });

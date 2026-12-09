@@ -17,3 +17,4 @@ export {
   type LegacyMoveResult,
   type RegistryRead,
 } from './account-registry.js';
+export { INITIAL_SEND_GUARD, nextSendGuard, type SendGuard } from './send-guard.js';
