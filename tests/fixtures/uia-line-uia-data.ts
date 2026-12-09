@@ -369,6 +369,31 @@ export const SUBSEQUENCE_CASE: ContractCase = {
     { ok: true, subsequence: false }, { ok: true, subsequence: true }, invalidArg('value'),
   ],
 };
+/** 0.1.38：基準之後有輸入時，游標沒動才算使用者的操作（移動滑鼠不算）。 */
+const userInput = (tickChanged: unknown, baseline: unknown, now: unknown) => ({ command: 'counts_as_user_input', tickChanged, baseline, now });
+export const USER_INPUT_CASE: ContractCase = {
+  requests: [userInput(false, [1, 2], [1, 2]), userInput(true, [1, 2], [1, 2]), userInput(true, [1, 2], [-5, 2]), userInput(true, null, [1, 2]),
+    userInput(true, [1.5, 2], [1, 2]), userInput('x', [1, 2], [1, 2])],
+  expected: [
+    { ok: true, userInput: false }, { ok: true, userInput: true }, { ok: true, userInput: false }, { ok: true, userInput: true },
+    invalidArg('baseline'), invalidArg('tickChanged'),
+  ],
+};
+/** 0.1.40：聊天清單搜尋結果（假名稱）→ 聊天區的列範圍。 */
+const searchRange = (names: unknown) => ({ command: 'search_chat_range', version: MEASURED_VERSION, names });
+export const SEARCH_RANGE_CASE: ContractCase = {
+  requests: [
+    searchRange(['聊天, 2, 關閉清單', 'fake A, hi, 下午 3:00', 'fake A, 3人', '訊息, 1, 關閉清單', 'fake A, hi, 下午 3:00']),
+    searchRange(['訊息, 1, 關閉清單', 'fake B, hi, 下午 3:00']),
+    searchRange(['fake A, hi, 下午 3:00']),
+    searchRange([]),
+    searchRange(['聊天, 3, 關閉清單', 'fake A, hi, 下午 3:00']),
+  ],
+  expected: [
+    { ok: true, range: [1, 3] }, { ok: true, range: [1, 1] }, { ok: true, range: null }, { ok: true, range: null },
+    { ok: false, code: 'uia_search_incomplete', expected: 3, listed: 1 },
+  ],
+};
 const restore = (prevValid: unknown, prevIsLine: unknown, currentIsLine: unknown) => ({ command: 'decide_restore', prevValid, prevIsLine, currentIsLine });
 export const RESTORE_CASE: ContractCase = {
   requests: [restore(true, false, true), restore(true, false, false), restore(true, true, true), restore(false, false, true), restore(true, false, 1)],

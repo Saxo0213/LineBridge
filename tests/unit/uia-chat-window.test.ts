@@ -58,6 +58,7 @@ import {
   EXPECTED_LINE_UIA_EXE_EXISTS,
   type ContentFinderCase,
   type WindowTable,
+  FINDER_SEARCH_CASES,
 } from '../fixtures/uia-chat-window-data.ts';
 
 /** 指令 → 回應的 UiaClient（固定回應，或依參數決定回應的資料表）。 */
@@ -119,6 +120,10 @@ describe('decideCandidates', () => {
 describe('createChatWindowFinder', () => {
   it('opens the single candidate and returns window, title match and chat kind', async () => {
     expect(await find(FINDER_OPEN_TABLE)).toEqual(FINDER_OPEN_EXPECTED);
+  });
+
+  it.each(FINDER_SEARCH_CASES)('uses the chat-list search box, or the filter switch when search fails: $name', async ({ table }) => {
+    expect(await find(table)).toEqual(FINDER_OPEN_EXPECTED);
   });
 
   it('treats a preexisting matching window as already open', async () => {

@@ -87,6 +87,13 @@ internal static partial class LineUia {
     "uia_filter_not_found",         // 找不到聊天清單篩選「全部」鈕，或不只一個（回應帶 matched）
     "uia_filter_switch_failed",     // 送鍵前焦點不在「全部」鈕（不送鍵）；或送鍵後焦點不在「全部」、主視窗輸入框 Value 改變（帶 draftChanged）
     "uia_chat_not_found",           // 聊天清單沒有同名候選
+    "uia_search_unsupported",       // find_chat／open_chat search：這個 LINE 版本的白名單沒有 chatSearch
+    "uia_search_box_not_found",     // search：聊天清單搜尋框不是剛好一個（回應帶 matched），或讀不到 Value、矩形
+    "uia_search_busy",              // search：搜尋框原本就有字（使用者正在用），不碰
+    "uia_search_click_failed",      // search：背景點擊搜尋框或結果列失敗（座標落在視窗外、列不在可見範圍內）
+    "uia_search_type_failed",       // search：時限內搜尋框 Value 沒有變成 title（已嘗試清空，回應帶 searchCleared）
+    "uia_search_no_result",         // search：時限內沒有出現搜尋結果（第一列不是區標題），或結果一直在變
+    "uia_search_incomplete",        // search：聊天區的列數和區標題的數量不同（收合或沒有全部列出；回應帶 expected、listed）
     "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
     "uia_candidate_name_mismatch",  // open_chat：候選的聊天室名稱不確定等於 title（chatName 為 null），不 Invoke
     "uia_open_title_preexisting",   // open_chat：Invoke 前已有標題相符的聊天室開著，無法確認開啟的是候選，不 Invoke（回應帶 window）
@@ -223,7 +230,15 @@ internal static partial class LineUia {
     public Selector AlertWindow;      // T6.3：LINE 的提示視窗（貼上格式詢問、檔案超過上限、格式不支援），owned window
     public string ImageDraftValue;    // T6.3：圖片貼進輸入框後的 Value（U+FFFC + \n）
     public FileDialogSpec FileDialog; // T6.3：選檔視窗（Win32）
+    public ChatSearchSpec ChatSearch; // 0.1.40：聊天清單搜尋框（白名單沒有時為 null，find_chat/open_chat 的 search 回 uia_search_unsupported）
     public List<Checkpoint> Checkpoints = new List<Checkpoint>();
+  }
+
+  // 聊天清單搜尋（research-chatlist-search.md）：搜尋框、結果區標題「<區名>, <數量><sectionSuffix>」、聊天區的區名。
+  internal sealed class ChatSearchSpec {
+    public Selector Box;
+    public HashSet<string> ChatsSection;
+    public HashSet<string> SectionSuffix;
   }
 
   internal sealed class FileDialogSpec {
@@ -303,6 +318,15 @@ internal static partial class LineUia {
         if (p.FileDialog.OpenId <= 0 || p.FileDialog.CancelId <= 0 || p.FileDialog.FileNameId <= 0 || p.FileDialog.OpenId == p.FileDialog.CancelId) throw Invalid();
         p.FileDialog.OpenText = Str(fd, "openText");
         p.FileDialog.CancelText = Str(fd, "cancelText");
+        object search;
+        if (v.TryGetValue("chatSearch", out search)) {
+          Dictionary<string, object> cs = search as Dictionary<string, object>;
+          if (cs == null) throw Invalid();
+          p.ChatSearch = new ChatSearchSpec();
+          p.ChatSearch.Box = Sel(Obj(cs, "box"));
+          p.ChatSearch.ChatsSection = Names(cs, "chatsSection");
+          p.ChatSearch.SectionSuffix = Names(cs, "sectionSuffix");
+        }
         object[] checkpoints = Arr(v, "checkpoints");
         if (checkpoints.Length == 0) throw Invalid();
         foreach (object item in checkpoints) {
@@ -594,10 +618,27 @@ internal static partial class LineUia {
       sub["subsequence"] = IsSubsequence(value, full);
       return sub;
     }
+    if (command == "counts_as_user_input") {
+      // 0.1.38：基準 tick 之後有輸入（tickChanged）時，游標位置（baseline、now，各為 [x, y] 或 null）相同才算使用者的操作。
+      bool tickChanged = RequireBool(request, "tickChanged");
+      Dictionary<string, object> input = Ok();
+      input["userInput"] = CountsAsUserInput(tickChanged, OptionalPoint(request, "baseline"), OptionalPoint(request, "now"));
+      return input;
+    }
     if (command != "check_version" && command != "parse_chat_item" && command != "match_title" && command != "chat_kind"
-        && command != "decide_send_result" && command != "decide_media_result") throw new UiaFailure("uia_command_unknown");
+        && command != "decide_send_result" && command != "decide_media_result" && command != "search_chat_range") throw new UiaFailure("uia_command_unknown");
     RequireWhitelist(whitelist, whitelistError);
     string version = RequireString(request, "version", 64);
+    if (command == "search_chat_range") {
+      // 0.1.40：搜尋結果各列的 Name（names）→ 聊天區的列範圍；結果還沒出來為 null。
+      List<string> names = RequireTail(request, "names", MaxListIndex);
+      Profile sp = RequireProfile(whitelist, version);
+      if (sp.ChatSearch == null) throw new UiaFailure("uia_search_unsupported");
+      int[] range = SearchChatRange(names, sp.ChatSearch, sp.Format.Separator);
+      Dictionary<string, object> r = Ok();
+      r["range"] = range == null ? null : new List<object> { range[0], range[1] };
+      return r;
+    }
     if (command == "decide_media_result") {
       // T6.3：圖片、檔案結果檢查一輪的輸入。另加 alertSeen（看過提示視窗）、watchDone（已觀察滿 alertWatchMs）。
       string media = OptionalMedia(request, true);
@@ -741,6 +782,7 @@ internal static partial class LineUia {
     string chatType = null;
     // 0.1.21：currentFilter=true 時不切「全部」篩選（切篩選要 SetFocus，會把 LINE 拉到前景）。呼叫者只在 DB 沒有同名聊天室時才這樣用。
     bool currentFilter = false;
+    bool search = false;
     if (command == "find_chat" || command == "open_chat") {
       title = RequireString(request, "title", MaxNameChars);
       pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
@@ -748,6 +790,11 @@ internal static partial class LineUia {
       if (request.ContainsKey("currentFilter")) {
         if (!(request["currentFilter"] is bool)) throw new UiaFailure("uia_argument_invalid").With("argument", "currentFilter");
         currentFilter = (bool)request["currentFilter"];
+      }
+      // 0.1.40：search=true 用聊天清單搜尋框找、開（不切篩選、不切前景）；和 currentFilter 不能同時用。
+      if (request.ContainsKey("search")) {
+        if (!(request["search"] is bool) || ((bool)request["search"] && currentFilter)) throw new UiaFailure("uia_argument_invalid").With("argument", "search");
+        search = (bool)request["search"];
       }
     }
     if (command == "read_messages") {
@@ -780,7 +827,9 @@ internal static partial class LineUia {
       }
       // 0.1.37：只在會打擾使用者時才等閒置：切篩選（一定切前景）；開聊天室時 LINE 在前景（使用者可能正在 LINE 打字，
       // 換掉主視窗的聊天室會取消組字）。LINE 不在前景時背景點擊開啟不影響使用者，不等；退回 Invoke（會切前景）前在 OpenChat 裡等。
-      if ((command == "open_chat" && IsLineWindow(GetForegroundWindow(), line)) || (command == "find_chat" && !currentFilter)) {
+      // 0.1.40：search 打字進搜尋框、換掉清單，LINE 在前景時同樣先等閒置；LINE 不在前景時全程背景，不等。
+      bool lineInFront = IsLineWindow(GetForegroundWindow(), line);
+      if ((command == "open_chat" && lineInFront) || (command == "find_chat" && !currentFilter && (!search || lineInFront))) {
         WaitIdle(GuardIdleMs, GuardIdleWaitMs);
       }
       if (command == "set_text" || command == "paste_image") foreground = GetForegroundWindow();
@@ -795,12 +844,13 @@ internal static partial class LineUia {
       }
       // find_chat、open_chat 都先把篩選切回「全部」，兩次列舉的清單才一致，也不會漏掉同名候選。
       // 0.1.21：currentFilter 時沿用目前的篩選（不碰焦點）。
+      if (command == "find_chat" && search) return FindChatBySearch(profile, scene, line, title, chatKind, pollMs);
       if (command == "find_chat") {
         return FindChat(profile, currentFilter ? scene : EnsureAllFilter(profile, scene, line, pollMs), title, chatKind, line.Version);
       }
       if (command == "open_chat") {
-        return OpenChat(profile, currentFilter ? scene : EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, chatKind,
-          timeoutMs, pollMs);
+        return OpenChat(profile, currentFilter || search ? scene : EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, chatKind,
+          timeoutMs, pollMs, search);
       }
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
@@ -854,6 +904,15 @@ internal static partial class LineUia {
     object v;
     if (!request.TryGetValue(key, out v) || !(v is bool)) throw new UiaFailure("uia_argument_invalid").With("argument", key);
     return (bool)v;
+  }
+
+  // 游標位置 [x, y]（整數）；沒有或 null → null。
+  static ScreenPoint? OptionalPoint(Dictionary<string, object> request, string key) {
+    object v;
+    if (!request.TryGetValue(key, out v) || v == null) return null;
+    object[] xy = v as object[];
+    if (xy == null || xy.Length != 2 || !(xy[0] is int) || !(xy[1] is int)) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    return new ScreenPoint { X = (int)xy[0], Y = (int)xy[1] };
   }
 
   // 要送出的文字：1～MaxTextChars 字、不是只有空白、不含控制字元（換行、Tab 沒有實測：Enter 在輸入框裡就是送出）。

@@ -139,10 +139,31 @@ internal static partial class LineUia {
     return true;
   }
 
+  [StructLayout(LayoutKind.Sequential)] struct WindowPlacement {
+    public int Length, Flags, ShowCmd;
+    public POINT MinPosition, MaxPosition;
+    public WindowRect NormalPosition;
+  }
+  [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr window, ref WindowPlacement placement);
+
+  // 螢幕座標 → client 座標。0.1.40：最小化時 UIA 矩形仍是還原後的位置，ScreenToClient 會用 -32000 換算（research-chatlist-search.md B5），
+  // 改用還原後的視窗位置（rcNormalPosition；LINE 主視窗沒有非 client 區：client 原點等於視窗位置）。座標落在視窗外 → false。
+  static bool ToClient(IntPtr window, double x, double y, out POINT p) {
+    p = new POINT { X = (int)x, Y = (int)y };
+    if (IsIconic(window)) {
+      var placement = new WindowPlacement { Length = Marshal.SizeOf(typeof(WindowPlacement)) };
+      if (!GetWindowPlacement(window, ref placement)) return false;
+      WindowRect n = placement.NormalPosition;
+      p.X -= n.Left; p.Y -= n.Top;
+      return p.X >= 0 && p.Y >= 0 && p.X < n.Right - n.Left && p.Y < n.Bottom - n.Top;
+    }
+    return ScreenToClient(window, ref p) && p.X >= 0 && p.Y >= 0 && p.X <= 0x7FFF && p.Y <= 0x7FFF;
+  }
+
   // 螢幕座標 (x, y) 轉成 window 的 client 座標，PostMessage 左鍵按下、放開（不碰焦點和前景）。座標落在 client 外 → false。
   static bool PostClickAt(IntPtr window, double x, double y) {
-    var p = new POINT { X = (int)x, Y = (int)y };
-    if (!ScreenToClient(window, ref p) || p.X < 0 || p.Y < 0 || p.X > 0x7FFF || p.Y > 0x7FFF) return false;
+    POINT p;
+    if (!ToClient(window, x, y, out p)) return false;
     IntPtr lParam = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
     if (!PostMessageW(window, WmLButtonDown, (IntPtr)MkLButton, lParam)) return false;
     Thread.Sleep(BackgroundClickMs);
@@ -577,7 +598,8 @@ internal static partial class LineUia {
   const int GuardIdleMs = 5000;
   const int GuardIdleWaitMs = 20000;
   const int MaxIdleWaitMs = 60000;
-  const int IdlePollMs = 100;
+  // 0.1.40：15 ms。輪詢間隔長時，來回移動的滑鼠兩次取樣可能剛好在同一點，被當成原地輸入而重新計時（0.1.39 測試電腦 A2：±15 px 來回移動）。
+  const int IdlePollMs = 15;
 
   [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);

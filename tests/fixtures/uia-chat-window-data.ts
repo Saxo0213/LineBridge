@@ -58,6 +58,17 @@ export const FINDER_OPEN_EXPECTED = {
   ok: true, title: WINDOW_NAME, window: 'main', alreadyOpen: false, titleMatch: 'exact', chatKind: 'one_to_one', contentVerified: false,
   lineVersion: MEASURED_VERSION,
 };
+/** 0.1.40：搜尋框找得到 → open_chat 也用搜尋（search: true）；搜尋失敗 → 切「全部」篩選的 find_chat／open_chat（沒有 search）。 */
+export const FINDER_SEARCH_CASES: { name: string; table: WindowTable }[] = [
+  { name: 'search finds it', table: {
+    find_chat: (p) => (p.search === true ? found([RAW_CANDIDATE]) : { ok: false, code: 'uia_filter_switch_failed' }),
+    open_chat: (p) => (p.search === true ? OPENED : { ok: false, code: 'uia_test_wrong_mode' }),
+  } },
+  { name: 'search fails, filter switch finds it', table: {
+    find_chat: (p) => (p.search === true ? { ok: false, code: 'uia_search_busy' } : found([RAW_CANDIDATE])),
+    open_chat: (p) => (p.search === undefined && p.currentFilter === undefined ? OPENED : { ok: false, code: 'uia_test_wrong_mode' }),
+  } },
+];
 export const FINDER_PREEXISTING_TABLE: WindowTable = {
   find_chat: found([RAW_CANDIDATE]),
   open_chat: { ok: false, code: 'uia_open_title_preexisting', version: MEASURED_VERSION, window: 'separate' },

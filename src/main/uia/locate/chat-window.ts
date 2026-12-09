@@ -206,8 +206,15 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
         ? await client.request('find_chat', { title, pollMs: config.pollMs, currentFilter: true, ...kind }, signal) : null;
       const quickCandidates = quick?.ok ? parseCandidates(quick.candidates) : null;
       const currentFilter = quick !== null && quickCandidates !== null && quickCandidates.length === 1;
-      const found = currentFilter && quick ? quick : await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
-      const filterOption = currentFilter ? { currentFilter: true } : {};
+      // 0.1.40：目前篩選不能決定時，用聊天清單搜尋框找（背景打字，不切前景；同名聊天室全部列出）。搜尋失敗或沒有結果才切「全部」篩選。
+      const searched = currentFilter ? null : await client.request('find_chat', { title, pollMs: config.pollMs, search: true, ...kind }, signal);
+      const searchedCandidates = searched?.ok ? parseCandidates(searched.candidates) : null;
+      const useSearch = searched !== null && searchedCandidates !== null && searchedCandidates.length > 0;
+      let found: UiaResponse;
+      if (currentFilter && quick) found = quick;
+      else if (useSearch) found = searched;
+      else found = await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
+      const filterOption = currentFilter ? { currentFilter: true } : useSearch ? { search: true } : {};
       if (!found.ok) return failed(found.code === 'uia_chat_not_found' ? 'chat_window_not_found' : 'chat_window_find_failed', found);
       const candidates = parseCandidates(found.candidates);
       if (!candidates) return failed('chat_window_bad_response', found);
