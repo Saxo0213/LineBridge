@@ -20,6 +20,11 @@ export interface OfficialLineSyncDeps {
   beginImport: typeof beginExternalImport;
   /** 讀取官方 LINE 帳號的期限（毫秒），由設定傳入。 */
   identityTimeoutMs: number;
+  /**
+   * M12：讀到官方 LINE 帳號後，確認它是不是目前資料夾的帳號。回 'changed' 時不匯入、不監控，
+   * 回 ACCOUNT_CHANGED（不重試），由呼叫端換資料夾後重新啟動。
+   */
+  checkAccount(mid: string): 'ok' | 'changed';
   /** 關閉時中止帳號讀取（M2 里程碑審查）。 */
   signal: AbortSignal;
 }
@@ -27,7 +32,8 @@ export interface OfficialLineSyncDeps {
 /** 錯誤代碼清單（ARCHITECTURE〈錯誤代碼〉）：本元件自己的代碼，加上 beginExternalImport 的代碼。 */
 export type OfficialSyncStart =
   | ExternalImportStart
-  | { ok: false; code: 'OFFICIAL_IDENTITY_UNAVAILABLE'; message: string; retryable: boolean };
+  | { ok: false; code: 'OFFICIAL_IDENTITY_UNAVAILABLE'; message: string; retryable: boolean }
+  | { ok: false; code: 'ACCOUNT_CHANGED'; message: string; retryable: false };
 
 const CLOSING: OfficialSyncStart = { ok: false, code: 'SERVICE_CLOSING', message: 'Service is closing.', retryable: false };
 
@@ -55,8 +61,12 @@ export async function startOfficialLineSync(deps: OfficialLineSyncDeps): Promise
   if (!identity || identity.status !== 'supported') {
     return { ok: false, code: 'OFFICIAL_IDENTITY_UNAVAILABLE', message: identity?.status === 'unsupported' ? identity.errorCode : failureCode, retryable: true };
   }
+  // M12：不同帳號的資料不寫進同一個資料庫。
+  if (deps.checkAccount(identity.mid) === 'changed') {
+    return { ok: false, code: 'ACCOUNT_CHANGED', message: 'account_changed', retryable: false };
+  }
   const selected = deps.store.getSelectedExternalSource();
-  // 換了帳號時不沿用舊來源；bindVerifiedExternalSource 會建立新的 generation。
+  // 同一個資料夾的帳號，來源 identity 變了（例如重灌 LINE）時不沿用舊來源；bindVerifiedExternalSource 會建立新的 generation。
   const selectedSource = selected && selected.ownMid === identity.mid ? selected : null;
   return deps.beginImport(deps.runtime, {
     ownMid: identity.mid,

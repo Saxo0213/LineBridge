@@ -105,7 +105,8 @@ export function consumeClearDataRequest(paths: Pick<AppPaths, 'dataDir' | 'elect
 }
 
 /** 確認視窗列出的項目名稱（資料目錄底下）。 */
-export function clearDataItems(paths: Pick<AppPaths, 'dataDir' | 'database' | 'attachmentsDir' | 'logsDir' | 'settingsFile' | 'electronDir'>): string[] {
+export function clearDataItems(paths: Pick<AppPaths, 'dataDir' | 'accountsDir' | 'logsDir' | 'settingsFile' | 'electronDir'>): string[] {
   const prefix = paths.dataDir.length + 1;
-  return [paths.database, paths.attachmentsDir, paths.logsDir, paths.settingsFile, paths.electronDir].map((value) => value.slice(prefix));
+  // M12：資料庫與附件都在 accounts\ 底下（每個 LINE 帳號一個資料夾）。
+  return [paths.accountsDir, paths.logsDir, paths.settingsFile, paths.electronDir].map((value) => value.slice(prefix));
 }

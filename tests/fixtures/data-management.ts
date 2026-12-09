@@ -89,7 +89,7 @@ export const EXPECTED_NEW_RELAUNCH_ARGS = ['--fake-flag', `${CLEAR_DATA_ARG_PREF
 
 /** 假的 %LOCALAPPDATA% 與確認視窗列出的項目。 */
 export const FAKE_LOCAL_APP_DATA = 'C:\\FakeLocalAppData';
-export const EXPECTED_CLEAR_ITEMS = ['linebridge.db', 'attachments', 'logs', 'settings.json', 'electron'];
+export const EXPECTED_CLEAR_ITEMS = ['accounts', 'logs', 'settings.json', 'electron'];
 
 // ---- 資料管理 IPC（createDataIpcHandlers）----
 

@@ -4,6 +4,11 @@ export const ZH_TW = {
   'app.heading': 'LineBridge',
   'tray.open': '開啟 LineBridge',
   'tray.quit': '結束',
+  'account.changed.title': 'LINE 帳號已變更',
+  'account.changed.message': '電腦版 LINE 登入的帳號和 LineBridge 目前的資料不同。',
+  'account.changed.detail': '已停止同步與 MCP server。重新啟動後會改用這個帳號自己的資料（第一次會重新做初次匯入）；原本帳號的資料保留不動。',
+  'account.changed.confirm': '重新啟動',
+  'account.changed.cancel': '取消',
   // F8 檢視器：文字取自 D:\LINEJS\apps\desktop\src\desktop-copy.ts 的 TRADITIONAL_CHINESE_DESKTOP_COPY（key 名稱加上 viewer. 前綴）。
   'viewer.direct': '個人',
   'viewer.group': '群組',

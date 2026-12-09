@@ -1,8 +1,10 @@
-import { app, BrowserWindow, ipcMain, Menu, Notification, protocol, Tray, nativeImage, screen, shell } from 'electron';
-import { mkdirSync } from 'node:fs';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, protocol, Tray, nativeImage, screen, shell } from 'electron';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureAppDirs, resolveAppPaths } from './paths.js';
+import { DEFAULT_ACCOUNT_FOLDER, ensureAccountDirs, ensureAppDirs, LEGACY_DATA_ITEMS, resolveAppPaths, type AppPaths } from './paths.js';
+import { accountKey, applyDecision, decideAccount, listAccountFolders, moveLegacyData, readRegistry, writeRegistry,
+  type AccountRegistry } from './accounts/index.js';
 import { clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest, writeClearDataRequest } from './data-reset.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, MIN_WINDOW_WIDTH, openingBounds, readSettings, writeSettings, type AppSettings } from './app-settings.js';
@@ -145,21 +147,27 @@ export let approvalBroker: ApprovalBroker | null = null;
 const outDir = fileURLToPath(new URL('..', import.meta.url));
 
 // 所有資料都放在 %LOCALAPPDATA%\LineBridge，程式資料夾不寫入任何東西（SPEC §4）。
-const paths = resolveAppPaths(process.env['LOCALAPPDATA']);
+// M12：資料庫與附件放在帳號資料夾（accounts\<資料夾>），讀過對照表之後才決定，見下方 paths。
+const basePaths = resolveAppPaths(process.env['LOCALAPPDATA']);
 // setPath 要求資料夾已存在；單一執行個體鎖依 userData 決定，所以先設定 userData 再取得鎖。
-mkdirSync(paths.electronDir, { recursive: true });
-app.setPath('userData', paths.electronDir);
+mkdirSync(basePaths.electronDir, { recursive: true });
+app.setPath('userData', basePaths.electronDir);
 const hasInstanceLock = app.requestSingleInstanceLock();
 // 沒有取得鎖：已有另一個程序（second-instance 會打開它的視窗）。立即結束，不建立資料目錄、不讀設定、不開 log 與 DB
 // （T4.4 審查第 2 輪 P1：另一個程序可能正在清除資料）。process.exit 是同步的，後面的程式不會執行。
 if (!hasInstanceLock) process.exit(0);
 // T4.4「清除所有資料」的第 2 段：上一次結束前已停止 MCP 與 bridge、關閉 DB。取得單一執行個體鎖之後才刪除
 // （審查第 1 輪 P1：其他程序不會同時開啟資料目錄），而且在建立資料目錄、開啟 log 與 DB 之前。
-const clearOutcome = consumeClearDataRequest(paths, process.argv);
-ensureAppDirs(paths);
-const logger = createLogger(paths.logsDir);
+const clearOutcome = consumeClearDataRequest(basePaths, process.argv);
+ensureAppDirs(basePaths);
+const logger = createLogger(basePaths.logsDir);
 if (clearOutcome.kind === 'cleared') logger.info('data', 'cleared');
 else if (clearOutcome.kind === 'failed') logger.warn('data', 'clear failed', { code: clearOutcome.code, cause: clearOutcome.cause });
+const accountSetup = prepareAccountFolder(basePaths);
+/** M12：目前帳號的對照表；帳號綁定或改變時更新。 */
+let accountRegistry: AccountRegistry = accountSetup.registry;
+const paths = resolveAppPaths(process.env['LOCALAPPDATA'], accountRegistry.active);
+ensureAccountDirs(paths);
 let settings: AppSettings = readSettings(paths.settingsFile);
 
 let database: DatabaseSync | null = null;
@@ -366,8 +374,97 @@ function trayMenu(locale: Locale): Electron.Menu {
   ]);
 }
 
-/** 開啟 %LOCALAPPDATA%\LineBridge\linebridge.db 並執行尚未套用的 migration（F2）。失敗時只記錄錯誤碼，不記錄內容。 */
+/**
+ * M12 啟動時決定帳號資料夾：
+ * 1. 讀 accounts.json；不存在時用 a1；格式不對時也用 a1（不覆寫原檔，下一次帳號綁定時才寫入新的對照表）。
+ * 2. 資料目錄最上層還有 0.1.21 以前的資料庫或附件：搬進目前的帳號資料夾（只搬不刪，目的地已有就不搬）。
+ * 3. 舊資料庫搬不動（目的地也沒有資料庫）：不開資料庫（blocked），避免在帳號資料夾建立空的資料庫、和舊資料分家。
+ */
+function prepareAccountFolder(base: AppPaths): { registry: AccountRegistry; blocked: boolean } {
+  const read = readRegistry(base.accountsFile);
+  if (!read.ok) logger.warn('accounts', 'registry unreadable', { code: read.code });
+  const existing = read.ok ? read.registry : null;
+  const registry: AccountRegistry = existing ?? { active: DEFAULT_ACCOUNT_FOLDER, accounts: {} };
+  const accountDir = join(base.accountsDir, registry.active);
+  const moved = moveLegacyData(base.dataDir, accountDir, LEGACY_DATA_ITEMS);
+  if (moved.moved.length > 0) logger.info('accounts', 'legacy moved', { folder: registry.active, items: moved.moved.join(',') });
+  for (const failure of moved.failed) logger.warn('accounts', 'legacy move failed', { item: failure.item, code: failure.code });
+  const blocked = existsSync(join(base.dataDir, 'linebridge.db')) && !existsSync(join(accountDir, 'linebridge.db'));
+  if (read.ok && existing === null && !blocked) {
+    try {
+      writeRegistry(base.accountsFile, registry);
+    } catch {
+      logger.warn('accounts', 'registry write failed', { code: 'account_registry_write_failed' });
+    }
+  }
+  return { registry, blocked };
+}
+
+/**
+ * M12：同步讀到官方 LINE 帳號後呼叫（sync-start.ts 的 checkAccount）。
+ * 目前資料夾還沒綁定帳號 → 綁定；是別的帳號 → 對照表改成那個帳號的資料夾（沒有就用新資料夾），回 'changed'。
+ * log 只記資料夾名稱，不記 MID 或帳號鍵。
+ */
+function checkOfficialAccount(mid: string, meta: MetaRepository): 'ok' | 'changed' {
+  const key = accountKey(mid);
+  const boundMid = meta.getSelectedExternalSource()?.ownMid ?? null;
+  const decision = decideAccount(accountRegistry, key, boundMid ? accountKey(boundMid) : null, listAccountFolders(paths.accountsDir));
+  if (decision.action === 'ok') return 'ok';
+  const next = applyDecision(accountRegistry, key, decision);
+  try {
+    writeRegistry(paths.accountsFile, next);
+    accountRegistry = next;
+  } catch {
+    logger.warn('accounts', 'registry write failed', { code: 'account_registry_write_failed' });
+  }
+  if (decision.action === 'bind') {
+    logger.info('accounts', 'bound', { folder: next.active });
+    return 'ok';
+  }
+  logger.warn('accounts', 'changed', { from: paths.database.split(/[\\/]/).at(-2) ?? null, folder: decision.folder, created: decision.created });
+  void promptAccountChanged();
+  return 'changed';
+}
+
+let accountChangePrompted = false;
+
+/**
+ * M12：官方 LINE 換了帳號。先停止 MCP（不再讀舊帳號的資料、也不會送到錯的聊天室），
+ * 再顯示確認視窗：確認 → 重新啟動，改開新帳號的資料夾；取消 → 保持停止，直到使用者自己重新啟動。
+ */
+async function promptAccountChanged(): Promise<void> {
+  if (accountChangePrompted) return;
+  accountChangePrompted = true;
+  const server = mcpServer;
+  mcpServer = null;
+  await (server?.shutdown() ?? Promise.resolve()).catch(() => undefined);
+  logger.info('mcp', 'stopped', { reason: 'account_changed' });
+  showWindow();
+  const options = {
+    type: 'warning' as const,
+    buttons: [t(currentLocale, 'account.changed.confirm'), t(currentLocale, 'account.changed.cancel')],
+    defaultId: 0,
+    cancelId: 1,
+    title: t(currentLocale, 'account.changed.title'),
+    message: t(currentLocale, 'account.changed.message'),
+    detail: t(currentLocale, 'account.changed.detail'),
+  };
+  const result = mainWindow && !mainWindow.isDestroyed() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
+  logger.info('accounts', 'change prompt', { decision: result.response === 0 ? 'restart' : 'cancel' });
+  if (result.response !== 0) return;
+  app.relaunch();
+  setImmediate(() => {
+    quitting = true;
+    app.quit();
+  });
+}
+
+/** 開啟目前帳號資料夾的 linebridge.db 並執行尚未套用的 migration（F2）。失敗時只記錄錯誤碼，不記錄內容。 */
 function openAppDatabase(): DatabaseSync | null {
+  if (accountSetup.blocked) {
+    logger.error('db', 'open failed', { code: 'account_migrate_failed' });
+    return null;
+  }
   let db: DatabaseSync | null = null;
   try {
     db = openDatabase(paths.database);
@@ -425,7 +522,7 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     retryMaxMs: SYNC_CONFIG.retryMaxMs,
     classification: SYNC_CONFIG.classification,
     start: (signal) => startOfficialLineSync({ runtime: runtime(), store: meta, beginImport: beginExternalImport,
-      identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs, signal }),
+      identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs, checkAccount: (mid) => checkOfficialAccount(mid, meta), signal }),
     resume: () => runtime().resumeExternalMonitor(meta.getSelectedExternalSource(), 'auto_retry'),
     busy: () => runtime().state.closing || runtime().state.externalImportOwner !== null,
     // syncStatus：寫 log（只記狀態與代碼），並發到 event bus（T4.1）。
