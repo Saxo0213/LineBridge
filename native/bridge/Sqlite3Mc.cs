@@ -1688,6 +1688,38 @@ internal sealed partial class Sqlite3Mc : IDisposable {
     } finally { ClearAuthorizer(); }
   }
 
+  // 〔補強〕（LineBridge 0.1.20，2026-12-09）：自己送出的訊息的已讀數。尾端修補只重讀最近 50 列，較舊訊息的 _readCount
+  // 停在第一次寫入時的值（通常是 0）。這裡只讀 _id 與 _readCount 兩欄，範圍是 mid 自己、_createdTime >= sinceMs、已讀數 > 0。
+  // 超過 2000 列、欄位不存在或任何一列形狀不對：supported=false（不丟例外），這一輪不更新。
+  internal const int MaxReadCountEntries = 2000;
+  internal const long MaxReadCountValue = 5000;
+  internal List<KeyValuePair<string, long>> ReadOwnReadCounts(string mid, long sinceMs, out bool supported) {
+    supported = false;
+    List<KeyValuePair<string, long>> result = new List<KeyValuePair<string, long>>();
+    if (String.IsNullOrEmpty(mid) || mid.Length > 512) return result;
+    SetReadAuthorizer(new Dictionary<string, string[]> { { "_message", new string[] { "_id", "_from", "_createdTime", "_readCount" } } });
+    try {
+      List<object[]> rows;
+      try {
+        rows = QueryLimited("SELECT _id, _readCount FROM _message WHERE _from = ? AND _createdTime >= ? AND typeof(_id)='text' AND _readCount > 0 ORDER BY _createdTime DESC, _id COLLATE BINARY DESC LIMIT 2001",
+          4 * 1024 * 1024, mid, sinceMs);
+      } catch (InvalidOperationException error) {
+        if (!IsPrepareSchemaMiss(error)) throw;
+        return result;
+      }
+      if (rows.Count > MaxReadCountEntries) return new List<KeyValuePair<string, long>>();
+      foreach (object[] row in rows) {
+        string id = row.Length == 2 ? row[0] as string : null;
+        if (id == null || id.Length == 0 || id.Length > 512 || !(row[1] is long)) return new List<KeyValuePair<string, long>>();
+        long count = (long)row[1];
+        if (count < 1 || count > MaxReadCountValue) return new List<KeyValuePair<string, long>>();
+        result.Add(new KeyValuePair<string, long>(id, count));
+      }
+      supported = true;
+      return result;
+    } finally { ClearAuthorizer(); }
+  }
+
   string SerializeDirectoryConversation(string chatId, long? midType, Dictionary<string, NativeConversationInfo> cache) {
     NativeConversationInfo info = ReadNativeConversationInfo(chatId, midType, cache);
     return "{\"kind\":\"conversation\",\"chatId\":" + JsonQuote(chatId) + ",\"chatType\":" + JsonQuote(info.ChatType) +

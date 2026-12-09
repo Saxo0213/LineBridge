@@ -22,3 +22,17 @@ export function nativeReadCount(raw: unknown): number | null {
   const count = Number(cell);
   return count <= MAX_READ_COUNT ? count : null;
 }
+
+/**
+ * 〔補強〕（0.1.20）純函式：把 messages.raw 的 `_readCount` 改成 count。尾端修補只重讀最近 50 列，較舊訊息靠讀取程式
+ * 每一輪送來的 readCounts 更新。讀不到這一欄（dpapi 列、沒有這一欄、格式不對）或值沒變回 null，不改。不改動傳入的 raw。
+ */
+export function withNativeReadCount(raw: unknown, count: number): Record<string, unknown> | null {
+  if (!Number.isSafeInteger(count) || count < 1 || count > MAX_READ_COUNT) return null;
+  const current = nativeReadCount(raw);
+  if (current === null || current === count || !isRecord(raw) || !isRecord(raw.native) || !isRecord(raw.native.row)) return null;
+  const row = raw.native.row;
+  const cells = [...(row.cells as unknown[])];
+  cells[(row.columns as unknown[]).indexOf('_readCount')] = { sqliteType: 'integer', value: String(count) };
+  return { ...raw, native: { ...raw.native, row: { ...row, cells } } };
+}

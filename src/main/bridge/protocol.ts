@@ -100,6 +100,8 @@ export type DirectMonitorPage = Readonly<{
   tailWindow?: DirectTailWindow;
   /** Present only on the final page of a round, and only when LINE's own _unreadCount column was readable. */
   unreadCounts?: DirectUnreadCounts;
+  /** 〔補強〕（0.1.20）Final page only: own messages from the last 7 days with LINE's _readCount above zero, as [messageId, count]. */
+  readCounts?: DirectUnreadCounts;
 }>;
 export type DirectUnreadCounts = Readonly<{ entries: readonly (readonly [string, number])[] }>;
 export type DirectTailWindow = Readonly<{

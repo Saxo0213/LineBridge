@@ -348,5 +348,6 @@ export function directPollInput(input: { sourceId: string; generation: number; e
     ...(page.tailWindow === undefined ? {} : { tailWindow: { upper: page.tailWindow.upper, lower: page.tailWindow.lower,
       ids: [...page.tailWindow.ids] } }),
     ...(page.unreadCounts === undefined ? {} : { unreadCounts: { entries: page.unreadCounts.entries.map(([id, n]): [string, number] => [id, n]) } }),
+    ...(page.readCounts === undefined ? {} : { readCounts: { entries: page.readCounts.entries.map(([id, n]): [string, number] => [id, n]) } }),
     ...(input.signal === undefined ? {} : { signal: input.signal }) };
 }

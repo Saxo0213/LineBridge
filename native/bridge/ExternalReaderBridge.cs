@@ -552,6 +552,7 @@ internal static class ExternalReaderBridge {
     object[] roundTailParsed = null;
     int roundTailOffset = 0;
     Dictionary<string, object> roundUnreadCounts = null;
+    Dictionary<string, object> roundReadCounts = null;
     for (;;) {
       cancellation.ThrowIfCancellationRequested();
       ArmWatchdog(FirstImportIdleWatchdogMs);
@@ -599,6 +600,13 @@ internal static class ExternalReaderBridge {
             roundUnreadCounts = unreadSupported ? BuildUnreadCounts(unread) : null;
             // Oversized payloads are dropped for this round so they can never starve the page budget.
             if (roundUnreadCounts != null && MeasureRowBytes(roundUnreadCounts) > 128 * 1024) roundUnreadCounts = null;
+            // 〔補強〕（0.1.20）自己訊息的已讀數，範圍 ReadCountWindowMs 內。每一輪都讀：一輪只在官方 DB 有變動時才跑，
+            // 已讀回條本身就是一次變動；限制頻率會跳過帶著回條的那一輪，已讀數就停在舊值直到下一次變動。
+            long sinceMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ReadCountWindowMs;
+            bool readSupported;
+            List<KeyValuePair<string, long>> readCounts = reader.ReadOwnReadCounts(expectedMid, sinceMs, out readSupported);
+            roundReadCounts = readSupported ? BuildUnreadCounts(readCounts) : null;
+            if (roundReadCounts != null && MeasureRowBytes(roundReadCounts) > 128 * 1024) roundReadCounts = null;
             roundTailCaptured = true;
           }
         }
@@ -619,7 +627,8 @@ internal static class ExternalReaderBridge {
       // page of a captured round so the final page can never exceed the frame limit.
       Dictionary<string, object> tailWindow = roundTailCaptured && !roundBoundEmpty
         ? BuildTailWindow(roundUpperTime, roundUpperId, roundTailParsed) : null;
-      int reservedBytes = (tailWindow == null ? 0 : MeasureRowBytes(tailWindow) + 16) + (roundUnreadCounts == null ? 0 : MeasureRowBytes(roundUnreadCounts) + 16);
+      int reservedBytes = (tailWindow == null ? 0 : MeasureRowBytes(tailWindow) + 16) + (roundUnreadCounts == null ? 0 : MeasureRowBytes(roundUnreadCounts) + 16)
+        + (roundReadCounts == null ? 0 : MeasureRowBytes(roundReadCounts) + 16);
       FitPagePrefix(candidateParsed, tailCandidates, requestedPage, cursor, false, forwardMore,
         !roundTailCaptured || tailCandidates.Length > 0, reservedBytes, out forwardCount, out tailCount);
       bool forwardPending = forwardMore || forwardCount < candidateRows.Length;
@@ -643,6 +652,7 @@ internal static class ExternalReaderBridge {
       };
       if (tailWindow != null && roundTailCaptured && roundTailOffset + tailCount == roundTailRows.Length) pageFields.Add("tailWindow", tailWindow);
       if (!pageMore && roundUnreadCounts != null) pageFields.Add("unreadCounts", roundUnreadCounts);
+      if (!pageMore && roundReadCounts != null) pageFields.Add("readCounts", roundReadCounts);
       EmitPage(output, pageFields);
       Dictionary<string, object> ack = ReadFrame(input);
       RequireFrame(ack, "ack", new string[] { "pageNumber", "batchDigest", "lastCursor" });
@@ -653,6 +663,7 @@ internal static class ExternalReaderBridge {
       if (!pageMore) {
         roundBoundCaptured = false; roundBoundEmpty = false; roundUpperTime = null; roundUpperId = null; roundSignalBefore = null;
         roundTailCaptured = false; roundTailRows = null; roundTailParsed = null; roundTailOffset = 0; roundUnreadCounts = null;
+        roundReadCounts = null;
       }
     }
     cancellation.ThrowIfCancellationRequested();
@@ -675,6 +686,9 @@ internal static class ExternalReaderBridge {
       { "lower", lower }, { "complete", true }, { "ids", ids }
     };
   }
+
+  // 〔補強〕（0.1.20）自己訊息已讀數的讀取範圍。
+  const long ReadCountWindowMs = 7L * 24 * 60 * 60 * 1000;
 
   internal static Dictionary<string, object> BuildUnreadCounts(List<KeyValuePair<string, long>> counts) {
     object[] entries = new object[counts.Count];

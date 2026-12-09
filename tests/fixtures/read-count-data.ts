@@ -28,6 +28,32 @@ export const EDIT_VERSION_CASES: Array<{ name: string; versions: Array<{ text: s
   { name: 'no versions', versions: [], current: 'fake A', expected: [] },
 ];
 
+/** 0.1.20：readCounts 更新 raw 的 `_readCount`。expected null＝不改。 */
+export const WITH_READ_COUNT_CASES: Array<{ name: string; raw: unknown; count: number; expected: unknown }> = [
+  { name: 'zero becomes 1', raw: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '0' }, null]), count: 1,
+    expected: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '1' }, null]) },
+  { name: 'group count grows', raw: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '2' }, '{"r":1}']), count: 5,
+    expected: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '5' }, '{"r":1}']) },
+  { name: 'plain string cell', raw: fakeRaw(['m1', 'fake text', '0', null]), count: 1,
+    expected: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '1' }, null]) },
+  { name: 'same value', raw: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '3' }, null]), count: 3, expected: null },
+  { name: 'null cell', raw: fakeRaw(['m1', 'fake text', null, null]), count: 1, expected: null },
+  { name: 'dpapi envelope', raw: { native: { format: 1, encoding: 'dpapi', data: 'AAAA' } }, count: 1, expected: null },
+  { name: 'count zero', raw: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '1' }, null]), count: 0, expected: null },
+  { name: 'count over max', raw: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '1' }, null]), count: 5001, expected: null },
+  { name: 'no raw', raw: null, count: 1, expected: null },
+];
+
+/** 0.1.20：讀取程式送來的 readCounts 形狀。expected 'invalid'＝丟 reader_page_invalid。 */
+export const PARSE_READ_COUNTS_CASES: Array<{ name: string; value: unknown; expected: unknown }> = [
+  { name: 'valid', value: { entries: [['fake-m1', 1], ['fake-m2', 12]] }, expected: { entries: [['fake-m1', 1], ['fake-m2', 12]] } },
+  { name: 'empty', value: { entries: [] }, expected: { entries: [] } },
+  { name: 'over 5000', value: { entries: [['fake-m1', 5001]] }, expected: 'invalid' },
+  { name: 'zero', value: { entries: [['fake-m1', 0]] }, expected: 'invalid' },
+  { name: 'duplicate id', value: { entries: [['fake-m1', 1], ['fake-m1', 2]] }, expected: 'invalid' },
+  { name: 'extra key', value: { entries: [], more: 1 }, expected: 'invalid' },
+];
+
 /** 只有已讀數／反應／digest 不同：比較用的 raw 相同。 */
 export const COMPARABLE_SAME = {
   before: fakeRaw(['m1', 'fake text', { sqliteType: 'integer', value: '3' }, null]),

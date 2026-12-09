@@ -885,7 +885,7 @@ export class JsExternalReaderController {
             const pageRowsValid = Array.isArray(pageFrame.rows) && pageFrame.rows.every(isImportRow);
             const tailRowsValid = Array.isArray(pageFrame.tailRows) && pageFrame.tailRows.every(isImportRow);
             if (!validateFrameEnvelope(pageFrame, { requestId: input.requestId, expectedSequence: outSeq++,
-                  allowedKeys: ['pageNumber', 'batchDigest', 'rows', 'tailRows', 'lastCursor', 'hasMore', 'tailWindow', 'unreadCounts'] }) ||
+                  allowedKeys: ['pageNumber', 'batchDigest', 'rows', 'tailRows', 'lastCursor', 'hasMore', 'tailWindow', 'unreadCounts', 'readCounts'] }) ||
                 pageFrame.type !== 'page' || pageFrame.pageNumber !== pageNumber + 1 || !isDigest(pageFrame.batchDigest) ||
                 !Array.isArray(pageFrame.rows) || pageFrame.rows.length > 100 || !Array.isArray(pageFrame.tailRows) ||
                 pageFrame.tailRows.length > 50 || typeof pageFrame.hasMore !== 'boolean' ||
@@ -895,10 +895,13 @@ export class JsExternalReaderController {
             const tailWindow = pageFrame.tailWindow === undefined ? undefined : parseTailWindow(pageFrame.tailWindow);
             const unreadCounts = pageFrame.unreadCounts === undefined ? undefined : parseUnreadCounts(pageFrame.unreadCounts);
             if (unreadCounts !== undefined && pageFrame.hasMore) throw new Error('reader_page_invalid');
+            const readCounts = pageFrame.readCounts === undefined ? undefined : parseReadCounts(pageFrame.readCounts);
+            if (readCounts !== undefined && pageFrame.hasMore) throw new Error('reader_page_invalid');
             const page: DirectMonitorPage = { pageNumber: pageNumber + 1, batchDigest: String(pageFrame.batchDigest),
               rows: pageFrame.rows as ImportRow[], tailRows: pageFrame.tailRows as ImportRow[], lastCursor,
               hasMore: pageFrame.hasMore, ...(tailWindow === undefined ? {} : { tailWindow }),
-              ...(unreadCounts === undefined ? {} : { unreadCounts }) };
+              ...(unreadCounts === undefined ? {} : { unreadCounts }),
+              ...(readCounts === undefined ? {} : { readCounts }) };
             const committedCursor = await invokeConsumer((callbackSignal) => input.onPage(page, callbackSignal), signal, trackSettlement, 120_000);
             if (committedCursor !== null && (!committedCursor || typeof committedCursor.createdTime !== 'string' || typeof committedCursor.id !== 'string')) {
               throw new Error('reader_cursor_invalid');
@@ -1263,6 +1266,12 @@ export function parseUnreadCounts(value: unknown): DirectUnreadCounts {
     seen.add(chatId); entries.push([chatId, count]);
   }
   return { entries };
+}
+/** 〔補強〕（0.1.20）readCounts：形狀同 unreadCounts，[messageId, 已讀數]，已讀數 1～5000（Sqlite3Mc.MaxReadCountValue）。 */
+export function parseReadCounts(value: unknown): DirectUnreadCounts {
+  const parsed = parseUnreadCounts(value);
+  if (parsed.entries.some(([, count]) => count > 5000)) throw new Error('reader_page_invalid');
+  return parsed;
 }
 function isImportRow(value: unknown): value is ImportRow {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;

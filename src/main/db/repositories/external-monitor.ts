@@ -11,6 +11,7 @@ import { Buffer } from 'node:buffer';
 import { transaction } from '../connection.js';
 import type { DatabaseSync, SQLInputValue, StatementSync } from '../sqlite.js';
 import { upsertLineContacts } from './contacts.js';
+import { withNativeReadCount } from './native-read-count.js';
 import { bridgeNativeEnvelope, isRecalledNativeEnvelope, loadChatEventNames, messageEditMarkerFromNative, nativeChatEventMids,
   type MessageEditMarker } from './content-bridge.js';
 import { ChatTypeSchema, NativeConversationMetadataSchema, type ChatType, type NativeConversationMetadata } from '../../../shared/contracts/account.js';
@@ -98,6 +99,8 @@ export interface ExternalDirectPollInput {
   tailWindow?: ExternalTailWindow;
   /** LINE's own per-chat unread counts (counts above zero only). When present, conversations mirror it. */
   unreadCounts?: { entries: [string, number][] };
+  /** 〔補強〕（0.1.20）Own messages from the last 7 days with LINE's _readCount above zero, as [messageId, count]. */
+  readCounts?: { entries: [string, number][] };
   signal?: AbortSignal;
 }
 
@@ -113,6 +116,8 @@ export interface ExternalDirectPollResult extends ExternalBatchResult {
   tailRepaired: number;
   /** Conversations whose unread_count changed to mirror LINE. */
   unreadChanged: number;
+  /** 〔補強〕（0.1.20）Own messages whose stored _readCount changed to mirror LINE. */
+  readCountChanged?: number;
 }
 
 export interface ExternalInitialImportState {
@@ -890,12 +895,14 @@ export class ExternalMonitorRepository {
     if (new Set(forward.map((row) => row.observationId)).size !== forward.length
       || new Set(tail.map((row) => row.observationId)).size !== tail.length) throw new Error('External direct poll contains duplicate observations');
     const unreadEntries = normalizeUnreadCounts(input.unreadCounts);
+    const readCountEntries = normalizeUnreadCounts(input.readCounts);
     const expectedCheckpointJson = input.expectedCheckpoint === null ? null : stableJson(input.expectedCheckpoint);
     // LineBridge：payload 不再包含 expectedModeRevision、dispatchEligible（Agent dispatch 已切除）。
     const payloadJson = stableJson({ expectedCheckpoint: input.expectedCheckpoint,
       cursor: input.cursor, forwardObservations: forward, tailObservations: tail,
       ...(tailWindow === undefined ? {} : { tailWindow }),
-      ...(unreadEntries === undefined ? {} : { unreadCounts: unreadEntries }) });
+      ...(unreadEntries === undefined ? {} : { unreadCounts: unreadEntries }),
+      ...(readCountEntries === undefined ? {} : { readCounts: readCountEntries }) });
     if (Buffer.byteLength(payloadJson, 'utf8') > MAX_BATCH_BYTES) throw new Error('External observation batch exceeds limit');
     const payloadDigest = digest(payloadJson);
     input.signal?.throwIfAborted();
@@ -1050,8 +1057,23 @@ export class ExternalMonitorRepository {
         if (unreadChanged > 0) ensureBatchReceipt();
       }
 
+      // 〔補強〕（0.1.20）自己訊息的已讀數照 LINE 的 _readCount（只寫有變的列；raw 的這一格是易變欄，不產生編輯版本）。
+      let readCountChanged = 0;
+      if (readCountEntries !== undefined) {
+        for (const [messageId, count] of readCountEntries) {
+          const row = getRow(db, 'SELECT chat_type,chat_id,message_id,raw FROM messages WHERE message_id=?', messageId);
+          if (!row) continue;
+          const next = withNativeReadCount(parseJsonOrNull<Record<string, unknown>>(row.raw), count);
+          if (next === null) continue;
+          readCountChanged += runSql(db, 'UPDATE messages SET raw=? WHERE message_id=?', JSON.stringify(next), messageId);
+          changed.set(stableJson([asText(row.chat_type), asText(row.chat_id), messageId]),
+            { chatType: asText(row.chat_type) as ExternalChangedMessage['chatType'], chatId: asText(row.chat_id), messageId });
+        }
+        if (readCountChanged > 0) ensureBatchReceipt();
+      }
+
       const result: ExternalDirectPollResult = { staged: forward.length, projected, conflicts, replayed: false,
-        changedMessages: [...changed.values()], tailRepaired, unreadChanged };
+        changedMessages: [...changed.values()], tailRepaired, unreadChanged, readCountChanged };
       if (receiptWritten) storeBatchResult(db, input.sourceId, input.generation, input.batchId, result);
       return result;
     });
