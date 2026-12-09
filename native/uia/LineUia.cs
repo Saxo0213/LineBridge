@@ -42,7 +42,7 @@
 //                                                而且 alertWatchMs 內沒有 AlertWindow，才是 sent；出現 AlertWindow 就關閉，回 failed（alert:true）；
 //                                                關不掉回 unknown（alertOpen:true）
 //   這三個指令會改剪貼簿（paste_image，事後還原）、送 Ctrl+V（SendInput，送前確認前景）、按選檔視窗的「開啟」（會送出）。
-// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、error_codes
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、is_subsequence、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
 // T5.1 限制（find_chat、open_chat、current_title、read_messages）：不送出、不碰輸入框、不開選單、不切分頁。
@@ -586,6 +586,13 @@ internal static partial class LineUia {
       Dictionary<string, object> restore = Ok();
       restore["restore"] = DecideRestore(prevValid, prevIsLine, currentIsLine);
       return restore;
+    }
+    if (command == "is_subsequence") {
+      string value = RequireString(request, "value", MaxRequestChars);
+      string full = RequireString(request, "text", MaxRequestChars);
+      Dictionary<string, object> sub = Ok();
+      sub["subsequence"] = IsSubsequence(value, full);
+      return sub;
     }
     if (command != "check_version" && command != "parse_chat_item" && command != "match_title" && command != "chat_kind"
         && command != "decide_send_result" && command != "decide_media_result") throw new UiaFailure("uia_command_unknown");

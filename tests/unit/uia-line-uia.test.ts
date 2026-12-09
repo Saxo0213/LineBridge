@@ -60,6 +60,7 @@ import {
   INPUT_GATE_CASE,
   INPUT_GATE_INVALID_CASE,
   RESTORE_CASE,
+  SUBSEQUENCE_CASE,
   SEND_FAILED_CASE,
   SEND_INCOMING_CASE,
   SEND_INVALID_CASE,
@@ -339,6 +340,10 @@ describe('image and file result decision for one poll (T6.3)', () => {
 describe('not disturbing the user (decide_input_gate, decide_restore)', () => {
   it('waits for idle, proceeds after idleMs, aborts on new input, and handles tick wrap', () => {
     expectPure(INPUT_GATE_CASE);
+  });
+
+  it('treats only a subsequence of the typed text as our own leftover (background clear)', () => {
+    expectPure(SUBSEQUENCE_CASE);
   });
 
   it('rejects missing or out-of-range ticks and idleMs', () => {

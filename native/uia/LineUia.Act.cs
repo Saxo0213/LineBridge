@@ -27,9 +27,15 @@ internal static partial class LineUia {
     string mode;
     if (BackgroundClick(t, window)) {
       mode = "background";
-      foreach (char ch in text) {
-        PostMessageW(window, WmChar, (IntPtr)ch, (IntPtr)1);
-        Thread.Sleep(BackgroundCharMs);
+      // 0.1.15：0.1.14 實測一則 66 字掉了中間 6 字（PostMessage 的 WM_CHAR 沒進輸入框），殘字留在輸入框。
+      // 改用 SendMessageTimeout 同步送字；仍然不相等時清掉自己的字（子序列判斷）再整段重打一次。
+      for (int attempt = 0; ; attempt++) {
+        TypeBackground(window, text);
+        if (WaitValue(t, text, timeoutMs, pollMs)) break;
+        bool cleared = ClearOwnTextBackground(t, window, text);
+        if (!cleared || attempt >= BackgroundRetries || !BackgroundClick(t, window)) {
+          throw new UiaFailure("uia_text_mismatch").With("cleared", cleared).With("mode", mode).With("attempts", attempt + 1);
+        }
       }
     } else {
       mode = "foreground";
@@ -43,12 +49,8 @@ internal static partial class LineUia {
         throw new UiaFailure("uia_text_set_failed").With("cleared", ClearOwnText(t, text)).With("mode", mode);
       }
     }
-    Stopwatch watch = Stopwatch.StartNew();
-    while (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) {
-      if (watch.ElapsedMilliseconds >= timeoutMs) {
-        throw new UiaFailure("uia_text_mismatch").With("cleared", ClearOwn(t, window, text)).With("mode", mode);
-      }
-      Thread.Sleep(pollMs);
+    if (!WaitValue(t, text, timeoutMs, pollMs)) {
+      throw new UiaFailure("uia_text_mismatch").With("cleared", ClearOwn(t, window, text)).With("mode", mode);
     }
     if (idleBaseline.HasValue) AbortIfInput(t, window, text, idleBaseline.Value);
     Dictionary<string, object> r = Ok();
@@ -63,7 +65,39 @@ internal static partial class LineUia {
   // ---------------- 背景輸入（2026-12-09 測試電腦實驗 E1～E6） ----------------
   const uint WmChar = 0x0102, WmLButtonDown = 0x0201, WmLButtonUp = 0x0202;
   const int MkLButton = 0x0001, VkBack = 0x08;
-  const int BackgroundCharMs = 30;     // 實驗用 40 ms；訊息依序進佇列，間隔只是讓 Qt 逐字處理
+  const int BackgroundCharMs = 10;     // SendMessageTimeout 已等 LINE 處理完每個字，間隔只是讓出 CPU
+  const uint CharSendTimeoutMs = 1000;
+  const uint SmtoAbortIfHung = 0x0002;
+  const int BackgroundRetries = 1;     // 字沒對上時清掉重打的次數
+
+  [DllImport("user32.dll", SetLastError = true)]
+  static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out IntPtr result);
+
+  // 逐個 UTF-16 code unit 同步送 WM_CHAR（emoji 是兩個）。逾時（LINE 沒回應）就停，交給 Value 比對判斷失敗。
+  static void TypeBackground(IntPtr window, string text) {
+    foreach (char ch in text) {
+      IntPtr result;
+      if (SendMessageTimeoutW(window, WmChar, (IntPtr)ch, (IntPtr)1, SmtoAbortIfHung, CharSendTimeoutMs, out result) == IntPtr.Zero) return;
+      Thread.Sleep(BackgroundCharMs);
+    }
+  }
+
+  static bool WaitValue(InputTarget t, string text, int timeoutMs, int pollMs) {
+    Stopwatch watch = Stopwatch.StartNew();
+    while (!String.Equals(InputValue(t), text, StringComparison.Ordinal)) {
+      if (watch.ElapsedMilliseconds >= timeoutMs) return false;
+      Thread.Sleep(pollMs);
+    }
+    return true;
+  }
+
+  // 純函式：value 的每個字都依序出現在 text 裡（text 的子序列）。打字前輸入框是空的，掉字之後的內容一定是 text 的子序列；
+  // 使用者多打了字就不是，不能當成自己的字清掉。
+  internal static bool IsSubsequence(string value, string text) {
+    int j = 0;
+    for (int i = 0; i < text.Length && j < value.Length; i++) if (text[i] == value[j]) j++;
+    return j == value.Length;
+  }
   const int BackgroundClickMs = 60;    // 按下到放開
   const int BackgroundSettleMs = 120;  // 點擊後等 Qt 移動焦點
   const int BackspaceWaitMs = 300;
@@ -100,16 +134,17 @@ internal static partial class LineUia {
 
   static bool ClearOwnTextBackground(InputTarget t, IntPtr window, string text) {
     try {
-      // 逾時時字可能只進了一部分：內容是 text 的前綴就算自己的。
+      // 字可能只進了一部分或中間掉字：內容是 text 的子序列就算自己的（0.1.15；原本要求前綴，掉中間的字就清不掉）。
+      // 每按一次 Backspace，新內容必須是按之前內容的前綴（游標在尾端、只少了結尾），否則有人在改，停手。
       string value = InputValue(t);
+      if (!IsSubsequence(value, text)) return false;
       for (int i = 0; i <= text.Length && value.Length > 0; i++) {
-        if (!text.StartsWith(value, StringComparison.Ordinal)) return false;
         PostMessageW(window, WmKeyDown, (IntPtr)VkBack, (IntPtr)0x000E0001);
         PostMessageW(window, WmKeyUp, (IntPtr)VkBack, unchecked((IntPtr)(int)0xC00E0001));
         Stopwatch watch = Stopwatch.StartNew();
         string before = value;
         while ((value = InputValue(t)).Length >= before.Length && watch.ElapsedMilliseconds < BackspaceWaitMs) Thread.Sleep(20);
-        if (value.Length >= before.Length) return false;
+        if (value.Length >= before.Length || !before.StartsWith(value, StringComparison.Ordinal)) return false;
       }
       return value.Length == 0;
     } catch (Exception) {

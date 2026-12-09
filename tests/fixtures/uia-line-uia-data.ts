@@ -359,6 +359,16 @@ export const INPUT_GATE_INVALID_CASE: ContractCase = {
   ],
   expected: [invalidArg('now'), invalidArg('now'), invalidArg('lastInput'), invalidArg('baseline'), invalidArg('idleMs')],
 };
+/** 0.1.15 背景清字：輸入框內容是要打的字的子序列（中間掉字）才算自己的字。 */
+const subsequence = (value: unknown, text: unknown) => ({ command: 'is_subsequence', value, text });
+export const SUBSEQUENCE_CASE: ContractCase = {
+  requests: [subsequence('fake abd', 'fake abcd'), subsequence('fake abcd', 'fake abcd'), subsequence('fake abxd', 'fake abcd'),
+    subsequence('fake dcba', 'fake abcd'), subsequence('fake 😀', 'fake 😀👍'), subsequence('', 'fake')],
+  expected: [
+    { ok: true, subsequence: true }, { ok: true, subsequence: true }, { ok: true, subsequence: false },
+    { ok: true, subsequence: false }, { ok: true, subsequence: true }, invalidArg('value'),
+  ],
+};
 const restore = (prevValid: unknown, prevIsLine: unknown, currentIsLine: unknown) => ({ command: 'decide_restore', prevValid, prevIsLine, currentIsLine });
 export const RESTORE_CASE: ContractCase = {
   requests: [restore(true, false, true), restore(true, false, false), restore(true, true, true), restore(false, false, true), restore(true, false, 1)],
