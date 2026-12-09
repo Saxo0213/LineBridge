@@ -7,8 +7,8 @@ export type { UiaClient, UiaClientConfig, UiaClientErrorCode, UiaResponse } from
 export { CHAT_WINDOW_ERROR_CODES, createChatWindowFinder, currentFilterEligible, decideCandidates, parseCandidates, publicCandidates } from './locate/chat-window.js';
 export type { CandidateDecision, ChatWindowCandidate, ChatWindowConfig, ChatWindowErrorCode, ChatWindowFinder,
   ChatWindowResult, ParsedCandidate } from './locate/chat-window.js';
-export { collectPlainTexts, decideByContent, expectedMessageNames, formatDateLabel, formatTimeLabel, parsePreview, previewExpectation,
-  recentTextMessages, verifyMessages } from './locate/chat-content.js';
+export { collectPlainTexts, decideByContent, expectedMessageNames, formatDateLabel, formatTimeLabel, messageSearchQuery, parsePreview,
+  previewExpectation, recentTextMessages, verifyMessages } from './locate/chat-content.js';
 export type { ChatContentExpectation, ChatContentFormat, ContentDecision, ExpectedMessage, ParsedPreview, PreviewExpectation, SameNameChat,
   StoredMessage } from './locate/chat-content.js';
 export { createLineWindowReader, parseLineWindows } from './locate/line-windows.js';

@@ -63,6 +63,7 @@ import {
   SUBSEQUENCE_CASE,
   USER_INPUT_CASE,
   SEARCH_RANGE_CASE,
+  MESSAGE_RANGE_CASE,
   SEND_FAILED_CASE,
   SEND_INCOMING_CASE,
   SEND_INVALID_CASE,
@@ -350,6 +351,10 @@ describe('not disturbing the user (decide_input_gate, decide_restore)', () => {
 
   it('finds the chats section of the chat-list search result', () => {
     expectPure(SEARCH_RANGE_CASE);
+  });
+
+  it('finds the messages section of the chat-list search result', () => {
+    expectPure(MESSAGE_RANGE_CASE);
   });
 
   it('treats only a subsequence of the typed text as our own leftover (background clear)', () => {

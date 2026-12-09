@@ -217,16 +217,66 @@ export const CONTENT_PREEXISTING_CASES: ContentFinderCase[] = [
       lineVersion: MEASURED_VERSION,
     } },
 ];
+/** 0.1.44：訊息搜尋沒有點開任何列（例如「訊息」區沒有這個名稱）→ 回預覽比對原本的錯誤。 */
+const MESSAGE_NOT_FOUND: UiaResponse = { ok: false, code: 'uia_chat_not_found', version: MEASURED_VERSION };
 export const CONTENT_SINGLE_MISMATCH_CASE: ContentFinderCase = {
-  table: { find_chat: { ok: true, version: MEASURED_VERSION, candidates: [contentItem(1, 'fake bye')] } },
+  table: { find_chat: { ok: true, version: MEASURED_VERSION, candidates: [contentItem(1, 'fake bye')] }, open_chat_by_message: MESSAGE_NOT_FOUND },
   expectation: WINDOW_EXPECTATION,
   expected: { ok: false, code: 'chat_window_content_mismatch', lineVersion: MEASURED_VERSION },
 };
 export const CONTENT_UNVERIFIABLE_CASE: ContentFinderCase = {
-  table: { find_chat: TWINS },
+  table: { find_chat: TWINS, open_chat_by_message: MESSAGE_NOT_FOUND },
   expectation: { ...WINDOW_EXPECTATION, target: { kind: 'unknown' } },
   expected: { ok: false, code: 'chat_window_content_unverifiable', lineVersion: MEASURED_VERSION },
 };
+
+/**
+ * 0.1.44：預覽分不出同名聊天室（目標最新一則不是純文字）→ 用目標獨有的一句訊息搜尋開啟，開啟後一樣比對訊息清單。
+ * 假的 LineUia 只在收到預期的 query 時開啟。
+ */
+const UNVERIFIABLE_EXPECTATION: ChatContentExpectation = { ...WINDOW_EXPECTATION, target: { kind: 'unknown' } };
+const openByQuery = (query: string) => (params: Record<string, unknown>): UiaResponse =>
+  params.query === query ? OPENED : { ok: false, code: 'uia_test_wrong_query' };
+const closedUntilMessageOpened = (open: (params: Record<string, unknown>) => UiaResponse, names: string[]) => {
+  const state = closedUntilOpened(open, names);
+  return { open_chat_by_message: state.open_chat, read_messages: state.read_messages };
+};
+export const MESSAGE_OPEN_CASES: Array<ContentFinderCase & { name: string }> = [
+  {
+    name: 'opens by the target-only message and verifies it',
+    get table(): WindowTable {
+      return { find_chat: TWINS, ...closedUntilMessageOpened(openByQuery('fake hello'), [`${WINDOW_NAME}, fake hello, 上午 7:26`]) };
+    },
+    expectation: UNVERIFIABLE_EXPECTATION,
+    expected: CONTENT_OPEN_CASE.expected,
+  },
+  {
+    name: 'refuses when the opened chat fails the message check',
+    get table(): WindowTable {
+      return { find_chat: TWINS, ...closedUntilMessageOpened(openByQuery('fake hello'), [`${WINDOW_NAME}, fake bye, 上午 7:00`]) };
+    },
+    expectation: UNVERIFIABLE_EXPECTATION,
+    expected: { ok: false, code: 'chat_window_verify_failed', lineVersion: MEASURED_VERSION },
+  },
+  {
+    name: 'keeps the preview error when the search does not show exactly one row',
+    table: { find_chat: TWINS, open_chat_by_message: { ok: false, code: 'uia_search_ambiguous', matched: 2 } },
+    expectation: UNVERIFIABLE_EXPECTATION,
+    expected: CONTENT_UNVERIFIABLE_CASE.expected,
+  },
+  {
+    name: 'reports an open failure after the row was clicked',
+    table: { find_chat: TWINS, open_chat_by_message: { ok: false, code: 'uia_open_title_mismatch', version: MEASURED_VERSION } },
+    expectation: UNVERIFIABLE_EXPECTATION,
+    expected: { ok: false, code: 'chat_window_open_failed', cause: 'uia_open_title_mismatch', lineVersion: MEASURED_VERSION },
+  },
+  {
+    name: 'skips the search when the target has no message of its own',
+    table: { find_chat: TWINS },
+    expectation: { ...UNVERIFIABLE_EXPECTATION, recent: [{ own: true, senderName: null, text: 'fake bye', occurredAt: localIso(7, 1) }] },
+    expected: CONTENT_UNVERIFIABLE_CASE.expected,
+  },
+];
 /** 結果裡不能出現的清單項目預覽文字。 */
 export const HIDDEN_PREVIEW_TEXT = 'fake hello';
 export const CONTENT_NAME_UNCERTAIN_CASE: ContentFinderCase = {

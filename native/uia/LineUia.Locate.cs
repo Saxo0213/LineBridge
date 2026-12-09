@@ -407,15 +407,21 @@ internal static partial class LineUia {
   }
 
   // 清空搜尋：背景 Esc（B4：一次就清空，清單回到原樣）；沒清空時，內容是 title 的前綴才逐字 Backspace（不刪使用者的字）。回傳是否清空。
-  static bool ClearSearch(Profile profile, LineProcess line, IntPtr window, string title, int pollMs) {
-    string value = SearchValue(profile, line);
-    if (value == "") return true;
-    // 讀不到搜尋框就不按 Esc：搜尋框是空的時候按 Esc，第 1 次關掉聊天室、第 2 次把主視窗藏到系統匣
-    // （research-message-search.md T1）。只在確定搜尋框有字時按一次。
-    if (value == null) return false;
-    PostMessageW(window, WmKeyDown, (IntPtr)VkEscape, (IntPtr)EscapeDownLParam);
-    PostMessageW(window, WmKeyUp, (IntPtr)VkEscape, unchecked((IntPtr)EscapeUpLParam));
-    if (WaitSearchValue(profile, line, "", SearchClearWaitMs, pollMs)) return true;
+  // afterMessageOpen（0.1.44，從「訊息」區開了聊天室）：焦點可能在聊天室裡，不送 Backspace；第 1 次 Esc 可能先關掉聊天室內的搜尋欄，
+  // 所以搜尋框還讀得到字時再按一次 Esc（research-message-search.md R4：Esc 依序清主搜尋框、關聊天室內搜尋欄）。
+  static bool ClearSearch(Profile profile, LineProcess line, IntPtr window, string title, int pollMs, bool afterMessageOpen = false) {
+    for (int press = 0; press < (afterMessageOpen ? 2 : 1); press++) {
+      string current = SearchValue(profile, line);
+      if (current == "") return true;
+      // 讀不到搜尋框就不按 Esc：搜尋框是空的時候按 Esc，第 1 次關掉聊天室、第 2 次把主視窗藏到系統匣
+      // （research-message-search.md T1）。只在確定搜尋框有字時按。
+      if (current == null) return false;
+      PostMessageW(window, WmKeyDown, (IntPtr)VkEscape, (IntPtr)EscapeDownLParam);
+      PostMessageW(window, WmKeyUp, (IntPtr)VkEscape, unchecked((IntPtr)EscapeUpLParam));
+      if (WaitSearchValue(profile, line, "", SearchClearWaitMs, pollMs)) return true;
+    }
+    if (afterMessageOpen) return false;
+    string value;
     for (int i = 0; i <= title.Length; i++) {
       value = SearchValue(profile, line);
       if (value == "") return true;
@@ -460,8 +466,37 @@ internal static partial class LineUia {
     return new int[] { 1, end };
   }
 
+  // 純函式（0.1.44）：搜尋結果各列的 Name → 區名在 labels 裡的那一區的列範圍 {start, end}（不含區標題）。
+  // 第一列不是區標題 → null（結果還沒出來）。沒有這一區 → 空範圍 {0, 0}。列數和區標題的數量不同 → uia_search_incomplete。
+  internal static int[] SearchSectionRange(IList<string> names, HashSet<string> labels, ChatSearchSpec spec, string separator) {
+    string label;
+    int count;
+    if (names.Count == 0 || !SearchSectionHeader(names[0], spec, separator, out label, out count)) return null;
+    int start = 0;
+    while (start < names.Count) {
+      SearchSectionHeader(names[start], spec, separator, out label, out count);
+      int end = start + 1;
+      string other;
+      int otherCount;
+      while (end < names.Count && !SearchSectionHeader(names[end], spec, separator, out other, out otherCount)) end++;
+      if (labels.Contains(label)) {
+        if (end - start - 1 != count) throw new UiaFailure("uia_search_incomplete").With("expected", count).With("listed", end - start - 1);
+        return new int[] { start + 1, end };
+      }
+      start = end;
+    }
+    return new int[] { 0, 0 };
+  }
+
   // 等搜尋結果出來而且穩定（連續兩次讀到相同的各列 Name），回傳聊天區的列。
   static List<Node> SearchChatRows(Profile profile, LineProcess line, int pollMs) {
+    return SearchRows(profile, line, pollMs, false, delegate (List<string> names) {
+      return SearchChatRange(names, profile.ChatSearch, profile.Format.Separator);
+    });
+  }
+
+  // waitSection：範圍是空的（那一區還沒出現）時也繼續等到時限，時限到了才回空清單（「訊息」區可能比「聊天」區晚出來）。
+  static List<Node> SearchRows(Profile profile, LineProcess line, int pollMs, bool waitSection, Func<List<string>, int[]> rangeOf) {
     Stopwatch watch = Stopwatch.StartNew();
     string previous = null;
     while (true) {
@@ -471,14 +506,61 @@ internal static partial class LineUia {
         var names = new List<string>();
         foreach (Node row in rows) names.Add(LiveName(row));
         string key = String.Join("\n", names);
-        int[] range = SearchChatRange(names, profile.ChatSearch, profile.Format.Separator);
-        if (range != null && key == previous) return rows.GetRange(range[0], range[1] - range[0]);
+        int[] range = rangeOf(names);
+        bool timedOut = watch.ElapsedMilliseconds >= SearchResultWaitMs;
+        if (range != null && key == previous && (!waitSection || range[1] > range[0] || timedOut)) return rows.GetRange(range[0], range[1] - range[0]);
         previous = range != null ? key : null;
       } catch (ElementNotAvailableException) {
         previous = null;
       }
-      if (watch.ElapsedMilliseconds >= SearchResultWaitMs) throw new UiaFailure("uia_search_no_result");
+      if (watch.ElapsedMilliseconds >= SearchResultWaitMs + (waitSection ? 2 * pollMs : 0)) throw new UiaFailure("uia_search_no_result");
     }
+  }
+
+  // open_chat_by_message 的 query：非空、前後沒有空白、沒有控制字元（換行會被搜尋框吃掉，research-message-search.md R5）。
+  internal static bool ValidSearchQuery(string query) {
+    if (query == null || query.Length == 0 || query.Trim().Length != query.Length) return false;
+    foreach (char c in query) if (Char.IsControl(c)) return false;
+    return true;
+  }
+
+  // 0.1.44：用目標聊天室獨有的一句訊息開聊天室（同名聊天室用預覽分不出來時）。「訊息」區一個聊天室一列，Name 和聊天清單相同，
+  // 不告訴你命中的是哪一則（research-message-search.md R1）：只要求名稱可能是 title 的列剛好一列、名稱確定，開完由呼叫者比對訊息。
+  // 開啟前的核對和 OpenChatBySearch 相同（已開著相符的就不點）。結束時只清空主搜尋框；聊天室內的搜尋欄留著。
+  static Dictionary<string, object> OpenChatByMessage(Profile profile, Scene scene, LineProcess line, string title, string query, ChatTypeKind kind,
+      int timeoutMs, int pollMs) {
+    if (profile.ChatSearch == null || profile.ChatSearch.MessagesSection == null) throw new UiaFailure("uia_search_unsupported");
+    bool panelBefore;
+    List<OpenTitle> before = ReadTitles(profile, scene, out panelBefore);
+    int preexisting = DecideBeforeOpen(TitleMatches(before, title, profile));
+    if (preexisting >= 0) throw new UiaFailure("uia_open_title_preexisting").With("window", before[preexisting].Window);
+    IntPtr window = EnterSearch(profile, scene, line, query, pollMs);
+    Dictionary<string, object> opened = null;
+    bool clicked = false;
+    try {
+      List<Node> rows = SearchRows(profile, line, pollMs, true, delegate (List<string> names) {
+        return SearchSectionRange(names, profile.ChatSearch.MessagesSection, profile.ChatSearch, profile.Format.Separator);
+      });
+      var matched = new List<int>();
+      bool uncertain = false;
+      for (int i = 0; i < rows.Count; i++) {
+        ChatItemInfo info = ParseChatItem(LiveName(rows[i]), title, profile.Format, kind);
+        if (info == null) continue;
+        matched.Add(i);
+        if (info.ChatName != title) uncertain = true;
+      }
+      if (matched.Count == 0) throw new UiaFailure("uia_chat_not_found").With("itemCount", rows.Count);
+      if (matched.Count > 1 || uncertain) throw new UiaFailure("uia_search_ambiguous").With("matched", matched.Count);
+      Node item = rows[matched[0]];
+      RequireOpenableCandidate(LiveName(item), title, null, profile, kind, rows.Count);
+      if (!BackgroundClickRow(item, window, true)) throw new UiaFailure("uia_search_click_failed");
+      clicked = true;
+      opened = WaitOpened(profile, line, title, matched[0], "message_search", timeoutMs, pollMs);
+    } finally {
+      bool cleared = ClearSearch(profile, line, window, query, pollMs, clicked);
+      if (opened != null) opened["searchCleared"] = cleared;
+    }
+    return opened;
   }
 
   static Dictionary<string, object> FindChatBySearch(Profile profile, Scene scene, LineProcess line, string title, ChatTypeKind kind, int pollMs) {

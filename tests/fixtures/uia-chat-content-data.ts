@@ -155,6 +155,22 @@ export const VERIFY_MATCH_CASES: VerifyCase[] = [
   { names: [], expectation: only([OWN_MESSAGE]), expected: false },
 ];
 const SAME_NAME_CHAT = { isGroup: true, preview: { kind: 'none' as const }, recent: [OTHER_MESSAGE], recentComplete: true };
+
+/** 0.1.44：用訊息搜尋開同名聊天室的搜尋字串（目標獨有、至少 4 字、前 40 字、換行改空白）。 */
+const textMessage = (text: string) => ({ own: true, senderName: null, text, occurredAt: localIso(8, 0) });
+export const MESSAGE_QUERY_CASES: Array<{ name: string; expectation: Pick<ChatContentExpectation, 'recent' | 'others'>; expected: string | null }> = [
+  { name: 'skips a short message and joins lines with spaces',
+    expectation: { recent: [textMessage('ok'), textMessage('fake line one\n\tline  two ')], others: [] }, expected: 'fake line one line two' },
+  { name: 'skips a message the other same-name chat also has',
+    expectation: { recent: [textMessage('fake hello'), textMessage('fake only mine')], others: [SAME_NAME_CHAT] }, expected: 'fake only mine' },
+  { name: 'skips a message inside the other chat preview',
+    expectation: { recent: [textMessage('fake shared'), textMessage('fake mine')],
+      others: [{ ...SAME_NAME_CHAT, recent: [], preview: { kind: 'text', text: 'note: fake shared!', occurredAt: localIso(7, 0) } }] },
+    expected: 'fake mine' },
+  { name: 'keeps the first 40 characters', expectation: { recent: [textMessage('假'.repeat(50))], others: [] }, expected: '假'.repeat(40) },
+  { name: 'returns null without a usable message', expectation: { recent: [textMessage('hi'), textMessage('fake hello')], others: [SAME_NAME_CHAT] },
+    expected: null },
+];
 const SHOWN = ['Fake Person A, fake hello, 上午 7:26', 'fake, reply, 下午 1:05'];
 export const VERIFY_SAME_NAME_CASES: VerifyCase[] = [
   { names: [SHOWN[0] ?? ''], expectation: { recent: [OTHER_MESSAGE], others: [SAME_NAME_CHAT] }, expected: false },

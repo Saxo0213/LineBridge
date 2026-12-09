@@ -6,6 +6,7 @@ import {
   expectedMessageNames,
   formatDateLabel,
   formatTimeLabel,
+  messageSearchQuery,
   parsePreview,
   previewExpectation,
   recentTextMessages,
@@ -34,6 +35,7 @@ import {
   UNPARSABLE_PREVIEW_NAMES,
   VERIFY_MATCH_CASES,
   VERIFY_SAME_NAME_CASES,
+  MESSAGE_QUERY_CASES,
   type CollectCase,
   type DecideCase,
 } from '../fixtures/uia-chat-content-data.ts';
@@ -120,5 +122,11 @@ describe('expectedMessageNames and verifyMessages (after opening)', () => {
 
   it('ignores a match that another same-name chat would also show', () => {
     for (const { names, expectation, expected } of VERIFY_SAME_NAME_CASES) expect(verifyMessages(names, expectation, F)).toBe(expected);
+  });
+});
+
+describe('messageSearchQuery (0.1.44)', () => {
+  it.each(MESSAGE_QUERY_CASES)('$name', ({ expectation, expected }) => {
+    expect(messageSearchQuery(expectation)).toEqual(expected);
   });
 });

@@ -13,6 +13,9 @@
 //                                                （isGroup 只是清單上有「N人」欄的推測，open_chat 的 chatKind 才是確認）
 //   open_chat {index, title, itemName?, timeoutMs?, pollMs?} 篩選切回「全部」、重新列舉、核對候選後 Invoke，再確認目前聊天室標題與 chatKind
 //                                                （T5.2：有 itemName 時，該列的 Name 要和它完全相同才 Invoke，綁定開啟前用內容確認過的那一列）
+//   open_chat_by_message {title, query, chatType?, timeoutMs?, pollMs?}
+//                                                0.1.44：搜尋框背景打 query（目標聊天室獨有的一句訊息），「訊息」區名稱可能是 title 的列剛好一列
+//                                                而且名稱確定才背景點開，確認標題；之後只清空主搜尋框，聊天室內的搜尋欄留著
 //   current_title                                目前開著的聊天室標題與 chatKind（主視窗與個別視窗 ChatWindow）
 //   read_messages {title, count?}                T5.2：標題相符的已開聊天室（剛好一個）訊息清單最後 count 項的 Name
 //                                                （F3〈同名聊天室〉：呼叫者用 DB 組出預期 Name 比對；不切篩選、不 Invoke、不送鍵）
@@ -94,6 +97,7 @@ internal static partial class LineUia {
     "uia_search_type_failed",       // search：時限內搜尋框 Value 沒有變成 title（已嘗試清空，回應帶 searchCleared）
     "uia_search_no_result",         // search：時限內沒有出現搜尋結果（第一列不是區標題），或結果一直在變
     "uia_search_incomplete",        // search：聊天區的列數和區標題的數量不同（收合或沒有全部列出；回應帶 expected、listed）
+    "uia_search_ambiguous",         // open_chat_by_message：「訊息」區名稱可能是 title 的列不是剛好一列，或那一列名稱不確定（回應帶 matched）
     "uia_candidate_changed",        // open_chat：重新列舉後 index 上已經不是該候選
     "uia_candidate_name_mismatch",  // open_chat：候選的聊天室名稱不確定等於 title（chatName 為 null），不 Invoke
     "uia_open_title_preexisting",   // open_chat：Invoke 前已有標題相符的聊天室開著，無法確認開啟的是候選，不 Invoke（回應帶 window）
@@ -152,6 +156,7 @@ internal static partial class LineUia {
   const int MaxMessageCount = 200;
   const int MaxTextChars = 10000;  // LINE 一則文字訊息的上限
   const int MaxPathChars = 1024;   // T6.3：檔案路徑長度上限
+  const int MaxSearchQueryChars = 100;  // 0.1.44：open_chat_by_message 的 query（逐字背景打進搜尋框）
   const long MaxImageBytes = 20L * 1024 * 1024;  // T6.3：圖片上限（同 LINEJS SEND_IMAGE_MAX_BYTES；呼叫者已先檢查，這裡再擋一次）
   const int FocusWaitMs = 500;   // SetFocus 後等「全部」拿到鍵盤焦點的上限
   const int FocusPollMs = 25;
@@ -238,6 +243,7 @@ internal static partial class LineUia {
   internal sealed class ChatSearchSpec {
     public Selector Box;
     public HashSet<string> ChatsSection;
+    public HashSet<string> MessagesSection;  // 0.1.44：「訊息」區的區名（open_chat_by_message）；白名單沒有時為 null
     public HashSet<string> SectionSuffix;
   }
 
@@ -325,6 +331,7 @@ internal static partial class LineUia {
           p.ChatSearch = new ChatSearchSpec();
           p.ChatSearch.Box = Sel(Obj(cs, "box"));
           p.ChatSearch.ChatsSection = Names(cs, "chatsSection");
+          if (cs.ContainsKey("messagesSection")) p.ChatSearch.MessagesSection = Names(cs, "messagesSection");
           p.ChatSearch.SectionSuffix = Names(cs, "sectionSuffix");
         }
         object[] checkpoints = Arr(v, "checkpoints");
@@ -626,9 +633,20 @@ internal static partial class LineUia {
       return input;
     }
     if (command != "check_version" && command != "parse_chat_item" && command != "match_title" && command != "chat_kind"
-        && command != "decide_send_result" && command != "decide_media_result" && command != "search_chat_range") throw new UiaFailure("uia_command_unknown");
+        && command != "decide_send_result" && command != "decide_media_result" && command != "search_chat_range"
+        && command != "search_message_range") throw new UiaFailure("uia_command_unknown");
     RequireWhitelist(whitelist, whitelistError);
     string version = RequireString(request, "version", 64);
+    if (command == "search_message_range") {
+      // 0.1.44：搜尋結果各列的 Name（names）→「訊息」區的列範圍；結果還沒出來為 null，沒有「訊息」區為 [0, 0]。
+      List<string> names = RequireTail(request, "names", MaxListIndex);
+      Profile sp = RequireProfile(whitelist, version);
+      if (sp.ChatSearch == null || sp.ChatSearch.MessagesSection == null) throw new UiaFailure("uia_search_unsupported");
+      int[] range = SearchSectionRange(names, sp.ChatSearch.MessagesSection, sp.ChatSearch, sp.Format.Separator);
+      Dictionary<string, object> r = Ok();
+      r["range"] = range == null ? null : new List<object> { range[0], range[1] };
+      return r;
+    }
     if (command == "search_chat_range") {
       // 0.1.40：搜尋結果各列的 Name（names）→ 聊天區的列範圍；結果還沒出來為 null。
       List<string> names = RequireTail(request, "names", MaxListIndex);
@@ -722,7 +740,8 @@ internal static partial class LineUia {
   }
 
   static Dictionary<string, object> RunLine(string command, Dictionary<string, object> request, Whitelist whitelist, string whitelistError) {
-    if (command != "version" && command != "find_chat" && command != "open_chat" && command != "current_title" && command != "read_messages"
+    if (command != "version" && command != "find_chat" && command != "open_chat" && command != "open_chat_by_message"
+        && command != "current_title" && command != "read_messages"
         && command != "check_state" && command != "set_text" && command != "send_enter" && command != "check_result"
         && command != "paste_image" && command != "send_file" && command != "restore_foreground" && command != "foreground"
         && command != "line_windows") throw new UiaFailure("uia_command_unknown");
@@ -801,6 +820,15 @@ internal static partial class LineUia {
       title = RequireString(request, "title", MaxNameChars);
       count = OptionalInt(request, "count", 1, MaxMessageCount, 30);
     }
+    string query = null;
+    if (command == "open_chat_by_message") {
+      title = RequireString(request, "title", MaxNameChars);
+      pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
+      timeoutMs = OptionalInt(request, "timeoutMs", 500, 15000, 5000);
+      chatType = OptionalText(request, "chatType");
+      query = RequireString(request, "query", MaxSearchQueryChars);
+      if (!ValidSearchQuery(query)) throw new UiaFailure("uia_argument_invalid").With("argument", "query");
+    }
     if (command == "open_chat") {
       index = RequireInt(request, "index", 0, MaxListIndex);
       timeoutMs = OptionalInt(request, "timeoutMs", 500, 15000, 5000);
@@ -829,7 +857,7 @@ internal static partial class LineUia {
       // 換掉主視窗的聊天室會取消組字）。LINE 不在前景時背景點擊開啟不影響使用者，不等；退回 Invoke（會切前景）前在 OpenChat 裡等。
       // 0.1.40：search 打字進搜尋框、換掉清單，LINE 在前景時同樣先等閒置；LINE 不在前景時全程背景，不等。
       bool lineInFront = IsLineWindow(GetForegroundWindow(), line);
-      if ((command == "open_chat" && lineInFront) || (command == "find_chat" && !currentFilter && (!search || lineInFront))) {
+      if (((command == "open_chat" || command == "open_chat_by_message") && lineInFront) ||(command == "find_chat" && !currentFilter && (!search || lineInFront))) {
         WaitIdle(GuardIdleMs, GuardIdleWaitMs);
       }
       if (command == "set_text" || command == "paste_image") foreground = GetForegroundWindow();
@@ -852,6 +880,7 @@ internal static partial class LineUia {
         return OpenChat(profile, currentFilter || search ? scene : EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, chatKind,
           timeoutMs, pollMs, search);
       }
+      if (command == "open_chat_by_message") return OpenChatByMessage(profile, scene, line, title, query, chatKind, timeoutMs, pollMs);
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
       if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs);

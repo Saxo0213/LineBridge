@@ -394,6 +394,21 @@ export const SEARCH_RANGE_CASE: ContractCase = {
     { ok: false, code: 'uia_search_incomplete', expected: 3, listed: 1 },
   ],
 };
+/** 0.1.44：搜尋結果（假名稱）→「訊息」區的列範圍；「聊天」區在前面也找得到，沒有「訊息」區為 [0, 0]。 */
+const messageRange = (names: unknown) => ({ command: 'search_message_range', version: MEASURED_VERSION, names });
+export const MESSAGE_RANGE_CASE: ContractCase = {
+  requests: [
+    messageRange(['聊天, 1, 關閉清單', 'fake A, hi, 下午 3:00', '訊息, 2, 關閉清單', 'fake A, hi, 下午 3:00', 'fake B, 3人, yo, 下午 2:00']),
+    messageRange(['訊息, 1, 關閉清單', 'fake B, hi, 下午 3:00']),
+    messageRange(['聊天, 1, 關閉清單', 'fake A, hi, 下午 3:00']),
+    messageRange(['fake A, hi, 下午 3:00']),
+    messageRange(['訊息, 3, 關閉清單', 'fake A, hi, 下午 3:00']),
+  ],
+  expected: [
+    { ok: true, range: [3, 5] }, { ok: true, range: [1, 2] }, { ok: true, range: [0, 0] }, { ok: true, range: null },
+    { ok: false, code: 'uia_search_incomplete', expected: 3, listed: 1 },
+  ],
+};
 const restore = (prevValid: unknown, prevIsLine: unknown, currentIsLine: unknown) => ({ command: 'decide_restore', prevValid, prevIsLine, currentIsLine });
 export const RESTORE_CASE: ContractCase = {
   requests: [restore(true, false, true), restore(true, false, false), restore(true, true, true), restore(false, false, true), restore(true, false, 1)],
@@ -472,6 +487,11 @@ export const ARGUMENT_CHECK_CASE: ContractCase = {
     { command: 'send_enter', title: NAME, media: 'file' },
     { command: 'check_result', title: NAME, media: 'image' },
     { command: 'check_result', title: NAME, media: 'file', beforeCount: 0, alertWatchMs: 60_000 },
+    // 0.1.44：open_chat_by_message 的 query 只收一行、前後沒有空白、最多 100 字。
+    { command: 'open_chat_by_message', title: NAME },
+    { command: 'open_chat_by_message', title: NAME, query: 'fake a\nb' },
+    { command: 'open_chat_by_message', title: NAME, query: ' fake' },
+    { command: 'open_chat_by_message', title: NAME, query: 'x'.repeat(101) },
   ],
   expected: [
     invalidArg('title'),
@@ -498,6 +518,10 @@ export const ARGUMENT_CHECK_CASE: ContractCase = {
     invalidArg('media'),
     invalidArg('beforeTail'),
     invalidArg('alertWatchMs'),
+    invalidArg('query'),
+    invalidArg('query'),
+    invalidArg('query'),
+    invalidArg('query'),
   ],
 };
 export const VERSION_REQUEST = { command: 'version' };

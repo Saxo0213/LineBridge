@@ -14,7 +14,7 @@
 //   （chat_window_same_name_open）。
 // - 用訊息內容確認：DB 有其他同名聊天室時，即使清單只列出一個候選也要比對（清單可能少列，例如從聊天列表刪除的聊天室）。
 // 回傳的 candidates 不含清單項目原始 Name（含預覽，可能屬於 hidden 聊天室；F3〈同名聊天室〉第 4 項）。
-import { decideByContent, verifyMessages, type ChatContentExpectation, type ChatContentFormat } from './chat-content.js';
+import { decideByContent, messageSearchQuery, verifyMessages, type ChatContentExpectation, type ChatContentFormat } from './chat-content.js';
 import { uiaCauseOf, type UiaClient, type UiaResponse } from '../uia-client.js';
 
 /**
@@ -175,6 +175,35 @@ function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse
   return { index: decision.index, itemName: chosen.itemName };
 }
 
+const MESSAGE_FALLBACK_CODES: ReadonlySet<ChatWindowErrorCode> = new Set(['chat_window_content_unverifiable', 'chat_window_content_mismatch']);
+
+/** open_chat_by_message 在點開任何列之前就失敗的代碼：退回原本的錯誤。 */
+const MESSAGE_NOT_CLICKED: ReadonlySet<string> = new Set(['uia_search_unsupported', 'uia_search_box_not_found', 'uia_search_busy',
+  'uia_search_type_failed', 'uia_search_no_result', 'uia_search_incomplete', 'uia_search_ambiguous', 'uia_chat_not_found',
+  'uia_open_title_preexisting', 'uia_open_title_unknown', 'uia_candidate_changed', 'uia_candidate_name_mismatch', 'uia_search_click_failed']);
+
+/**
+ * 0.1.44：用目標聊天室獨有的一句訊息搜尋開啟（LineUia open_chat_by_message），開啟後一樣比對訊息清單（verifyMessages）。
+ * 沒有可用的訊息、或沒有點開任何列 → null（呼叫者回原本的錯誤）。
+ */
+async function openByMessage(client: UiaClient, config: ChatWindowConfig, title: string, expectation: ChatContentExpectation,
+  kind: { chatType?: string }, signal: AbortSignal): Promise<ChatWindowResult | null> {
+  const query = messageSearchQuery(expectation);
+  if (query === null) return null;
+  const opened = await client.request('open_chat_by_message', { title, query, timeoutMs: config.openTimeoutMs, pollMs: config.pollMs, ...kind }, signal);
+  if (!opened.ok) return MESSAGE_NOT_CLICKED.has(opened.code) ? null : failed('chat_window_open_failed', opened);
+  if ((opened.window !== 'main' && opened.window !== 'separate') || typeof opened.titleMatch !== 'string' || typeof opened.chatKind !== 'string') {
+    return failed('chat_window_bad_response', opened);
+  }
+  const read = await client.request('read_messages', { title, count: config.verifyItemCount }, signal);
+  if (!read.ok) return failed('chat_window_verify_failed', read);
+  const names = Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
+  if (!names) return failed('chat_window_bad_response', read);
+  if (!verifyMessages(names, expectation, config.format)) return failed('chat_window_verify_failed', read);
+  return { ok: true, title, window: opened.window, alreadyOpen: false, titleMatch: opened.titleMatch, chatKind: opened.chatKind,
+    contentVerified: true, lineVersion: versionOf(opened) ?? null };
+}
+
 /** 0.1.21：可以不切篩選的條件：有指定聊天室（預期值），而且 DB 沒有其他同名聊天室。 */
 export function currentFilterEligible(expectation: ChatContentExpectation | undefined): boolean {
   return expectation !== undefined && expectation.others.length === 0;
@@ -219,7 +248,12 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       const candidates = parseCandidates(found.candidates);
       if (!candidates) return failed('chat_window_bad_response', found);
       const chosen = choose(candidates, title, found, expectation, config.format);
-      if ('result' in chosen) return chosen.result;
+      if ('result' in chosen) {
+        // 0.1.44：同名聊天室用預覽分不出來時，改用目標獨有的一句訊息搜尋開啟（F3〈同名聊天室〉）。沒點開任何列就回原本的錯誤。
+        const byMessage = expectation && !chosen.result.ok && MESSAGE_FALLBACK_CODES.has(chosen.result.code)
+          ? await openByMessage(client, config, title, expectation, kind, signal) : null;
+        return byMessage ?? chosen.result;
+      }
       const contentVerified = expectation !== undefined && !(candidates.length === 1 && expectation.others.length === 0);
 
       const opened = await client.request('open_chat', { title, index: chosen.index, ...(chosen.itemName !== undefined ? { itemName: chosen.itemName } : {}),

@@ -30,7 +30,7 @@
       "alertWindow": { "chain": "^(AllInOneWindow|ChatWindow)/AlertWindow$" },
       "imageDraftValue": "￼\n",
       "fileDialog": { "class": "#32770", "title": "開啟", "openId": 1, "cancelId": 2, "fileNameId": 1148, "openText": "開啟(&O)", "cancelText": "取消" },
-      "chatSearch": { "box": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcWidget/LcTextField$", "controlType": "Edit" }, "chatsSection": ["聊天"], "sectionSuffix": [", 關閉清單"] },
+      "chatSearch": { "box": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcWidget/LcTextField$", "controlType": "Edit" }, "chatsSection": ["聊天"], "messagesSection": ["訊息"], "sectionSuffix": [", 關閉清單"] },
       "checkpoints": [
         {
           "id": "CH-01", "window": "main", "appliesIf": null,

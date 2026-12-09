@@ -190,6 +190,31 @@ export function decideByContent(candidates: ReadonlyArray<{ index: number; itemN
   return { action: 'open', index: only.index };
 }
 
+/** 搜尋字串的最少、最多字數（code point）。 */
+export const MESSAGE_QUERY_MIN_CHARS = 4;
+export const MESSAGE_QUERY_MAX_CHARS = 40;
+
+function searchText(text: string): string {
+  return text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+}
+
+/**
+ * 0.1.44：用訊息搜尋開同名聊天室的搜尋字串：目標最新的純文字訊息中，第一則（新到舊）空白正規化後至少 MESSAGE_QUERY_MIN_CHARS 字、
+ * 取前 MESSAGE_QUERY_MAX_CHARS 字，而且不在任何其他同名聊天室的預覽或最新純文字訊息裡出現。沒有可用的回 null。
+ */
+export function messageSearchQuery(expectation: Pick<ChatContentExpectation, 'recent' | 'others'>): string | null {
+  const otherTexts = expectation.others.flatMap((other) => [
+    ...(other.preview.kind === 'text' ? [other.preview.text] : []), ...other.recent.map((message) => message.text),
+  ]).map(searchText);
+  for (const message of expectation.recent) {
+    const chars = Array.from(searchText(message.text));
+    if (chars.length < MESSAGE_QUERY_MIN_CHARS) continue;
+    const query = chars.slice(0, MESSAGE_QUERY_MAX_CHARS).join('').trim();
+    if (!otherTexts.some((text) => text.includes(query))) return query;
+  }
+  return null;
+}
+
 /** 一則訊息在訊息清單上預期的完整 Name（F3〈同名聊天室〉第 3 項）。對方的訊息沒有寄件者名稱時無法組出，回空陣列。 */
 export function expectedMessageNames(message: ExpectedMessage, format: ChatContentFormat): string[] {
   const sep = format.separator;

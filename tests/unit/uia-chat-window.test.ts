@@ -59,6 +59,7 @@ import {
   type ContentFinderCase,
   type WindowTable,
   FINDER_SEARCH_CASES,
+  MESSAGE_OPEN_CASES,
 } from '../fixtures/uia-chat-window-data.ts';
 
 /** 指令 → 回應的 UiaClient（固定回應，或依參數決定回應的資料表）。 */
@@ -181,6 +182,10 @@ describe('createChatWindowFinder with message content (F3 同名聊天室)', () 
     const result = await findWithContent(CONTENT_UNVERIFIABLE_CASE);
     expect(result).toEqual(CONTENT_UNVERIFIABLE_CASE.expected);
     expect(JSON.stringify(result)).not.toContain(HIDDEN_PREVIEW_TEXT);
+  });
+
+  it.each(MESSAGE_OPEN_CASES)('falls back to the message search when previews cannot tell (0.1.44): $name', async (c) => {
+    expect(await findWithContent(c)).toEqual(c.expected);
   });
 
   it('returns no candidates for a specific chat even on the single-candidate path', async () => {

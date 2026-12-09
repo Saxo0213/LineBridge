@@ -50,6 +50,7 @@ export const UIA_ERROR_CODES = [
   'uia_search_type_failed',
   'uia_search_no_result',
   'uia_search_incomplete',
+  'uia_search_ambiguous',
   'uia_candidate_changed',
   'uia_candidate_name_mismatch',
   'uia_open_title_preexisting',
