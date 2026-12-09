@@ -410,6 +410,9 @@ internal static partial class LineUia {
   static bool ClearSearch(Profile profile, LineProcess line, IntPtr window, string title, int pollMs) {
     string value = SearchValue(profile, line);
     if (value == "") return true;
+    // 讀不到搜尋框就不按 Esc：搜尋框是空的時候按 Esc，第 1 次關掉聊天室、第 2 次把主視窗藏到系統匣
+    // （research-message-search.md T1）。只在確定搜尋框有字時按一次。
+    if (value == null) return false;
     PostMessageW(window, WmKeyDown, (IntPtr)VkEscape, (IntPtr)EscapeDownLParam);
     PostMessageW(window, WmKeyUp, (IntPtr)VkEscape, unchecked((IntPtr)EscapeUpLParam));
     if (WaitSearchValue(profile, line, "", SearchClearWaitMs, pollMs)) return true;
