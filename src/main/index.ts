@@ -7,6 +7,7 @@ import { DEFAULT_ACCOUNT_FOLDER, ensureAccountDirs, ensureAppDirs, LEGACY_DATA_I
 import { accountKey, applyDecision, decideAccount, INITIAL_SEND_GUARD, listAccountFolders, moveLegacyData, nextSendGuard, readRegistry,
   writeRegistry, type AccountRegistry } from './accounts/index.js';
 import { clearDataItems, clearDataRelaunchArgs, consumeClearDataRequest, writeClearDataRequest } from './data-reset.js';
+import { createSendGlow } from './send-glow.js';
 import { createLogger } from './logger.js';
 import { DEFAULT_MCP_PORT, MIN_WINDOW_WIDTH, openingBounds, readSettings, writeSettings, type AppSettings } from './app-settings.js';
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
@@ -36,7 +37,7 @@ import { callVisible, createApprovalBroker, createPermissionGuard, createSendRec
   type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
 import { collectPlainTexts, createChatWindowFinder, createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
-  createStateChecker, createUiaClient,
+  createLineWindowReader, createStateChecker, createUiaClient,
   previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
@@ -156,6 +157,8 @@ const SEND_CONFIG = {
   mediaRequestTimeoutMs: 40_000,
   imagePaste: { timeoutMs: 3_000, pollMs: 100, idleMs: 1_500, idleWaitMs: 10_000 },
   fileDialog: { dialogTimeoutMs: 5_000, pollMs: 50 },
+  /** 送出中的光暈：每隔這麼久重新讀 LINE 視窗位置。 */
+  glowPollMs: 1_000,
   mediaResultCheck: { timeoutMs: 15_000, pollMs: 250, settleMs: 1_500, imageAlertWatchMs: 3_000, fileAlertWatchMs: 12_000 },
 } as const;
 
@@ -829,6 +832,9 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   const fileSender = createFileDialogSender(mediaClient, SEND_CONFIG.fileDialog);
   // 送出佇列一次只送一項，所以用一個變數記住這一項的輸入方式，給 restoreForeground 的 log 用。
   let lastInputMode: 'background' | 'foreground' | null = null;
+  // 0.1.36：這一項操作 LINE 的期間（記下前景之後到還原前景）在 LINE 視窗外圍顯示光暈。
+  const glowReader = createLineWindowReader(sendClient);
+  const sendGlow = createSendGlow({ readWindows: (signal) => glowReader.read(signal), pollMs: SEND_CONFIG.glowPollMs });
   const tool = createSendToTargetTool<ChatContentExpectation>({
     expectations,
     findWindow: (title, signal, expectation) => finder.find(title, signal, expectation),
@@ -841,8 +847,14 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       return filled;
     },
     pressEnter: (title, text, signal, inputTick) => sendAction.pressEnter(title, text, signal, inputTick),
-    captureForeground: (signal) => sendAction.captureForeground(signal),
+    captureForeground: async (signal) => {
+      const prev = await sendAction.captureForeground(signal);
+      // 讀不到前景時這一項不會呼叫 restoreForeground，所以只在有值時亮光暈，避免光暈不會熄滅。
+      if (prev !== null) sendGlow.start();
+      return prev;
+    },
     restoreForeground: async (prev, signal) => {
+      sendGlow.stop();
       // 只記代碼（決定、是否還原、方法），不記視窗。
       const restored = await sendAction.restoreForeground(prev, signal);
       // 0.1.19：背景輸入時 LINE 本來就沒有被拉到前景，skip_user_moved 會被誤讀成「使用者在送出途中切走」（對聊實測），改記 not_needed。

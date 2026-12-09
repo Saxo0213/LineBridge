@@ -11,6 +11,8 @@ export { collectPlainTexts, decideByContent, expectedMessageNames, formatDateLab
   recentTextMessages, verifyMessages } from './locate/chat-content.js';
 export type { ChatContentExpectation, ChatContentFormat, ContentDecision, ExpectedMessage, ParsedPreview, PreviewExpectation, SameNameChat,
   StoredMessage } from './locate/chat-content.js';
+export { createLineWindowReader, parseLineWindows } from './locate/line-windows.js';
+export type { LineWindowReader, LineWindowRect } from './locate/line-windows.js';
 // 動作層：文字輸入＋送出動作（T5.3）、送圖片（剪貼簿）、送檔案（選檔視窗）（T6.3）。
 export { createSendAction, enterMayHaveSent, fillTextCode, pressEnterCode, restoreResultOf, SEND_ACTION_ERROR_CODES } from './act/send-action.js';
 export type { FillTextResult, MessageListSnapshot, PressEnterResult, RestoreForegroundResult, SendAction, SendActionConfig,

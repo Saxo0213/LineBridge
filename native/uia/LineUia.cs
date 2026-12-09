@@ -683,7 +683,8 @@ internal static partial class LineUia {
   static Dictionary<string, object> RunLine(string command, Dictionary<string, object> request, Whitelist whitelist, string whitelistError) {
     if (command != "version" && command != "find_chat" && command != "open_chat" && command != "current_title" && command != "read_messages"
         && command != "check_state" && command != "set_text" && command != "send_enter" && command != "check_result"
-        && command != "paste_image" && command != "send_file" && command != "restore_foreground" && command != "foreground") throw new UiaFailure("uia_command_unknown");
+        && command != "paste_image" && command != "send_file" && command != "restore_foreground" && command != "foreground"
+        && command != "line_windows") throw new UiaFailure("uia_command_unknown");
     // 前景視窗：send_to_target 在開聊天室之前記下（開聊天室就會把 LINE 拉到前景），結果確定後用 restore_foreground 還原。不碰 LINE。
     if (command == "foreground") {
       Dictionary<string, object> fg = Ok();
@@ -760,6 +761,8 @@ internal static partial class LineUia {
     LineProcess line = DetectLine(whitelist.ProcessName);
     // 還原前景不讀 LINE 畫面，只需要 LINE 的程序（判斷視窗屬於誰）。
     if (command == "restore_foreground") return RestoreForeground(line, prevForeground);
+    // 送出中的光暈（0.1.36）：LINE 可見頂層視窗的螢幕矩形，只讀，不碰 LINE。
+    if (command == "line_windows") return LineWindows(line);
     try {
       Profile profile = RequireProfile(whitelist, line.Version);
       ChatTypeKind chatKind = ChatTypeOf(chatType, profile);  // 白名單沒有這個 chatType 時，在讀 LINE 畫面之前回參數錯誤
@@ -940,6 +943,53 @@ internal static partial class LineUia {
   [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+
+  // ---------------- 送出中的光暈（0.1.36） ----------------
+  [StructLayout(LayoutKind.Sequential)] struct WindowRect { public int Left, Top, Right, Bottom; }
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out WindowRect value, int size);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+  const int DwmExtendedFrameBounds = 9, DwmCloaked = 14, MaxLineWindows = 8, MinLineWindowSide = 120;
+
+  // LINE 程序的可見頂層視窗（不含最小化、被 DWM 隱藏、太小、有擁有者的彈出視窗），回傳實體像素的螢幕矩形（程序已 SetProcessDPIAware）。
+  static Dictionary<string, object> LineWindows(LineProcess line) {
+    var windows = new List<object>();
+    EnumWindows(delegate (IntPtr window, IntPtr param) {
+      if (windows.Count >= MaxLineWindows || !IsWindowVisible(window) || IsIconic(window) || GetWindow(window, GwOwner) != IntPtr.Zero) return true;
+      uint pid;
+      if (GetWindowThreadProcessId(window, out pid) == 0 || !line.ProcessIds.Contains((int)pid)) return true;
+      int cloaked;
+      if (DwmGetWindowAttribute(window, DwmCloaked, out cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+      WindowRect r;
+      if (DwmGetWindowAttribute(window, DwmExtendedFrameBounds, out r, Marshal.SizeOf(typeof(WindowRect))) != 0) return true;
+      if (r.Right - r.Left < MinLineWindowSide || r.Bottom - r.Top < MinLineWindowSide) return true;
+      if (!PartlyOnTop(window, r)) return true;
+      var w = new Dictionary<string, object>();
+      w["x"] = r.Left; w["y"] = r.Top; w["width"] = r.Right - r.Left; w["height"] = r.Bottom - r.Top;
+      windows.Add(w);
+      return true;
+    }, IntPtr.Zero);
+    Dictionary<string, object> result = Ok();
+    result["windows"] = windows;
+    return result;
+  }
+
+  [StructLayout(LayoutKind.Sequential)] struct ScreenPoint { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(ScreenPoint point);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
+  const uint GaRoot = 2;
+  const int OnTopInset = 40;
+
+  // 視窗被蓋住時不框（LINE 常留著被主視窗或別的程式蓋住的舊視窗）：中心和四個內縮角，至少一點的最上層就是這個視窗。
+  static bool PartlyOnTop(IntPtr window, WindowRect r) {
+    int cx = (r.Left + r.Right) / 2, cy = (r.Top + r.Bottom) / 2;
+    int[,] points = { { cx, cy }, { r.Left + OnTopInset, r.Top + OnTopInset }, { r.Right - OnTopInset, r.Top + OnTopInset },
+      { r.Left + OnTopInset, r.Bottom - OnTopInset }, { r.Right - OnTopInset, r.Bottom - OnTopInset } };
+    for (int i = 0; i < points.GetLength(0); i++) {
+      IntPtr hit = WindowFromPoint(new ScreenPoint { X = points[i, 0], Y = points[i, 1] });
+      if (hit != IntPtr.Zero && GetAncestor(hit, GaRoot) == window) return true;
+    }
+    return false;
+  }
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
   const int SwRestore = 9;
   const uint WmKeyDown = 0x0100;
