@@ -726,18 +726,43 @@ internal static partial class LineUia {
     throw new UiaFailure("uia_user_input").With("cleared", cleared).With("foreground", returned);
   }
 
-  // 前景不是 window 時把它還給 window：先 SetForegroundWindow，被前景鎖擋下時改用 UIA SetFocus。回傳 unchanged／set_foreground／uia_focus／failed。
+  // 前景不是 window 時把它還給 window：先 SetForegroundWindow；被前景鎖擋下時改用 UIA SetFocus；
+  // 再不行就把這個執行緒的輸入暫時接到目前前景視窗的執行緒（AttachThreadInput）後再 SetForegroundWindow（不產生輸入）。
+  // 回傳 unchanged／set_foreground／uia_focus／attach_input／failed。
   // 前景切換是非同步的：呼叫後最多等 ForegroundSettleMs 再判斷（0.1.9 實測：前景已回到 LineBridge 視窗，但立刻讀到的還是 LINE，log 記成 restored=false）。
+  // 0.1.46：送圖片後 SetForegroundWindow 和 UIA SetFocus 都沒有把前景還回去（測試電腦 0.1.44／0.1.45，decision=restore、restored=false）。
   static string ReturnForeground(IntPtr window) {
     if (window == IntPtr.Zero || !IsWindow(window) || GetForegroundWindow() == window) return "unchanged";
     if (SetForegroundWindow(window) && ForegroundBecomes(window)) return "set_foreground";
     try {
       AutomationElement.FromHandle(window).SetFocus();
     } catch (Exception) {
-      return ForegroundBecomes(window) ? "uia_focus" : "failed";
+      // 沒有焦點可設（例如頂層元素不接受焦點）：改用下一種方式。
     }
-    return ForegroundBecomes(window) ? "uia_focus" : "failed";
+    if (ForegroundBecomes(window)) return "uia_focus";
+    return AttachedSetForeground(window) ? "attach_input" : "failed";
   }
+
+  static bool AttachedSetForeground(IntPtr window) {
+    IntPtr current = GetForegroundWindow();
+    if (current == IntPtr.Zero) return false;
+    uint pid;
+    uint foregroundThread = GetWindowThreadProcessId(current, out pid);
+    uint self = GetCurrentThreadId();
+    if (foregroundThread == 0 || foregroundThread == self) return false;
+    if (!AttachThreadInput(self, foregroundThread, true)) return false;
+    try {
+      BringWindowToTop(window);
+      SetForegroundWindow(window);
+    } finally {
+      AttachThreadInput(self, foregroundThread, false);
+    }
+    return ForegroundBecomes(window);
+  }
+
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint attachTo, bool doAttach);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr window);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
 
   const int ForegroundSettleMs = 500;
 
@@ -770,7 +795,7 @@ internal static partial class LineUia {
     string method = null;
     if (decision == "restore") {
       string returned = ReturnForeground(prev);
-      method = returned == "set_foreground" || returned == "uia_focus" ? returned : null;
+      method = returned == "set_foreground" || returned == "uia_focus" || returned == "attach_input" ? returned : null;
     }
     Dictionary<string, object> r = Ok();
     r["version"] = line.Version;
