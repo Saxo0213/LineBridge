@@ -252,6 +252,7 @@ export const ZH_TW = {
   'mcpError.INVALID_INPUT': '參數不正確。',
   // F9「來電與 agent」分頁、工具詢問卡片、「可接聽」開關。
   'nav.agent': '來電與 agent',
+  'nav.agentShort': '來電',
   'agent.status': 'agent 狀態：{arg0}',
   'agent.state.stopped': '未執行',
   'agent.state.idle': '閒置',

@@ -251,6 +251,7 @@ export const JA = {
   'mcpError.APPROVAL_REQUIRED': 'この操作にはユーザーの承認が必要です。',
   'mcpError.INVALID_INPUT': 'パラメーターが正しくありません。',
   'nav.agent': '着信と agent',
+  'nav.agentShort': '着信',
   'agent.status': 'agent の状態：{arg0}',
   'agent.state.stopped': '停止中',
   'agent.state.idle': '待機中',

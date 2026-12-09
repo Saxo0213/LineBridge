@@ -1226,7 +1226,11 @@ async function startMcpServer(): Promise<void> {
       onConfigChanged: (fields) => logger.info('agent', 'config written', { fields: fields.join(',') }),
       onQuestionDecided: (decision) => logger.info('agent', 'question decided', { decision }),
       onCallAnswerChanged: ({ chatType, on }) => logger.info('call', 'answer switch', { chatType, on }),
-      onRegistrationChanged: ({ action, accountFolder }) => logger.info('agent', 'registration', { action, folder: accountFolder }),
+      onRegistrationChanged: ({ action, accountFolder }) => {
+        logger.info('agent', 'registration', { action, folder: accountFolder });
+        // token 只在登記完成的視窗顯示一次：視窗被隱藏時（0.1.27 測試電腦實測）帶到前面，畫面才會更新。
+        if (action === 'register') showWindow();
+      },
     }));
     permissionQuestions.onChange(() => eventBus.emit({ type: 'agentQuestionsChanged' }));
     // MCP 錯誤說明會用到介面語言，所以在啟動 MCP 之前決定。

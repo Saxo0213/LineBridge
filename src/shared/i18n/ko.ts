@@ -251,6 +251,7 @@ export const KO = {
   'mcpError.APPROVAL_REQUIRED': '이 작업에는 사용자의 승인이 필요합니다.',
   'mcpError.INVALID_INPUT': '매개변수가 올바르지 않습니다.',
   'nav.agent': '수신 전화와 agent',
+  'nav.agentShort': '전화',
   'agent.status': 'agent 상태: {arg0}',
   'agent.state.stopped': '실행 안 함',
   'agent.state.idle': '대기',

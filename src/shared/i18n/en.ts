@@ -251,6 +251,7 @@ export const EN = {
   'mcpError.APPROVAL_REQUIRED': 'This action needs approval from the user.',
   'mcpError.INVALID_INPUT': 'The parameters are not valid.',
   'nav.agent': 'Calls & agent',
+  'nav.agentShort': 'Calls',
   'agent.status': 'Agent status: {arg0}',
   'agent.state.stopped': 'Not running',
   'agent.state.idle': 'Idle',
