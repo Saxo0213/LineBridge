@@ -65,6 +65,7 @@
 .agent-form { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
 .agent-form > label:not(.agent-check) { display: flex; flex-direction: column; gap: 4px; }
 .agent-form fieldset { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; }
-.agent-check { display: inline-flex; align-items: center; gap: 6px; }
+/* styles.css 的 .panel label 是直排：用 .panel label.agent-check 蓋過，文字在左、勾選框在右。 */
+.panel label.agent-check { display: inline-flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; margin: 0; }
 .agent-token { display: block; padding: 8px; border-radius: 6px; background: var(--subtle); overflow-wrap: anywhere; user-select: all; }
 .dashboard-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 8px; background: var(--subtle); }
