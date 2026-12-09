@@ -16,7 +16,7 @@ import { AgentEventRepository, AgentRegistrationRepository, AttachmentRepository
   openDatabase, PendingSendRepository, PermissionRepository, SendLogRepository, SETTINGS_KEYS, SettingsRepository, ViewerRepository,
   type DatabaseSync } from './db/index.js';
 import { AgentConfigSchema, agentWantsEvent, AgentRunner, bearerToken, checkAcpBotPaths, hashAgentToken, identifyAgent, issueAgentToken,
-  LAUNCHED_AGENT_ID, MessageTrigger, parseAgentConfigText, PermissionQuestions, testAgent } from './agent/index.js';
+  LAUNCHED_AGENT_ID, MessageTrigger, parseAgentConfigText, PermissionQuestions, RegistrationRequests, testAgent } from './agent/index.js';
 import { CallStreamServer, CallWatcher, type CallState, type CallStatePort } from './call/index.js';
 import { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, createDashboardIpcHandlers, createDataIpcHandlers,
   createUpdateIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerUpdateIpc,
@@ -29,7 +29,7 @@ import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnap
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
 import { homedir } from 'node:os';
-import { createCallTools, createFindChatWindowTool, createReadTools, createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher,
+import { createCallTools, createFindChatWindowTool, createRegistrationTool, createReadTools, createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher,
   McpHttpServer, McpLocalClients, resolveStdioBridgePath, type McpApprovalGate, type McpTool } from './mcp/index.js';
 import { approvalLogState, checkSendFile, createSendLogger, createSendQueue, SlidingWindowRateLimiter, type SendLogger } from './system/index.js';
 import { callVisible, createApprovalBroker, createPermissionGuard, createSendRecheck, decideCallAction, isVisible, targetFromArguments,
@@ -77,7 +77,8 @@ const MCP_CONFIG = {
   protocolVersion: '2024-11-05',
   serverName: 'linebridge',
   /** 使用送出 timeout（605 秒）的工具；其他 request 5 秒（F4〈Transport〉）。 */
-  sendToolNames: ['send_to_target'],
+  // F9：request_agent_registration 等使用者確認（60 秒），超過一般 request 的 5 秒。
+  sendToolNames: ['send_to_target', 'request_agent_registration'],
 } as const;
 
 /** T3.2 權限判斷的設定（F5、F4〈送出規則〉）。工具 → 動作；沒列出的工具一律拒絕。 */
@@ -89,6 +90,8 @@ const PERMISSION_CONFIG: PermissionGuardConfig = {
     find_chat_window: 'find_window', send_to_target: 'send',
     // F9：參數沒有聊天室，dispatcher 當成 read；通話權限在工具的 authorize（permissions/call-policy.ts）判斷。
     get_call_state: 'read', answer_call: 'read', decline_call: 'read', hang_up: 'read', set_camera: 'read', open_call_stream: 'read',
+    // F9：登記要使用者在儀表板確認，工具本身不讀聊天內容。
+    request_agent_registration: 'read',
   },
 };
 
@@ -203,6 +206,10 @@ let agentRunner: AgentRunner | null = null;
 let messageTrigger: MessageTrigger | null = null;
 /** F9 agent 的工具詢問（儀表板確認／取消）。 */
 const permissionQuestions = new PermissionQuestions();
+/** F9 外部 agent 用 MCP 要求登記（儀表板確認／取消；和工具詢問共用卡片清單）。 */
+const registrationRequests = new RegistrationRequests();
+/** 工具詢問卡片的類別：登記要求用這個值，卡片另外顯示 LINE 帳號。 */
+const REGISTRATION_QUESTION_KIND = 'registration';
 /** F9 agent 登記：LineBridge 啟動的 agent 這次執行的 token（不存檔；格式同登記的 token，只對目前帳號有效）。 */
 const launchedAgentToken = issueAgentToken(accountRegistry.active);
 
@@ -907,8 +914,12 @@ function createAgentIpcDeps(db: DatabaseSync | null): AgentIpcDeps {
       void agentRunner?.invalidate();
     },
     testConfig: (config) => testAgent(config, { checkPaths: checkAcpBotPaths }),
-    listQuestions: () => permissionQuestions.list(),
-    decideQuestion: (id, decision) => permissionQuestions.decide(id, decision),
+    listQuestions: () => [
+      ...registrationRequests.list().map((request) => ({ id: request.id, title: request.name, kind: REGISTRATION_QUESTION_KIND,
+        accountFolder: request.accountFolder, expiresAt: request.expiresAt })),
+      ...permissionQuestions.list(),
+    ],
+    decideQuestion: (id, decision) => registrationRequests.decide(id, decision === 'allow') || permissionQuestions.decide(id, decision),
     currentAccount: () => ({ folder: accountRegistry.active, verified: currentAccountKey() !== null }),
     listRegistrations: () => registrations?.list().map(({ id, name, accountFolder, createdAt, lastUsedAt }) =>
       ({ id, name, accountFolder, createdAt, lastUsedAt })) ?? [],
@@ -1000,6 +1011,21 @@ function createCallWiring(db: DatabaseSync, permissionStore: PermissionStore, qu
   });
 }
 
+/** F9〈agent 登記〉：request_agent_registration。登記寫入目前帳號的 DB，和儀表板的登記相同；log 只記帳號資料夾。 */
+function createRegistrationWiring(db: DatabaseSync): McpTool {
+  const agentDeps = createAgentIpcDeps(db);
+  return createRegistrationTool({
+    currentAccount: () => agentDeps.currentAccount(),
+    ask: (request, signal) => registrationRequests.ask(request, signal),
+    register: (name, accountFolder) => {
+      const issued = agentDeps.register(name, accountFolder);
+      logger.info('agent', 'registration', { action: 'register', via: 'mcp', folder: accountFolder });
+      eventBus.emit({ type: 'agentQuestionsChanged' });
+      return { token: issued.token, accountFolder: issued.accountFolder };
+    },
+  });
+}
+
 /**
  * T3.1：組裝 MCP（F4〈Transport〉〈系統元件〉）。傳輸只綁 127.0.0.1；dispatcher、速率限制、工具清單在這裡建立後傳入。
  * 權限判斷在 T3.2 接上。T3.3 加入 5 個讀取工具：查詢走 db 的 MessageQueryRepository；讀取工具不認識權限，
@@ -1068,7 +1094,8 @@ async function startMcpServer(): Promise<void> {
   const dispatcher = new McpDispatcher({
     config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
     tools: createToolRegistry([...readTools, findTool, ...(send ? [send.tool] : []),
-      ...(database && queries ? createCallWiring(database, permissionStore, queries) : [])]),
+      ...(database && queries ? createCallWiring(database, permissionStore, queries) : []),
+      ...(database ? [createRegistrationWiring(database)] : [])]),
     rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),
     guard: createPermissionGuard({ store: permissionStore, config: PERMISSION_CONFIG, resolveTarget }),
     ...(send ? { approval: send.approval } : {}),
@@ -1123,6 +1150,7 @@ async function startMcpServer(): Promise<void> {
     // T3.1：先停止 MCP（不再收新的 request、中止進行中的 request），DB 關閉前等它結束。
     // F9：agent 先停（中止這一輪、結束程序），工具詢問全部取消。
     permissionQuestions.cancelAll();
+    registrationRequests.cancelAll();
     const agentStopped = (agentRunner?.halt() ?? Promise.resolve()).catch(() => undefined);
     callWatcher?.stop();
     void callStream?.shutdown().catch(() => undefined);
@@ -1233,6 +1261,11 @@ async function startMcpServer(): Promise<void> {
       },
     }));
     permissionQuestions.onChange(() => eventBus.emit({ type: 'agentQuestionsChanged' }));
+    registrationRequests.onChange(() => {
+      eventBus.emit({ type: 'agentQuestionsChanged' });
+      // 登記要求要使用者回答：有新的一筆時把主視窗帶到前面（卡片在「狀態」頁）。
+      if (registrationRequests.list().length > 0) showWindow();
+    });
     // MCP 錯誤說明會用到介面語言，所以在啟動 MCP 之前決定。
     currentLocale = resolveLocale();
     // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。

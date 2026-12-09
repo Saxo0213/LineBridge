@@ -54,7 +54,8 @@ const schemas = {
 };
 
 const callIdProperty = { type: 'string', minLength: 1, maxLength: 100, description: 'callId from get_call_state.' };
-const REGISTERED_NOTE = 'Needs an agent token registered on the LineBridge dashboard ("Calls & agent"), sent as `Authorization: Bearer lbt_…`. '
+const REGISTERED_NOTE = 'Needs an agent token, sent as `Authorization: Bearer lbt_…`; get one with request_agent_registration '
+  + '(the user confirms on the LineBridge dashboard) or from the user ("Comms" page, "Agent registration"). '
   + 'A token works only for the LINE account it was registered for (the `aN` part of the token); after the user switches the LINE account, '
   + 'register again for that account.';
 

@@ -91,11 +91,15 @@ export interface AgentApplyConfigInput {
 
 export type AgentTestView = { ok: true; agentName: string | null } | { ok: false; code: string };
 
-/** agent 的工具詢問卡片（只有標題與類別）。 */
+/**
+ * agent 的詢問卡片（只有標題與類別）。kind 是 'registration' 時是外部 agent 的登記要求：
+ * title 是 agent 名稱，accountFolder 是 token 會屬於的 LINE 帳號；「允許」就是確認登記。
+ */
 export interface AgentQuestionView {
   id: string;
   title: string;
   kind: string;
+  accountFolder?: string;
   expiresAt: number;
 }
 

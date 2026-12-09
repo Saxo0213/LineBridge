@@ -23,6 +23,8 @@ export type { FindChatWindowDeps, FindChatWindowPort } from './tools/uia/index.j
 // 通話工具（tools/call/）：F9。
 export { CALL_TOOL_DEFINITIONS, CALL_TOOL_ERROR_CODES, createCallTools } from './tools/call/call-tools.js';
 export type { CallLogEntry, CallStateView, CallToolAction, CallToolsDeps } from './tools/call/call-tools.js';
+export { createRegistrationTool, REGISTRATION_TOOL_DEFINITION } from './tools/agent/registration-tool.js';
+export type { RegistrationAnswer, RegistrationToolDeps } from './tools/agent/registration-tool.js';
 // T3.4 寫入 Claude（stdio）、Codex（HTTP）的 MCP 設定。F6〈變更確認〉：previewConnect 只回傳計畫，使用者確認後才呼叫 applyConnect。
 export { CLIENT_CONFIG_BACKUP_SUFFIX, CLIENT_CONFIG_ERROR_CODES, LOCAL_CLIENT_KINDS, MCP_CLIENT_SERVER_NAME, McpLocalClients,
   mcpEndpointUrl, resolveStdioBridgePath } from './client-config.js';

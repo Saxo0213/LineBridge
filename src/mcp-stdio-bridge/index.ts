@@ -25,7 +25,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
  */
 export const SEND_REQUEST_TIMEOUT_MS = 610_000;
 /** send_to_target gets the long timeout and does not block other requests. */
-const LONG_TOOL_NAMES: readonly string[] = ['send_to_target'];
+// 〔補強〕（F9 agent 登記）：request_agent_registration 等使用者確認（60 秒），也用長的期限。
+const LONG_TOOL_NAMES: readonly string[] = ['send_to_target', 'request_agent_registration'];
 type JsonRpcId = string | number | null;
 type JsonRpcRequest = { jsonrpc?: unknown; id?: JsonRpcId; method?: unknown; params?: unknown };
 

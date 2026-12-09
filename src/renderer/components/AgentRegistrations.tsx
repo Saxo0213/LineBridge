@@ -1,4 +1,5 @@
-// F9〈agent 登記〉（「來電與 agent」分頁）：外部 agent 登記後才能接聽、開鏡頭、取得通話串流。
+// F9〈agent 登記〉（「通訊」分頁上方）：外部 agent 登記後才能接聽、開鏡頭、取得通話串流。
+// 上面先列 agent 的詢問卡片（含 MCP 的登記要求），在這一頁也能直接確認。
 // - 登記跟著目前的 LINE 帳號；token 只對那個帳號有效，畫面與 token 說明都標明帳號資料夾（例如 a1）。
 // - 登記、取消登記都先預覽，按「確認」才寫入（F6〈變更確認〉）。token 原文只在登記完成的視窗顯示一次。
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -6,6 +7,7 @@ import type { AgentRegisterPreview, AgentRegisterResult, AgentRegistrationList, 
 import { rendererLocale, useText } from '../../shared/i18n/useText.js';
 import { agentClient, DashboardIpcError } from '../api.js';
 import { useDashboardEvents } from '../hooks/useDashboardEvents.js';
+import { AgentQuestions } from './AgentQuestions.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { chatListRefreshKey } from './dashboard-model.js';
 
@@ -30,8 +32,10 @@ export function AgentRegistrations() {
     client.listRegistrations().then(setList, (err: unknown) => setError(failText(err)));
   }, [client, failText]);
   // 帳號確認發生在同步進入監看時：同步狀態改變就重新讀取，不必切換頁面。
-  const syncRefreshKey = chatListRefreshKey(useDashboardEvents().sync);
-  useEffect(load, [load, syncRefreshKey]);
+  // MCP 的登記（request_agent_registration）確認後也發 agentQuestionsChanged：一起重新讀取。
+  const events = useDashboardEvents();
+  const syncRefreshKey = chatListRefreshKey(events.sync);
+  useEffect(load, [load, syncRefreshKey, events.agentQuestionsVersion]);
 
   const run = (task: () => Promise<void>): void => {
     if (busy) return;
@@ -42,7 +46,9 @@ export function AgentRegistrations() {
   const time = (ms: number | null): string => ms === null ? '—' : new Date(ms).toLocaleString(rendererLocale());
   const folder = list?.account.folder ?? '';
 
-  return <section className="panel" aria-label={text('agent.reg.title', { arg0: folder })}>
+  return <>
+    <AgentQuestions version={events.agentQuestionsVersion} />
+    <section className="panel" aria-label={text('agent.reg.title', { arg0: folder })}>
     <h2>{text('agent.reg.title', { arg0: folder })}</h2>
     <p>{text('agent.reg.note', { arg0: folder })}</p>
     {error && <div className="error-banner" role="alert">
@@ -102,5 +108,6 @@ export function AgentRegistrations() {
         </div>
       </div>
     </div>}
-  </section>;
+  </section>
+  </>;
 }

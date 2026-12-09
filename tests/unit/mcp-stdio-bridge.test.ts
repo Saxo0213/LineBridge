@@ -48,6 +48,10 @@ describe('pure functions', () => {
     expect(requestTimeoutMs(FAKE_PING_NAMED_SEND)).toBe(EXPECTED_DEFAULT_TIMEOUT_MS);
   });
 
+  it('gives request_agent_registration the long timeout (it waits for the user)', () => {
+    expect(requestTimeoutMs(rpcToolsCall('request_agent_registration', { name: 'Fake bot' }))).toBe(EXPECTED_SEND_TIMEOUT_MS);
+  });
+
   it('reads the id from the start of a broken line', () => {
     for (const [line, expected] of FAKE_ID_PREFIX_CASES) expect(idFromPrefix(line)).toBe(expected);
   });
