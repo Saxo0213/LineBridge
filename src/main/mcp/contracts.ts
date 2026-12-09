@@ -36,7 +36,18 @@ export interface McpToolDefinition {
 export interface McpToolCallContext {
   /** 這次呼叫經過 confirm 等級的核准。 */
   approved: boolean;
+  /** F9：呼叫的是哪個登記的 agent（Authorization 標頭）；dispatcher 沒有 identify 時是 none。 */
+  caller?: McpCaller;
 }
+
+/** 〔補強〕（F9 agent 登記）：傳輸交給 dispatcher 的 request 資訊；Authorization 標頭原樣傳遞，傳輸本身不檢查。 */
+export interface McpRequestInfo {
+  authorization?: string;
+}
+
+export type McpCaller =
+  | { status: 'registered'; agentId: string; name: string }
+  | { status: 'none' | 'invalid' | 'other_account' };
 
 /** 一個工具：只做自己的事（ARCHITECTURE〈元件獨立原則〉），不做權限檢查。 */
 export interface McpTool {

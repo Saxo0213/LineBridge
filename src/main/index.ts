@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, protocol, Tray, nativeImage, screen, shell } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,13 +12,15 @@ import { DEFAULT_MCP_PORT, MIN_WINDOW_WIDTH, openingBounds, readSettings, writeS
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-sync.js';
 import { ATTACHMENT_SCHEME, type DashboardSyncSnapshot, type UpdateStatus } from '../shared/ipc-contract.js';
-import { AgentEventRepository, AttachmentRepository, CallRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate,
+import { AgentEventRepository, AgentRegistrationRepository, AttachmentRepository, CallRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate,
   openDatabase, PendingSendRepository, PermissionRepository, SendLogRepository, SETTINGS_KEYS, SettingsRepository, ViewerRepository,
   type DatabaseSync } from './db/index.js';
-import { agentWantsEvent, AgentRunner, checkAcpBotPaths, MessageTrigger, parseAgentConfigText, PermissionQuestions } from './agent/index.js';
+import { AgentConfigSchema, agentWantsEvent, AgentRunner, bearerToken, checkAcpBotPaths, hashAgentToken, identifyAgent, issueAgentToken,
+  LAUNCHED_AGENT_ID, MessageTrigger, parseAgentConfigText, PermissionQuestions, testAgent } from './agent/index.js';
 import { CallStreamServer, CallWatcher, type CallState, type CallStatePort } from './call/index.js';
 import { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, createDashboardIpcHandlers, createDataIpcHandlers,
   createUpdateIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerUpdateIpc,
+  createAgentIpcHandlers, registerAgentIpc, type AgentIpcDeps,
   registerViewerIpc, resolveAttachmentPath, type DashboardStore } from './ipc/index.js';
 import { checkForUpdate } from './update/index.js';
 import { createEventBus, type EventBus } from './events/index.js';
@@ -200,6 +203,15 @@ let agentRunner: AgentRunner | null = null;
 let messageTrigger: MessageTrigger | null = null;
 /** F9 agent 的工具詢問（儀表板確認／取消）。 */
 const permissionQuestions = new PermissionQuestions();
+/** F9 agent 登記：LineBridge 啟動的 agent 這次執行的 token（不存檔；格式同登記的 token，只對目前帳號有效）。 */
+const launchedAgentToken = issueAgentToken(accountRegistry.active);
+
+/** 目前 LINE 帳號的帳號鍵（accounts.json 對照表裡對到目前資料夾的那一個）；帳號還沒確認時為 null。 */
+function currentAccountKey(): string | null {
+  if (!accountVerified) return null;
+  const entry = Object.entries(accountRegistry.accounts).find(([, folder]) => folder === accountRegistry.active);
+  return entry?.[0] ?? null;
+}
 /** F9 通話：來電偵測與串流接口（MCP 啟動時建立）。 */
 let callWatcher: CallWatcher | null = null;
 let callStream: CallStreamServer | null = null;
@@ -847,6 +859,7 @@ function createAgentTrigger(db: DatabaseSync): void {
       const port = mcpServer?.status().port ?? null;
       return port === null ? null : `http://127.0.0.1:${port}/mcp`;
     },
+    mcpHeaders: () => [{ name: 'Authorization', value: `Bearer ${launchedAgentToken}` }],
     checkPaths: checkAcpBotPaths,
     askUser: (question, signal) => permissionQuestions.ask(question, signal),
     onTurn: (result) => logger.info('agent', 'turn', { event: result.event, status: result.status, stopReason: result.stopReason, code: result.code }),
@@ -863,6 +876,56 @@ function createAgentTrigger(db: DatabaseSync): void {
     isHidden: (chatType, chatId) => !isVisible(permissionStore.getLevel(chatType, chatId)),
     enqueue: (event) => runner.enqueue(event),
   });
+}
+
+/** F9 儀表板 IPC 的讀寫：agent 設定、測試、工具詢問、「可接聽」開關。DB 沒有開啟時設定與開關都讀不到。 */
+function createAgentIpcDeps(db: DatabaseSync | null): AgentIpcDeps {
+  const settingsStore = db ? new SettingsRepository(db) : null;
+  const calls = db ? new CallRepository(db) : null;
+  const chats = db ? new DashboardRepository(db) : null;
+  const registrations = db ? new AgentRegistrationRepository(db) : null;
+  const need =<T>(value: T | null): T => {
+    if (value === null) throw new Error('dashboard_unavailable');
+    return value;
+  };
+  return {
+    status: () => ({
+      config: settingsStore ? parseAgentConfigText(settingsStore.getText(SETTINGS_KEYS.agentConfig)) : null,
+      state: agentRunner?.state ?? 'stopped',
+      lastErrorCode: agentRunner?.lastErrorCode ?? null,
+      queued: agentRunner?.queued ?? 0,
+    }),
+    validateConfig: (input) => {
+      const parsed = AgentConfigSchema.safeParse(input);
+      if (parsed.success) return { ok: true, config: parsed.data };
+      const issue = parsed.error.issues[0];
+      const code = issue?.message.startsWith('agent_') ? issue.message : String(issue?.path[0] ?? 'config');
+      return { ok: false, code };
+    },
+    writeConfig: (config) => {
+      need(settingsStore).setText(SETTINGS_KEYS.agentConfig, JSON.stringify(config));
+      void agentRunner?.invalidate();
+    },
+    testConfig: (config) => testAgent(config, { checkPaths: checkAcpBotPaths }),
+    listQuestions: () => permissionQuestions.list(),
+    decideQuestion: (id, decision) => permissionQuestions.decide(id, decision),
+    currentAccount: () => ({ folder: accountRegistry.active, verified: currentAccountKey() !== null }),
+    listRegistrations: () => registrations?.list().map(({ id, name, accountFolder, createdAt, lastUsedAt }) =>
+      ({ id, name, accountFolder, createdAt, lastUsedAt })) ?? [],
+    register: (name, accountFolder) => {
+      const accountKey = currentAccountKey();
+      if (!accountKey) throw new Error('dashboard_account_unverified');
+      const id = randomUUID();
+      const token = issueAgentToken(accountFolder);
+      need(registrations).add({ id, name, tokenHash: hashAgentToken(token), accountKey, accountFolder });
+      return { id, name, accountFolder, token };
+    },
+    revoke: (id) => need(registrations).remove(id),
+    listCallAnswer: () => calls?.listCallAnswer() ?? [],
+    chatTitle: (chatType, chatId) => need(chats).getChat(chatType, chatId)?.title ?? null,
+    isCallAnswer: (chatType, chatId) => need(calls).isCallAnswer(chatType, chatId),
+    setCallAnswer: (chatType, chatId, on) => need(calls).setCallAnswer(chatType, chatId, on),
+  };
 }
 
 /**
@@ -922,8 +985,8 @@ function createCallWiring(db: DatabaseSync, permissionStore: PermissionStore, qu
     chatId: null, title: null, chatType: null, media: null, camera: null };
   return createCallTools({
     current: () => ({ state: hiddenAsNone(watcher.current), error: watcher.error }),
-    authorize: (action, state) => {
-      const decision = decideCallAction({ action, chat: chatOf(state), accountVerified });
+    authorize: (action, state, caller) => {
+      const decision = decideCallAction({ action, chat: chatOf(state), accountVerified, agent: caller.status });
       return decision.allowed ? null : decision.code;
     },
     act: () => Promise.resolve({ ok: false, code: 'call_action_unavailable' }),
@@ -931,7 +994,7 @@ function createCallWiring(db: DatabaseSync, permissionStore: PermissionStore, qu
     log: (entry) => {
       try {
         calls.appendLog({ callId: entry.state.callId, chatType: entry.state.chatType, chatId: entry.state.chatId, action: entry.action,
-          result: entry.result });
+          result: entry.result, agentId: entry.agentId });
       } catch { logger.warn('call', 'log failed', { code: 'call_log_write_failed' }); }
     },
   });
@@ -1012,6 +1075,20 @@ async function startMcpServer(): Promise<void> {
     onDiagnostic: (code) => logger.warn('mcp', 'failed', { code }),
     // T8.1：錯誤回應的 data.description 用目前的介面語言（F7）；message 仍是代碼（F4）。
     describeError: (code) => t(currentLocale, `mcpError.${code}`),
+    // F9 agent 登記：token 只對登記時的 LINE 帳號有效。DB 沒有開啟時只認得 LineBridge 啟動的 agent。
+    identify: (authorization) => {
+      const registrations = database ? new AgentRegistrationRepository(database) : null;
+      const identity = identifyAgent(bearerToken(authorization), {
+        findByHash: (hash) => registrations?.findByTokenHash(hash) ?? null,
+        currentAccountKey,
+        launchedToken: launchedAgentToken,
+        launchedName: 'LineBridge agent',
+      });
+      if (identity.status === 'registered' && identity.agentId !== LAUNCHED_AGENT_ID) {
+        try { registrations?.touch(identity.agentId, Date.now()); } catch { /* 最後使用時間寫不進去不影響呼叫。 */ }
+      }
+      return identity;
+    },
   });
   // settings 是預設 port 時不指定 port，讓照搬的 start() 在 EADDRINUSE 時改用隨機 port（F4〈Transport〉、LINEJS mcpHttpPort 未設定的行為）。
   const server = new McpHttpServer(dispatcher, {
@@ -1143,6 +1220,15 @@ async function startMcpServer(): Promise<void> {
     }, {
       onError: (code, cause) => logger.warn('update', 'failed', { code, cause }),
     }));
+    // F9「來電與 agent」分頁、工具詢問卡片、「可接聽」開關。log 只記欄位名稱、決定與聊天室類型。
+    registerAgentIpc(ipcMain, createAgentIpcHandlers(createAgentIpcDeps(database), {
+      onError: (code, cause) => logger.warn('agent', 'ipc failed', { code, cause }),
+      onConfigChanged: (fields) => logger.info('agent', 'config written', { fields: fields.join(',') }),
+      onQuestionDecided: (decision) => logger.info('agent', 'question decided', { decision }),
+      onCallAnswerChanged: ({ chatType, on }) => logger.info('call', 'answer switch', { chatType, on }),
+      onRegistrationChanged: ({ action, accountFolder }) => logger.info('agent', 'registration', { action, folder: accountFolder }),
+    }));
+    permissionQuestions.onChange(() => eventBus.emit({ type: 'agentQuestionsChanged' }));
     // MCP 錯誤說明會用到介面語言，所以在啟動 MCP 之前決定。
     currentLocale = resolveLocale();
     // T3.1：DB 開啟之後啟動 MCP。操作工具（F3）不依賴 DB，所以 DB 開啟失敗時也啟動。

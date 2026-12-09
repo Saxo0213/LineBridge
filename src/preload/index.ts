@@ -47,6 +47,22 @@ const api: LineBridgeApi = {
     getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.updateGetStatus),
     openDownload: () => ipcRenderer.invoke(IPC_CHANNELS.updateOpenDownload),
   },
+  agent: {
+    getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.agentGetStatus),
+    previewConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentPreviewConfig, input),
+    applyConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentApplyConfig, input),
+    test: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentTest, input),
+    listQuestions: () => ipcRenderer.invoke(IPC_CHANNELS.agentListQuestions),
+    decideQuestion: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentDecideQuestion, input),
+    listRegistrations: () => ipcRenderer.invoke(IPC_CHANNELS.agentListRegistrations),
+    previewRegister: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentPreviewRegister, input),
+    applyRegister: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentApplyRegister, input),
+    previewRevoke: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentPreviewRevoke, input),
+    applyRevoke: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentApplyRevoke, input),
+    listCallAnswer: () => ipcRenderer.invoke(IPC_CHANNELS.callListAnswer),
+    previewCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callPreviewAnswer, input),
+    applyCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callApplyAnswer, input),
+  },
 };
 
 contextBridge.exposeInMainWorld('lineBridge', api);

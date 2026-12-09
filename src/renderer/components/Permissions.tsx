@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DashboardChat, DashboardPermissionLevel } from '../../shared/ipc-contract.js';
 import { useText } from '../../shared/i18n/useText.js';
-import { dashboardClient } from '../api.js';
+import { agentClient, dashboardClient } from '../api.js';
 import { useDashboardEvents } from '../hooks/useDashboardEvents.js';
 import { ChatList } from './ChatList.js';
 import { DefaultPermission } from './DefaultPermission.js';
-import { chatListRefreshKey, filterChatsByName, replaceChat } from './dashboard-model.js';
+import { chatKey, chatListRefreshKey, filterChatsByName, replaceChat } from './dashboard-model.js';
 
 type PermissionsError = 'dashboard.loadFailed' | 'dashboard.permissionChanged' | 'dashboard.permissionFailed';
 
@@ -28,6 +28,17 @@ export function Permissions() {
   const loadDefault = useCallback(() => {
     client.getDefaultPermission().then(setDefaultLevel, () => setError('dashboard.loadFailed'));
   }, [client]);
+  // F9「可接聽」欄。
+  const agent = useMemo(agentClient, []);
+  const [answerKeys, setAnswerKeys] = useState<ReadonlySet<string>>(new Set());
+  const [answerError, setAnswerError] = useState<string | null>(null);
+  const loadAnswer = useCallback(() => {
+    agent.listCallAnswer().then((keys) => setAnswerKeys(new Set(keys.map(chatKey))), () => setError('dashboard.loadFailed'));
+  }, [agent]);
+  useEffect(loadAnswer, [loadAnswer]);
+  const callAnswer = useMemo(() => ({ keys: answerKeys, client: agent,
+    onChanged: () => { setAnswerError(null); loadAnswer(); },
+    onFailed: (code: string) => { setAnswerError(code); loadAnswer(); } }), [agent, answerKeys, loadAnswer]);
   const syncRefreshKey = chatListRefreshKey(events.sync);
   useEffect(loadChats, [loadChats, events.lastRoundAt, syncRefreshKey]);
   useEffect(loadDefault, [loadDefault]);
@@ -44,6 +55,10 @@ export function Permissions() {
         {text(error)}
         <button type="button" onClick={() => setError(null)}>{text('dashboard.close')}</button>
       </div>}
+      {answerError && <div className="error-banner" role="alert">
+        {text('call.answerFailed', { arg0: answerError })}
+        <button type="button" onClick={() => setAnswerError(null)}>{text('dashboard.close')}</button>
+      </div>}
       <DefaultPermission level={defaultLevel} client={client} onFailed={onFailed}
         onChanged={(level) => { setError(null); setDefaultLevel(level); loadChats(); }}>
         <label className="permissions-default-label permissions-filter">{text('dashboard.chatFilter')}
@@ -52,6 +67,7 @@ export function Permissions() {
       </DefaultPermission>
     </div>
     {defaultLevel !== null && <ChatList chats={visibleChats} filtered={query.trim().length > 0} client={client}
-      onChanged={(updated) => { setError(null); setChats((current) => replaceChat(current, updated)); }} onFailed={onFailed} />}
+      onChanged={(updated) => { setError(null); setChats((current) => replaceChat(current, updated)); }} onFailed={onFailed}
+      callAnswer={callAnswer} />}
   </section>;
 }

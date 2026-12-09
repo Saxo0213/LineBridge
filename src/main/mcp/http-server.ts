@@ -4,12 +4,14 @@
 // - 只給內部 capability 綁定用的 `instanceId`／`endpointInstance`（與 `randomUUID` import）。
 // - 只有內部 token 才會走到的延長 timeout：權限詢問（`isPermissionPromptCall`、`MCP_APPROVAL_REQUEST_TIMEOUT_MS`、
 //   `approvalRequestTimeoutMs` option）與 codex_assist（`isCodexAssistCall`、`MCP_CODEX_ASSIST_REQUEST_TIMEOUT_MS`）。
+// 〔補強〕（F9 agent 登記）：Authorization 標頭原樣交給 dispatcher（McpRequestInfo）；沒有帶也照常處理（讀取、送出不需要登記）。
 // 接線處的調整（LINEJS 邏輯不變）：
 // - `McpService` 改成本檔的 `McpJsonRpcHandler` 介面（由 dispatcher 實作），傳輸不依賴 dispatcher 的實作。
 // - 送出類工具的名稱原本 import 自 `@line-agent/contracts`（send_to_target、wait_for_admin_reply）；
 //   F4 規定傳輸不知道有哪些工具，改由 `sendToolNames` option 從 src/main/index.ts 傳入。
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
+import type { McpRequestInfo } from './contracts.js';
 
 export const MCP_HTTP_HOST = '127.0.0.1' as const;
 // 〔補強〕（0.1.14）：LINEJS 也用 38471，同一台電腦會撞 port；LineBridge 改用 38571（app-settings.ts DEFAULT_MCP_PORT）。
@@ -30,7 +32,7 @@ export interface McpJsonRpcResponse {
   body: Record<string, unknown> | null;
 }
 export interface McpJsonRpcHandler {
-  handleExternalJsonRpc(rawPayload: unknown, parentSignal?: AbortSignal): Promise<McpJsonRpcResponse>;
+  handleExternalJsonRpc(rawPayload: unknown, parentSignal?: AbortSignal, request?: McpRequestInfo): Promise<McpJsonRpcResponse>;
 }
 
 export interface McpHttpServerOptions {
@@ -284,7 +286,9 @@ export class McpHttpServer {
         timer = setTimeout(onTimeout, this.sendRequestTimeoutMs);
       }
 
-      const response = await this.mcpService.handleExternalJsonRpc(parsedBody, controller.signal);
+      const authorization = req.headers.authorization;
+      const response = await this.mcpService.handleExternalJsonRpc(parsedBody, controller.signal,
+        authorization === undefined ? {} : { authorization });
       if (res.writableEnded) return;
       if (response.body === null) {
         res.statusCode = response.httpStatus;

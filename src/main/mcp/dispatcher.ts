@@ -11,7 +11,7 @@
 // LineBridge 新寫：錯誤回應的 message 一律是代碼（ARCHITECTURE〈錯誤代碼〉），不回自由文字，也不帶回 client 傳入的內容。
 // T8.1（F7〈範圍〉）：McpDomainError 的回應在 error.data.description 加上錯誤碼的說明文字（依介面語言）；message 與 data.code 不變。
 import type { RateLimiter } from '../system/index.js';
-import { McpDomainError, type McpErrorCode, type McpTool, type McpToolDefinition } from './contracts.js';
+import { McpDomainError, type McpCaller, type McpErrorCode, type McpRequestInfo, type McpTool, type McpToolDefinition } from './contracts.js';
 
 /**
  * dispatcher 的錯誤代碼（JSON-RPC error 的 message）：
@@ -81,6 +81,8 @@ export interface McpDispatcherDeps {
   onDiagnostic?: (code: McpDispatcherErrorCode) => void;
   /** T8.1：錯誤碼的說明文字（依介面語言，由 src/main/index.ts 傳入）；沒有傳入時不加 description。 */
   describeError?: McpErrorDescriber;
+  /** F9：Authorization 標頭 → 呼叫的 agent（工具 context.caller）；沒有傳入時一律是 none。 */
+  identify?: (authorization: string | undefined) => McpCaller;
 }
 
 export function mapErrorToJsonRpc(
@@ -183,7 +185,7 @@ export class McpDispatcher {
   constructor(private readonly deps: McpDispatcherDeps) {}
 
   /** 傳輸呼叫的入口（http-server.ts 的 McpJsonRpcHandler）。 */
-  async handleExternalJsonRpc(rawPayload: unknown, parentSignal?: AbortSignal): Promise<McpDispatchResult> {
+  async handleExternalJsonRpc(rawPayload: unknown, parentSignal?: AbortSignal, request: McpRequestInfo = {}): Promise<McpDispatchResult> {
     if (!isPlainObject(rawPayload)) {
       return { httpStatus: 400, body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'mcp_invalid_request' } } };
     }
@@ -213,7 +215,7 @@ export class McpDispatcher {
           this.admit();
           return { httpStatus: 200, body: { jsonrpc: '2.0', id, result: { tools: this.deps.tools.list() } } };
         case 'tools/call':
-          return await this.callTool(id, rpc.params, signal);
+          return await this.callTool(id, rpc.params, signal, this.deps.identify?.(request.authorization) ?? { status: 'none' });
         default:
           return { httpStatus: 404, body: { jsonrpc: '2.0', id, error: { code: -32601, message: 'mcp_method_not_found' } } };
       }
@@ -228,7 +230,7 @@ export class McpDispatcher {
   }
 
   /** tools/call：速率限制 → 找工具 → 參數檢查（precheck）→ 權限判斷 →（需要時）核准 → 工具。 */
-  private async callTool(id: string | number | null, rawParams: unknown, signal: AbortSignal): Promise<McpDispatchResult> {
+  private async callTool(id: string | number | null, rawParams: unknown, signal: AbortSignal, caller: McpCaller): Promise<McpDispatchResult> {
     const params = isPlainObject(rawParams) ? (rawParams as { name?: unknown; arguments?: unknown }) : {};
     this.admit();
     const tool = typeof params.name === 'string' ? this.deps.tools.get(params.name) : null;
@@ -255,7 +257,7 @@ export class McpDispatcher {
         approvedCall = true;
       }
     }
-    const output = await tool.call(args, signal, { approved: approvedCall });
+    const output = await tool.call(args, signal, { approved: approvedCall, caller });
     const isError = !!output && typeof output === 'object' && 'error' in output;
     return { httpStatus: 200, body: { jsonrpc: '2.0', id, result: {
       content: [{ type: 'text', text: JSON.stringify(output) }],

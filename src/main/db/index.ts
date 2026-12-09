@@ -21,6 +21,7 @@ export { PermissionRepository, PERMISSION_LEVELS, isPermissionLevel } from './re
 export type { PermissionLevel, PermissionRecord } from './repositories/permissions.js';
 export { SettingsRepository, SETTINGS_KEYS, INITIAL_DEFAULT_PERMISSION_LEVEL } from './repositories/settings.js';
 export { CallRepository, CALL_LOG_ACTIONS } from './repositories/calls.js';
+export { AgentRegistrationRepository, type AgentRegistration } from './repositories/agent-registrations.js';
 export { AgentEventRepository } from './repositories/agent-events.js';
 export type { IncomingMessageRow } from './repositories/agent-events.js';
 export type { CallLogAction, CallLogRecord, CallLogRow } from './repositories/calls.js';

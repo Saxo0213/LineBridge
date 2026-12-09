@@ -11,6 +11,7 @@ import type { DashboardChat, DashboardPendingSend } from '../../shared/ipc-contr
 import { useText } from '../../shared/i18n/useText.js';
 import { dashboardClient } from '../api.js';
 import { useDashboardEvents } from '../hooks/useDashboardEvents.js';
+import { AgentQuestions } from './AgentQuestions.js';
 import { DataManagement } from './DataManagement.js';
 import { LanguageSetting } from './LanguageSetting.js';
 import { chatListRefreshKey, totalUnread } from './dashboard-model.js';
@@ -56,6 +57,7 @@ export function Dashboard() {
     <UpdateNotice />
     <SendStopSwitch client={client} onFailed={onSendStopFailed} />
     <Overview unread={totalUnread(chats)} pending={pending.length} />
+    <AgentQuestions version={events.agentQuestionsVersion} />
     <PendingSends pending={pending} chats={chats} client={client} onDecided={loadPending} />
     <SyncStatus sync={events.sync} />
     <DataManagement />

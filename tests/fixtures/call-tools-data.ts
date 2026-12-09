@@ -7,9 +7,10 @@ export const NONE: CallStateView = { phase: 'none', callId: null, chatId: null, 
 
 export const CALL_TOOL_CASES: { name: string; tool: string; args: Record<string, unknown>; state: CallStateView; error?: string; denied?: string;
   expected: unknown; expectedActs: unknown[] }[] = [
-  { name: 'get_call_state returns the state', tool: 'get_call_state', args: {}, state: RINGING, expected: RINGING, expectedActs: [] },
+  { name: 'get_call_state returns the state and the caller', tool: 'get_call_state', args: {}, state: RINGING,
+    expected: { ...RINGING, agent: { status: 'registered', name: 'Fake agent' } }, expectedActs: [] },
   { name: 'get_call_state reports a watch error', tool: 'get_call_state', args: {}, state: NONE, error: 'call_watch_unavailable',
-    expected: { error: { code: 'call_watch_unavailable' } }, expectedActs: [] },
+    expected: { error: { code: 'call_watch_unavailable' }, agent: { status: 'registered', name: 'Fake agent' } }, expectedActs: [] },
   { name: 'answer_call answers the ringing call with the camera off', tool: 'answer_call', args: { callId: 'call-1' }, state: RINGING,
     expected: { ok: true }, expectedActs: [{ action: 'answer', options: { camera: false } }] },
   { name: 'answer_call with another callId', tool: 'answer_call', args: { callId: 'call-2' }, state: RINGING,
@@ -29,19 +30,27 @@ export const DENIED_CASE = { tool: 'answer_call', args: { callId: 'call-1' }, st
 
 export const DECIDE_CALL_CASES: { name: string; input: Parameters<typeof import('../../src/main/permissions/index.ts').decideCallAction>[0];
   expected: unknown }[] = [
-  { name: 'answer with the switch on', input: { action: 'answer', chat: { level: 'read', callAnswer: true }, accountVerified: true },
-    expected: { allowed: true } },
-  { name: 'answer with the switch off', input: { action: 'answer', chat: { level: 'auto', callAnswer: false }, accountVerified: true },
-    expected: { allowed: false, code: 'permission_call_answer_off' } },
-  { name: 'hidden chat', input: { action: 'hang_up', chat: { level: 'hidden', callAnswer: true }, accountVerified: true },
+  { name: 'answer with the switch on', input: { action: 'answer', chat: { level: 'read', callAnswer: true }, accountVerified: true,
+    agent: 'registered' }, expected: { allowed: true } },
+  { name: 'answer with the switch off', input: { action: 'answer', chat: { level: 'auto', callAnswer: false }, accountVerified: true,
+    agent: 'registered' }, expected: { allowed: false, code: 'permission_call_answer_off' } },
+  { name: 'hidden chat', input: { action: 'hang_up', chat: { level: 'hidden', callAnswer: true }, accountVerified: true, agent: 'registered' },
     expected: { allowed: false, code: 'permission_hidden' } },
-  { name: 'decline needs no switch', input: { action: 'decline', chat: { level: 'read', callAnswer: false }, accountVerified: false },
-    expected: { allowed: true } },
-  { name: 'unknown chat cannot be answered', input: { action: 'answer', chat: null, accountVerified: true },
+  { name: 'decline needs no switch and no registration', input: { action: 'decline', chat: { level: 'read', callAnswer: false },
+    accountVerified: false, agent: 'none' }, expected: { allowed: true } },
+  { name: 'unknown chat cannot be answered', input: { action: 'answer', chat: null, accountVerified: true, agent: 'registered' },
     expected: { allowed: false, code: 'permission_call_chat_unknown' } },
-  { name: 'unknown chat can be hung up', input: { action: 'hang_up', chat: null, accountVerified: true }, expected: { allowed: true } },
-  { name: 'stream needs a verified account', input: { action: 'open_stream', chat: { level: 'read', callAnswer: true }, accountVerified: false },
-    expected: { allowed: false, code: 'permission_account_unverified' } },
+  { name: 'unknown chat can be hung up', input: { action: 'hang_up', chat: null, accountVerified: true, agent: 'none' },
+    expected: { allowed: true } },
+  { name: 'stream needs a verified account', input: { action: 'open_stream', chat: { level: 'read', callAnswer: true }, accountVerified: false,
+    agent: 'registered' }, expected: { allowed: false, code: 'permission_account_unverified' } },
+  { name: 'answer needs a registered agent', input: { action: 'answer', chat: { level: 'read', callAnswer: true }, accountVerified: true,
+    agent: 'none' }, expected: { allowed: false, code: 'permission_agent_not_registered' } },
+  { name: 'an invalid token cannot turn the camera on', input: { action: 'set_camera', chat: { level: 'read', callAnswer: true },
+    accountVerified: true, agent: 'invalid' }, expected: { allowed: false, code: 'permission_agent_token_invalid' } },
+  { name: 'a token of another LINE account cannot open the stream', input: { action: 'open_stream',
+    chat: { level: 'read', callAnswer: true }, accountVerified: true, agent: 'other_account' },
+    expected: { allowed: false, code: 'permission_agent_other_account' } },
 ];
 
 export const NEXT_CALL_CASES = [

@@ -17,7 +17,8 @@ function tools(state: CallStateView, error: string | null = null, denied: string
   const call = (name: string, args: Record<string, unknown>): Promise<unknown> => {
     const tool = list.find((t) => t.definition.name === name);
     if (!tool) throw new Error(`missing ${name}`);
-    return tool.call(args, new AbortController().signal);
+    return tool.call(args, new AbortController().signal,
+      { approved: false, caller: { status: 'registered', agentId: 'agent-1', name: 'Fake agent' } });
   };
   return { call, acts };
 }

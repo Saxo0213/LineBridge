@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useText } from '../shared/i18n/useText.js';
+import { AgentSettings } from './components/AgentSettings.js';
 import { Dashboard } from './components/Dashboard.js';
 import { Permissions } from './components/Permissions.js';
 import { Records } from './components/Records.js';
 import { Conversations } from './components/viewer/Conversations.js';
 
-type Page = 'dashboard' | 'permissions' | 'records' | 'messages';
+type Page = 'dashboard' | 'permissions' | 'records' | 'messages' | 'agent';
 
 // 外框 class（app-shell、app-body、sidebar、nav-item、main-region）沿用 LINEJS App.tsx，讓照搬的 styles.css 版面成立。
 // 左側四頁：狀態（F6）、權限（F6 聊天室列表，F5 權限下拉選單）、紀錄（F6 送出紀錄）、訊息檢視器（F8）。
@@ -14,6 +15,7 @@ const PAGES = {
   permissions: Permissions,
   records: Records,
   messages: Conversations,
+  agent: AgentSettings,
 } as const;
 export function App() {
   const text = useText();
@@ -32,6 +34,7 @@ export function App() {
           {nav('permissions', text('nav.permissions'))}
           {nav('records', text('nav.records'))}
           {nav('messages', text('nav.messages'))}
+          {nav('agent', text('nav.agent'))}
         </nav>
       </aside>
       <main className="main-region">

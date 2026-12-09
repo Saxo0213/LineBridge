@@ -12,11 +12,14 @@ export interface CallLogRecord {
   action: CallLogAction;
   /** 結果碼（'ok' 或錯誤代碼）。不寫內容。 */
   result: string;
+  /** 哪個 agent（登記的 id；LineBridge 啟動的 agent 是 'launched'；沒有登記是 null）。 */
+  agentId?: string | null;
 }
 
 export interface CallLogRow extends CallLogRecord {
   id: number;
   at: number;
+  agentId: string | null;
 }
 
 interface CallLogDbRow {
@@ -27,6 +30,7 @@ interface CallLogDbRow {
   chat_id: string | null;
   action: string;
   result: string;
+  agent_id: string | null;
 }
 
 export class CallRepository {
@@ -55,17 +59,17 @@ export class CallRepository {
   }
 
   appendLog(record: CallLogRecord): void {
-    this.db.prepare('INSERT INTO call_log(call_id, chat_type, chat_id, action, result) VALUES (?, ?, ?, ?, ?)')
-      .run(record.callId, record.chatType, record.chatId, record.action, record.result);
+    this.db.prepare('INSERT INTO call_log(call_id, chat_type, chat_id, action, result, agent_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(record.callId, record.chatType, record.chatId, record.action, record.result, record.agentId ?? null);
   }
 
   /** 最近的 limit 筆紀錄，新到舊。 */
   listLog(limit: number): CallLogRow[] {
-    const rows = this.db.prepare('SELECT id, at, call_id, chat_type, chat_id, action, result FROM call_log ORDER BY id DESC LIMIT ?')
+    const rows = this.db.prepare('SELECT id, at, call_id, chat_type, chat_id, action, result, agent_id FROM call_log ORDER BY id DESC LIMIT ?')
       .all(limit) as unknown as CallLogDbRow[];
     return rows.flatMap((row) => (CALL_LOG_ACTIONS as readonly string[]).includes(row.action)
       ? [{ id: Number(row.id), at: Number(row.at), callId: row.call_id, chatType: row.chat_type, chatId: row.chat_id,
-          action: row.action as CallLogAction, result: row.result }]
+          action: row.action as CallLogAction, result: row.result, agentId: row.agent_id }]
       : []);
   }
 }

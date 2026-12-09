@@ -1,5 +1,7 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
-import type { DashboardChat, DashboardDefaultPermissionPreview, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
+import type { AgentConfigField, AgentConfigPreview, AgentConfigView, AgentQuestionView, AgentRegisterPreview, AgentRegisterResult,
+  AgentRegistrationList, AgentRegistrationView, AgentStatusView, AgentTestView, CallAnswerKey,
+  CallAnswerPreview, DashboardChat, DashboardDefaultPermissionPreview, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
   DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
   McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult,
@@ -172,3 +174,57 @@ export interface UpdateIpcHandlers {
 }
 
 export { createUpdateIpcHandlers, registerUpdateIpc } from './update-ipc.js';
+
+/** F9：src/main/index.ts 把 agent 設定、AgentRunner、PermissionQuestions、CallRepository 包成這個介面（ipc 不 import agent、call）。 */
+export interface AgentIpcDeps {
+  status(): AgentStatusView;
+  /** 格式檢查（AgentConfigSchema）；失敗時 code 是欄位名稱或 agent_* 代碼。 */
+  validateConfig(input: unknown): { ok: true; config: AgentConfigView } | { ok: false; code: string };
+  /** 寫入 settings 並讓 AgentRunner 換程序。 */
+  writeConfig(config: AgentConfigView): void;
+  testConfig(config: AgentConfigView): Promise<AgentTestView>;
+  listQuestions(): AgentQuestionView[];
+  /** 已結束的詢問回 false。 */
+  decideQuestion(id: string, decision: 'allow' | 'reject'): boolean;
+  /** F9 agent 登記（目前 LINE 帳號的 DB）。 */
+  currentAccount(): { folder: string; verified: boolean };
+  listRegistrations(): AgentRegistrationView[];
+  /** 登記並回傳 token 原文（只存 hash）。 */
+  register(name: string, accountFolder: string): AgentRegisterResult;
+  /** 刪除後回 true；不存在回 false。 */
+  revoke(id: string): boolean;
+  listCallAnswer(): CallAnswerKey[];
+  /** 聊天室名稱；DB 沒有這個聊天室時回 null。 */
+  chatTitle(chatType: string, chatId: string): string | null;
+  isCallAnswer(chatType: string, chatId: string): boolean;
+  setCallAnswer(chatType: string, chatId: string, on: boolean): void;
+}
+
+export interface AgentIpcOptions {
+  onError?: (code: DashboardIpcErrorCode, cause: string | null) => void;
+  /** 寫入後通知組裝點記 log（只記欄位名稱）。 */
+  onConfigChanged?: (fields: AgentConfigField[]) => void;
+  onQuestionDecided?: (decision: 'allow' | 'reject') => void;
+  onCallAnswerChanged?: (change: { chatType: string; on: boolean }) => void;
+  /** 登記或取消登記後通知組裝點記 log（只記帳號資料夾，不記名稱或 token）。 */
+  onRegistrationChanged?: (change: { action: 'register' | 'revoke'; accountFolder: string }) => void;
+}
+
+export interface AgentIpcHandlers {
+  getStatus(): DashboardIpcResult<AgentStatusView>;
+  previewConfig(input: unknown): DashboardIpcResult<AgentConfigPreview>;
+  applyConfig(input: unknown): DashboardIpcResult<AgentStatusView>;
+  test(input: unknown): Promise<DashboardIpcResult<AgentTestView>>;
+  listQuestions(): DashboardIpcResult<AgentQuestionView[]>;
+  decideQuestion(input: unknown): DashboardIpcResult<null>;
+  listRegistrations(): DashboardIpcResult<AgentRegistrationList>;
+  previewRegister(input: unknown): DashboardIpcResult<AgentRegisterPreview>;
+  applyRegister(input: unknown): DashboardIpcResult<AgentRegisterResult>;
+  previewRevoke(input: unknown): DashboardIpcResult<AgentRegistrationView>;
+  applyRevoke(input: unknown): DashboardIpcResult<AgentRegistrationList>;
+  listCallAnswer(): DashboardIpcResult<CallAnswerKey[]>;
+  previewCallAnswer(input: unknown): DashboardIpcResult<CallAnswerPreview>;
+  applyCallAnswer(input: unknown): DashboardIpcResult<CallAnswerKey[]>;
+}
+
+export { createAgentIpcHandlers, diffAgentConfig, registerAgentIpc } from './agent-ipc.js';

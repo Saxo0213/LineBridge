@@ -11,6 +11,8 @@
 // - `LONG_TOOL_NAMES` 拿掉 wait_for_admin_reply（只留 send_to_target）。
 // - codex_assist 的 `CODEX_ASSIST_REQUEST_TIMEOUT_MS` 與 `requestTimeoutMs`、長 request 判斷中對應的分支。
 // LINEJS 的 bridge 本來就不帶 token，沒有其他刪除。
+// 〔補強〕（F9 agent 登記）：環境變數 LINEBRIDGE_MCP_TOKEN 有值時，每個 request 帶 `Authorization: Bearer <token>`
+// （登記的 agent 才能接聽電話；token 只對登記時的 LINE 帳號有效）。沒有設定時和原本相同。
 import { stdin, stdout } from 'node:process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -49,6 +51,8 @@ export async function runBridge(env: NodeJS.ProcessEnv, input: NodeJS.ReadableSt
   if (!endpointText) throw new Error('LINEBRIDGE_MCP_URL is required.');
   const endpoint = new URL(endpointText);
   if (endpoint.hostname !== '127.0.0.1' || endpoint.protocol !== 'http:') throw new Error('MCP bridge only accepts an http URL on 127.0.0.1.');
+  const token = env.LINEBRIDGE_MCP_TOKEN?.trim() ?? '';
+  if (token && !/^[\x21-\x7e]{1,128}$/.test(token)) throw new Error('LINEBRIDGE_MCP_TOKEN is not valid.');
   let sessionId: string | null = null;
   let queued = Promise.resolve();
   let line = Buffer.alloc(0);
@@ -78,6 +82,7 @@ export async function runBridge(env: NodeJS.ProcessEnv, input: NodeJS.ReadableSt
         Accept: 'application/json, text/event-stream',
       };
       if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+      if (token) headers.Authorization = `Bearer ${token}`;
       const response = await fetch(endpoint, { method: 'POST', headers, body: text, signal: controller.signal, redirect: 'error' });
       const returnedSession = response.headers.get('Mcp-Session-Id');
       if (returnedSession) sessionId = returnedSession;

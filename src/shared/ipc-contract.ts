@@ -37,7 +37,135 @@ export const IPC_CHANNELS = {
   settingsSetLocale: 'settings:setLocale',
   updateGetStatus: 'update:getStatus',
   updateOpenDownload: 'update:openDownload',
+  agentGetStatus: 'agent:getStatus',
+  agentPreviewConfig: 'agent:previewConfig',
+  agentApplyConfig: 'agent:applyConfig',
+  agentTest: 'agent:test',
+  agentListQuestions: 'agent:listQuestions',
+  agentDecideQuestion: 'agent:decideQuestion',
+  agentListRegistrations: 'agent:listRegistrations',
+  agentPreviewRegister: 'agent:previewRegister',
+  agentApplyRegister: 'agent:applyRegister',
+  agentPreviewRevoke: 'agent:previewRevoke',
+  agentApplyRevoke: 'agent:applyRevoke',
+  callListAnswer: 'call:listAnswer',
+  callPreviewAnswer: 'call:previewAnswer',
+  callApplyAnswer: 'call:applyAnswer',
 } as const;
+
+/** F9〈設定〉agent 欄位（和 src/main/agent/agent-config.ts 相同；shared 不能 import main）。 */
+export const AGENT_TOOL_KIND_OPTIONS = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'other'] as const;
+export const AGENT_EVENT_OPTIONS = ['call_incoming', 'message_received'] as const;
+
+export interface AgentConfigView {
+  command: string;
+  args: string[];
+  cwd: string;
+  permissionAllow: (typeof AGENT_TOOL_KIND_OPTIONS)[number][];
+  idleMinutes: number;
+  turnTimeoutMinutes: number;
+  events: (typeof AGENT_EVENT_OPTIONS)[number][];
+  enabled: boolean;
+}
+export const AGENT_CONFIG_FIELDS = ['command', 'args', 'cwd', 'permissionAllow', 'idleMinutes', 'turnTimeoutMinutes', 'events',
+  'enabled'] as const satisfies readonly (keyof AgentConfigView)[];
+export type AgentConfigField = (typeof AGENT_CONFIG_FIELDS)[number];
+
+export interface AgentStatusView {
+  /** 存起來的設定；沒有或格式不對時為 null。 */
+  config: AgentConfigView | null;
+  state: 'stopped' | 'idle' | 'running' | 'error';
+  lastErrorCode: string | null;
+  queued: number;
+}
+
+/** 「將變更：…」：改變的欄位與前後的值（from 是 null 表示還沒有設定）。 */
+export interface AgentConfigPreview {
+  from: AgentConfigView | null;
+  to: AgentConfigView;
+  changes: AgentConfigField[];
+}
+
+export interface AgentApplyConfigInput {
+  from: AgentConfigView | null;
+  to: AgentConfigView;
+}
+
+export type AgentTestView = { ok: true; agentName: string | null } | { ok: false; code: string };
+
+/** agent 的工具詢問卡片（只有標題與類別）。 */
+export interface AgentQuestionView {
+  id: string;
+  title: string;
+  kind: string;
+  expiresAt: number;
+}
+
+export interface AgentDecideQuestionInput {
+  id: string;
+  decision: 'allow' | 'reject';
+}
+
+/**
+ * F9〈agent 登記〉：外部 agent 登記後才能接聽、開鏡頭、取得通話串流。登記綁定一個 LINE 帳號（帳號資料夾，例如 a1），
+ * token 只對那個帳號有效；換了 LINE 帳號要在那個帳號重新登記。
+ */
+export interface AgentRegistrationView {
+  id: string;
+  name: string;
+  accountFolder: string;
+  /** 毫秒（epoch）。 */
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface AgentRegistrationList {
+  /** 目前的 LINE 帳號資料夾；帳號還沒確認時 verified 是 false，不能登記。 */
+  account: { folder: string; verified: boolean };
+  items: AgentRegistrationView[];
+}
+
+export interface AgentRegisterInput {
+  name: string;
+}
+
+/** 「將登記：…」：名稱與綁定的帳號。 */
+export interface AgentRegisterPreview {
+  name: string;
+  accountFolder: string;
+}
+
+/** 登記完成：token 原文只在這裡出現一次。 */
+export interface AgentRegisterResult {
+  id: string;
+  name: string;
+  accountFolder: string;
+  token: string;
+}
+
+export interface AgentRevokeInput {
+  id: string;
+}
+
+/** F9〈權限〉「可接聽」開關。 */
+export interface CallAnswerKey {
+  chatType: string;
+  chatId: string;
+}
+
+export interface CallAnswerChange {
+  chatType: string;
+  chatId: string;
+  on: boolean;
+}
+
+export interface CallAnswerPreview {
+  chatType: string;
+  chatId: string;
+  title: string;
+  from: boolean;
+  to: boolean;
+}
 
 /**
  * T8.3 新版提示（SPEC〈發佈方式〉）。沒有新版本、或檢查失敗時都是 none（畫面不顯示任何提示）。
@@ -204,11 +332,19 @@ export interface DashboardApplyDefaultPermissionInput {
  * - dashboard_pending_expired：按「核准」時已超過期限，改成逾時，不送出（T4.5）；`cause` 是 approval_expired。
  * - 核准／拒絕寫入 pending_sends 失敗：dashboard_write_failed，`cause` 是 approval_store_failed，有下層代碼時接在冒號後面。
  * - dashboard_update_unavailable：沒有新版本可開啟下載位置（T8.3）。
+ * - dashboard_agent_config_invalid：agent 設定格式不對（F9）；`cause` 是欄位名稱或 agent_* 代碼。
+ * - dashboard_config_changed：預覽之後 agent 設定或「可接聽」開關被改過，沒有寫入（F9）。
+ * - dashboard_question_not_found：agent 的工具詢問已經結束（回答、到期或取消）（F9）。
+ * - dashboard_account_unverified：LINE 帳號還沒確認，不能登記 agent（F9）。
+ * - dashboard_registration_not_found：要取消的 agent 登記不存在（F9）。
+ * - 預覽之後 LINE 帳號改變：dashboard_config_changed（F9 登記）。
  * - 開啟發佈資料夾失敗：dashboard_open_folder_failed（T8.3）；拋出帶 errno 的例外時 `cause` 是 errno 代碼，shell 回傳自由文字時為 null。
  */
 export const DASHBOARD_IPC_ERROR_CODES = ['dashboard_invalid_input', 'dashboard_chat_not_found', 'dashboard_permission_changed',
   'dashboard_read_failed', 'dashboard_write_failed', 'dashboard_unavailable', 'dashboard_open_folder_failed', 'dashboard_clear_mismatch',
-  'dashboard_mcp_config_failed', 'dashboard_pending_not_found', 'dashboard_pending_expired', 'dashboard_update_unavailable'] as const;
+  'dashboard_mcp_config_failed', 'dashboard_pending_not_found', 'dashboard_pending_expired', 'dashboard_update_unavailable',
+  'dashboard_agent_config_invalid', 'dashboard_config_changed', 'dashboard_question_not_found', 'dashboard_account_unverified',
+  'dashboard_registration_not_found'] as const;
 export type DashboardIpcErrorCode = (typeof DASHBOARD_IPC_ERROR_CODES)[number];
 
 export type DashboardIpcResult<T> = { ok: true; value: T } | { ok: false; code: DashboardIpcErrorCode; cause: string | null };
@@ -223,9 +359,10 @@ export type DashboardIpcResult<T> = { ok: true; value: T } | { ok: false; code: 
  * - pendingSendCreated：建立待核准送出（F5、T4.5 的卡片）。items 是要送出的項目，只給本機的儀表板顯示，不寫 log。
  * - pendingSendResolved：待核准送出結束等待（核准、拒絕、逾時，或寫入失敗）。
  * - sendLogAppended：send_log 新增一列（id 與狀態；儀表板收到後重新讀取送出紀錄）。
+ * - agentQuestionsChanged：agent 的工具詢問增加或結束（儀表板重新讀取卡片）。
  */
 export const DASHBOARD_EVENT_TYPES = ['syncStatus', 'syncRoundComplete', 'syncPolled', 'syncProgress', 'pendingSendCreated',
-  'pendingSendResolved', 'sendLogAppended'] as const;
+  'pendingSendResolved', 'sendLogAppended', 'agentQuestionsChanged'] as const;
 export type DashboardEventType = (typeof DASHBOARD_EVENT_TYPES)[number];
 
 /** 和 src/main/bridge/supervisor.ts 的 SyncState 相同（shared 不能 import main）。 */
@@ -280,7 +417,8 @@ export type DashboardEvent =
   | ({ type: 'syncProgress'; seq: number } & DashboardSyncProgress)
   | ({ type: 'pendingSendCreated' } & DashboardPendingSend)
   | { type: 'pendingSendResolved'; id: string; state: 'approved' | 'rejected' | 'expired' | 'failed' }
-  | { type: 'sendLogAppended'; id: number; state: string };
+  | { type: 'sendLogAppended'; id: number; state: string }
+  | { type: 'agentQuestionsChanged' };
 
 /** 檢視器左欄的一列（LINEJS ConversationSummary 的子集）。 */
 export interface ViewerConversation {
@@ -493,5 +631,24 @@ export interface LineBridgeApi {
     getStatus(): Promise<DashboardIpcResult<UpdateStatus>>;
     /** 用檔案總管開啟發佈資料夾（不改變任何東西，不需確認）；沒有新版本時回 dashboard_update_unavailable。 */
     openDownload(): Promise<DashboardIpcResult<null>>;
+  };
+  /** F9「來電與 agent」分頁、工具詢問卡片、「可接聽」開關。儲存都分成預覽與執行（F6〈變更確認〉）。 */
+  agent: {
+    getStatus(): Promise<DashboardIpcResult<AgentStatusView>>;
+    previewConfig(input: AgentConfigView): Promise<DashboardIpcResult<AgentConfigPreview>>;
+    applyConfig(input: AgentApplyConfigInput): Promise<DashboardIpcResult<AgentStatusView>>;
+    /** 只跑 initialize（不儲存設定）。 */
+    test(input: AgentConfigView): Promise<DashboardIpcResult<AgentTestView>>;
+    listQuestions(): Promise<DashboardIpcResult<AgentQuestionView[]>>;
+    /** 卡片的按鈕本身就是決定（同待確認送出）。 */
+    decideQuestion(input: AgentDecideQuestionInput): Promise<DashboardIpcResult<null>>;
+    listRegistrations(): Promise<DashboardIpcResult<AgentRegistrationList>>;
+    previewRegister(input: AgentRegisterInput): Promise<DashboardIpcResult<AgentRegisterPreview>>;
+    applyRegister(input: AgentRegisterPreview): Promise<DashboardIpcResult<AgentRegisterResult>>;
+    previewRevoke(input: AgentRevokeInput): Promise<DashboardIpcResult<AgentRegistrationView>>;
+    applyRevoke(input: AgentRevokeInput): Promise<DashboardIpcResult<AgentRegistrationList>>;
+    listCallAnswer(): Promise<DashboardIpcResult<CallAnswerKey[]>>;
+    previewCallAnswer(input: CallAnswerChange): Promise<DashboardIpcResult<CallAnswerPreview>>;
+    applyCallAnswer(input: CallAnswerChange): Promise<DashboardIpcResult<CallAnswerKey[]>>;
   };
 }

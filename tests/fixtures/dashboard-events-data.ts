@@ -31,6 +31,7 @@ export const EXPECTED_STATE_AFTER_EVENTS = {
   lastRoundAt: '2026-12-08T01:00:05.000Z',
   pending: [FAKE_PENDING_B],
   sendLogVersion: 2,
+  agentQuestionsVersion: 1,
 };
 
 /** 任意到達順序之後都要得到的同步狀態（新的 poll、status、progress）。 */

@@ -1,5 +1,7 @@
 // renderer 取得 preload 暴露的白名單 API（T4.1）。
-import type { DashboardApplyDefaultPermissionInput, DashboardApplyPermissionInput, DashboardChat, DashboardDefaultPermissionPreview,
+import type { AgentApplyConfigInput, AgentConfigPreview, AgentConfigView, AgentQuestionView, AgentRegisterPreview, AgentRegisterResult,
+  AgentRegistrationList, AgentRegistrationView, AgentStatusView, AgentTestView, CallAnswerChange,
+  CallAnswerKey, CallAnswerPreview, DashboardApplyDefaultPermissionInput, DashboardApplyPermissionInput, DashboardChat, DashboardDefaultPermissionPreview,
   DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionChange, DashboardPermissionLevel, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSendLogFilter, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
   LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
   ViewerListMessagesInput, ViewerMessagePage, ViewerRetryResult, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
@@ -126,6 +128,44 @@ export interface UpdateClient {
 export function updateClient(): UpdateClient {
   const { update } = lineBridge();
   return { getStatus: () => unwrapDashboard(update.getStatus()), openDownload: () => unwrapDashboard(update.openDownload()) };
+}
+
+/** F9「來電與 agent」分頁、工具詢問卡片、「可接聽」開關。 */
+export interface AgentClient {
+  getStatus(): Promise<AgentStatusView>;
+  previewConfig(config: AgentConfigView): Promise<AgentConfigPreview>;
+  applyConfig(input: AgentApplyConfigInput): Promise<AgentStatusView>;
+  test(config: AgentConfigView): Promise<AgentTestView>;
+  listQuestions(): Promise<AgentQuestionView[]>;
+  decideQuestion(id: string, decision: 'allow' | 'reject'): Promise<null>;
+  listRegistrations(): Promise<AgentRegistrationList>;
+  previewRegister(name: string): Promise<AgentRegisterPreview>;
+  applyRegister(preview: AgentRegisterPreview): Promise<AgentRegisterResult>;
+  previewRevoke(id: string): Promise<AgentRegistrationView>;
+  applyRevoke(id: string): Promise<AgentRegistrationList>;
+  listCallAnswer(): Promise<CallAnswerKey[]>;
+  previewCallAnswer(input: CallAnswerChange): Promise<CallAnswerPreview>;
+  applyCallAnswer(input: CallAnswerChange): Promise<CallAnswerKey[]>;
+}
+
+export function agentClient(): AgentClient {
+  const { agent } = lineBridge();
+  return {
+    getStatus: () => unwrapDashboard(agent.getStatus()),
+    previewConfig: (config) => unwrapDashboard(agent.previewConfig(config)),
+    applyConfig: (input) => unwrapDashboard(agent.applyConfig(input)),
+    test: (config) => unwrapDashboard(agent.test(config)),
+    listQuestions: () => unwrapDashboard(agent.listQuestions()),
+    decideQuestion: (id, decision) => unwrapDashboard(agent.decideQuestion({ id, decision })),
+    listRegistrations: () => unwrapDashboard(agent.listRegistrations()),
+    previewRegister: (name) => unwrapDashboard(agent.previewRegister({ name })),
+    applyRegister: (preview) => unwrapDashboard(agent.applyRegister(preview)),
+    previewRevoke: (id) => unwrapDashboard(agent.previewRevoke({ id })),
+    applyRevoke: (id) => unwrapDashboard(agent.applyRevoke({ id })),
+    listCallAnswer: () => unwrapDashboard(agent.listCallAnswer()),
+    previewCallAnswer: (input) => unwrapDashboard(agent.previewCallAnswer(input)),
+    applyCallAnswer: (input) => unwrapDashboard(agent.applyCallAnswer(input)),
+  };
 }
 
 export function viewerClient(): ViewerClient {

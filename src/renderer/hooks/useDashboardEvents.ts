@@ -16,12 +16,15 @@ export interface DashboardEventState {
   pending: DashboardPendingSend[];
   /** send_log 新增的次數：送出紀錄元件依這個值重新讀取。 */
   sendLogVersion: number;
+  /** agent 工具詢問改變的次數：卡片依這個值重新讀取。 */
+  agentQuestionsVersion: number;
 }
 
 /** 事件，或視窗開啟時讀到的同步狀態最新值。 */
 export type DashboardAction = DashboardEvent | { type: 'syncSnapshot'; snapshot: DashboardSyncSnapshot };
 
-export const INITIAL_DASHBOARD_EVENT_STATE: DashboardEventState = { sync: INITIAL_SYNC_SNAPSHOT, lastRoundAt: null, pending: [], sendLogVersion: 0 };
+export const INITIAL_DASHBOARD_EVENT_STATE: DashboardEventState = { sync: INITIAL_SYNC_SNAPSHOT, lastRoundAt: null, pending: [], sendLogVersion: 0,
+  agentQuestionsVersion: 0 };
 
 /** 純函式：收到一個事件後的 state。 */
 export function reduceDashboardEvent(state: DashboardEventState, action: DashboardAction): DashboardEventState {
@@ -43,6 +46,8 @@ export function reduceDashboardEvent(state: DashboardEventState, action: Dashboa
       return { ...state, pending: state.pending.filter((item) => item.id !== action.id) };
     case 'sendLogAppended':
       return { ...state, sendLogVersion: state.sendLogVersion + 1 };
+    case 'agentQuestionsChanged':
+      return { ...state, agentQuestionsVersion: state.agentQuestionsVersion + 1 };
     default:
       return state;
   }

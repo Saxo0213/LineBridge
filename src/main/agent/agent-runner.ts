@@ -40,6 +40,8 @@ export interface AgentRunnerDeps {
   getConfig(): AgentConfig | null;
   /** LineBridge MCP 的網址；MCP 沒有執行時回 null。 */
   mcpEndpoint(): string | null;
+  /** 〔補強〕F9 agent 登記：連 LineBridge MCP 時帶的標頭（Authorization: Bearer 執行期 token）。 */
+  mcpHeaders?(): Array<{ name: string; value: string }>;
   checkPaths(config: AgentConfig): Promise<AcpBotPathProblem | null>;
   /** 工具詢問交給使用者；signal 在這一輪結束時中止。回 'cancelled' 代表沒有回答（60 秒到期或取消）。 */
   askUser(question: AgentPermissionQuestion, signal: AbortSignal): Promise<'allow' | 'reject' | 'cancelled'>;
@@ -243,8 +245,8 @@ export class AgentRunner {
     const client = this.deps.createClient?.() ?? new AcpClient();
     this.starting = client;
     try {
-      // LineBridge MCP 沒有 token（F4），不帶標頭。
-      const mcpServers: AcpHttpMcpServer[] = [{ type: 'http', name: MCP_SERVER_NAME, url: endpoint, headers: [] }];
+      // 讀取、送出不需要 token（F4）；通話工具要登記的 token（F9），由 mcpHeaders 提供。
+      const mcpServers: AcpHttpMcpServer[] = [{ type: 'http', name: MCP_SERVER_NAME, url: endpoint, headers: this.deps.mcpHeaders?.() ?? [] }];
       await withTimeout((async () => {
         await client.start({ command: config.command, args: config.args, cwd: config.cwd, onExit: () => this.handleClientExit(client) });
         await client.initialize();

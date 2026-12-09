@@ -23,5 +23,8 @@ export { PERMISSION_QUESTION_TIMEOUT_MS, PermissionQuestions, type PendingPermis
 export { checkAcpBotPaths, type AcpBotPathProblem } from './agent-paths.js';
 export { AGENT_EVENT_NAMES, AGENT_TOOL_KINDS, AgentConfigSchema, agentWantsEvent, parseAgentConfigText, type AgentConfig,
   type AgentToolKind } from './agent-config.js';
+export { bearerToken, hashAgentToken, identifyAgent, issueAgentToken, LAUNCHED_AGENT_ID, type AgentIdentifyDeps,
+  type AgentIdentity } from './agent-token.js';
+export { AGENT_TEST_TIMEOUT_MS, testAgent, type AgentTestDeps, type AgentTestResult } from './agent-test.js';
 export { AgentRunner, type AgentClient, type AgentPermissionQuestion, type AgentRunnerDeps, type AgentRunnerState,
   type AgentTurnResult, type AgentTurnStatus } from './agent-runner.js';

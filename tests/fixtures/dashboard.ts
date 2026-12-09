@@ -243,6 +243,7 @@ export const FAKE_DASHBOARD_EVENTS: DashboardEvent[] = [
   { type: 'pendingSendResolved', id: 'fake-pending-a', state: 'approved' },
   { type: 'sendLogAppended', id: 41, state: 'queued' },
   { type: 'sendLogAppended', id: 42, state: 'sent' },
+  { type: 'agentQuestionsChanged' },
   { type: 'syncPolled', seq: 6, at: '2026-12-08T01:00:04.000Z' },
   { type: 'syncRoundComplete', at: '2026-12-08T01:00:05.000Z' },
 ];
