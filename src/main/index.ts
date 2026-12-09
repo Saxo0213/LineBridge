@@ -840,13 +840,18 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     findWindow: (title, signal, expectation) => finder.find(title, signal, expectation),
     checkState: (title, signal) => stateChecker.check(title, signal),
     fillText: async (title, text, signal) => {
+      // 填字到 Enter 是關鍵時段：光暈改紅色；填字失敗或 Enter 結束後回到橘色。
+      sendGlow.setAlert(true);
       const filled = await sendAction.fillText(title, text, signal);
+      if (!filled.ok) sendGlow.setAlert(false);
       // 只記輸入方式（background／foreground），不記內容。
       if (filled.ok) logger.info('send', 'input_mode', { mode: filled.inputMode });
       lastInputMode = filled.ok ? filled.inputMode : null;
       return filled;
     },
-    pressEnter: (title, text, signal, inputTick) => sendAction.pressEnter(title, text, signal, inputTick),
+    pressEnter: async (title, text, signal, gate) => {
+      try { return await sendAction.pressEnter(title, text, signal, gate); } finally { sendGlow.setAlert(false); }
+    },
     captureForeground: async (signal) => {
       const prev = await sendAction.captureForeground(signal);
       // 讀不到前景時這一項不會呼叫 restoreForeground，所以只在有值時亮光暈，避免光暈不會熄滅。
@@ -864,9 +869,19 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     },
     checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
     inspectFile: (path) => checkSendFile(path),
-    pasteImage: (title, path, signal) => imagePaster.pasteImage(title, path, signal),
-    pressImageEnter: (title, signal, inputTick) => sendAction.pressImageEnter(title, signal, inputTick),
-    sendFile: (title, path, signal) => fileSender.sendFile(title, path, signal),
+    pasteImage: async (title, path, signal) => {
+      sendGlow.setAlert(true);
+      const pasted = await imagePaster.pasteImage(title, path, signal);
+      if (!pasted.ok) sendGlow.setAlert(false);
+      return pasted;
+    },
+    pressImageEnter: async (title, signal, gate) => {
+      try { return await sendAction.pressImageEnter(title, signal, gate); } finally { sendGlow.setAlert(false); }
+    },
+    sendFile: async (title, path, signal) => {
+      sendGlow.setAlert(true);
+      try { return await fileSender.sendFile(title, path, signal); } finally { sendGlow.setAlert(false); }
+    },
     checkMedia: (title, media, before, signal) => mediaResultChecker.checkMedia(title, media, before, signal),
     recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG),
     queue: createSendQueue(SEND_CONFIG.queue),

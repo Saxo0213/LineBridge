@@ -59,8 +59,15 @@ internal static partial class LineUia {
     r["window"] = t.Chat.Window;
     r["mode"] = mode;
     r["inputTick"] = idleBaseline.HasValue ? (object)(long)idleBaseline.Value : null;
+    AddInputCursor(r, idleBaseline.HasValue);
     r["prevForeground"] = foreground.ToInt64();
     return r;
+  }
+
+  static void AddInputCursor(Dictionary<string, object> r, bool hasBaseline) {
+    if (!hasBaseline || !InputCursor.HasValue) return;
+    r["inputCursorX"] = InputCursor.Value.X;
+    r["inputCursorY"] = InputCursor.Value.Y;
   }
 
   // ---------------- 背景輸入（2026-12-09 測試電腦實驗 E1～E6） ----------------
@@ -524,6 +531,7 @@ internal static partial class LineUia {
       if (LastInputTick() != idleBaseline) throw new UiaFailure("uia_user_input").With("cleared", true);
       PressCtrlV();
       pastedTick = LastInputTick();
+      InputCursor = CursorNow();
       Stopwatch watch = Stopwatch.StartNew();
       while (true) {
         Scene seen = Observe(line, profile);
@@ -548,6 +556,7 @@ internal static partial class LineUia {
     r["restored"] = restored;
     r["droppedFormats"] = backup.Dropped;
     r["inputTick"] = (long)pastedTick;
+    AddInputCursor(r, true);
     r["prevForeground"] = foreground.ToInt64();
     return r;
   }
@@ -581,12 +590,29 @@ internal static partial class LineUia {
     return unchecked(now - lastInput) >= (uint)idleMs ? "proceed" : "wait";
   }
 
-  // 等使用者閒置 idleMs；waitMs 內等不到回 uia_user_active（還沒碰 LINE）。回傳閒置時的最後輸入 tick（之後比對的基準）。
+  // 0.1.38：基準 tick 時的游標位置（實體像素）。基準之後的輸入伴隨游標移動時，當成單純移動滑鼠，不中止填字或送鍵；
+  // 使用者真的在輸入框打了字時，send_enter 的「Value 必須等於 text」會擋下。send_enter 由請求的 inputCursorX/Y 帶入。
+  internal static ScreenPoint? InputCursor;
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out ScreenPoint point);
+
+  static ScreenPoint? CursorNow() {
+    ScreenPoint p;
+    return GetCursorPos(out p) ? (ScreenPoint?)p : null;
+  }
+
+  // 純函式：基準之後有輸入（tickChanged），而且游標位置和基準相同（或任一個不知道）→ 算使用者的操作；游標移動過 → 單純移動滑鼠。
+  internal static bool CountsAsUserInput(bool tickChanged, ScreenPoint? baseline, ScreenPoint? now) {
+    if (!tickChanged) return false;
+    if (!baseline.HasValue || !now.HasValue) return true;
+    return baseline.Value.X == now.Value.X && baseline.Value.Y == now.Value.Y;
+  }
+
+  // 等使用者閒置 idleMs；waitMs 內等不到回 uia_user_active（還沒碰 LINE）。回傳閒置時的最後輸入 tick（之後比對的基準），同時記下游標位置。
   static uint WaitIdle(int idleMs, int waitMs) {
     Stopwatch watch = Stopwatch.StartNew();
     while (true) {
       uint last = LastInputTick();
-      if (DecideInputGate(unchecked((uint)Environment.TickCount), last, null, idleMs) == "proceed") return last;
+      if (DecideInputGate(unchecked((uint)Environment.TickCount), last, null, idleMs) == "proceed") { InputCursor = CursorNow(); return last; }
       if (watch.ElapsedMilliseconds >= waitMs) throw new UiaFailure("uia_user_active");
       Thread.Sleep(IdlePollMs);
     }
@@ -597,7 +623,8 @@ internal static partial class LineUia {
   // 清字前記下使用者當下的前景視窗，清完前景變了就還給它。
   // window 不是 Zero（背景模式）時用背景 Backspace 清字，不會碰前景。
   static void AbortIfInput(InputTarget t, IntPtr window, string text, uint baseline) {
-    if (DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) != "abort") return;
+    bool changed = DecideInputGate(unchecked((uint)Environment.TickCount), LastInputTick(), baseline, 0) == "abort";
+    if (!CountsAsUserInput(changed, InputCursor, CursorNow())) return;
     IntPtr userWindow = GetForegroundWindow();
     bool cleared = ClearOwn(t, window, text);
     string returned = ReturnForeground(userWindow);

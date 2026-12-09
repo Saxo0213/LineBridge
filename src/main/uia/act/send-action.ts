@@ -31,16 +31,23 @@ export interface SendActionConfig {
   idleWaitMs: number;
 }
 
-/** 不打擾使用者：填字（或貼圖）時記下的最後輸入 tick（send_enter 用它比對途中有沒有新輸入）。 */
+/**
+ * 不打擾使用者：填字（或貼圖）時記下的最後輸入 tick（send_enter 用它比對途中有沒有新輸入）。
+ * 0.1.38：同時記下游標位置；途中的輸入伴隨游標移動時當成單純移動滑鼠，不中止。
+ */
 export interface InputGate {
   inputTick: number;
+  inputCursorX?: number;
+  inputCursorY?: number;
 }
 
-/** 純函式：LineUia 回應的 inputTick；缺少或型別不對回 null（舊版 LineUia）。 */
+/** 純函式：LineUia 回應的 inputTick（與游標位置）；inputTick 缺少或型別不對回 null（舊版 LineUia）。 */
 export function inputGateOf(response: Record<string, unknown>): InputGate | null {
-  const { inputTick } = response;
+  const { inputTick, inputCursorX, inputCursorY } = response;
   if (typeof inputTick !== 'number' || !Number.isInteger(inputTick) || inputTick < 0) return null;
-  return { inputTick };
+  const cursor = typeof inputCursorX === 'number' && Number.isInteger(inputCursorX) && typeof inputCursorY === 'number' && Number.isInteger(inputCursorY)
+    ? { inputCursorX, inputCursorY } : {};
+  return { inputTick, ...cursor };
 }
 
 /** restore_foreground 的結果（只有代碼，可以寫進 log）。 */
@@ -87,10 +94,10 @@ export type PressEnterResult =
 
 export interface SendAction {
   fillText(title: string, text: string, signal: AbortSignal): Promise<FillTextResult>;
-  /** inputTick：fillText 回傳的基準；途中使用者有輸入就不送鍵（uia_user_input）。 */
-  pressEnter(title: string, text: string, signal: AbortSignal, inputTick?: number): Promise<PressEnterResult>;
+  /** gate：fillText 回傳的基準；途中使用者有輸入就不送鍵（uia_user_input）。 */
+  pressEnter(title: string, text: string, signal: AbortSignal, gate?: InputGate): Promise<PressEnterResult>;
   /** T6.3：同 pressEnter，但輸入框要是圖片草稿（clipboard.ts 貼上的圖片；LineUia send_enter media:"image"）。 */
-  pressImageEnter(title: string, signal: AbortSignal, inputTick?: number): Promise<PressEnterResult>;
+  pressImageEnter(title: string, signal: AbortSignal, gate?: InputGate): Promise<PressEnterResult>;
   /** 開聊天室之前的前景視窗 hwnd（LineUia foreground）；讀不到回 null。 */
   captureForeground(signal: AbortSignal): Promise<number | null>;
   /** 結果確定後把前景還給開聊天室之前的視窗（LineUia restore_foreground）。失敗不影響送出結果。 */
@@ -163,8 +170,8 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
       return { ok: true, window, lineVersion: lineVersion ?? null, gate: inputGateOf(response), inputMode };
     },
 
-    pressEnter: (title, text, signal, inputTick) => enter({ title, text, ...(inputTick === undefined ? {} : { inputTick }) }, signal),
-    pressImageEnter: (title, signal, inputTick) => enter({ title, media: 'image', ...(inputTick === undefined ? {} : { inputTick }) }, signal),
+    pressEnter: (title, text, signal, gate) => enter({ title, text, ...(gate ?? {}) }, signal),
+    pressImageEnter: (title, signal, gate) => enter({ title, media: 'image', ...(gate ?? {}) }, signal),
     async captureForeground(signal) {
       const response = await client.request('foreground', {}, signal);
       const hwnd = response.ok ? response.hwnd : null;

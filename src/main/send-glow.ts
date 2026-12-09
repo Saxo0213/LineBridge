@@ -30,8 +30,14 @@ export interface SendGlowDeps {
   pollMs: number;
 }
 
+/** 送出的關鍵時段（填字到 Enter、貼圖、選檔）改成紅色，提醒使用者這時別碰 LINE。 */
+const ALERT_CSS = `.glow{border-color:rgba(235,40,40,.98);box-shadow:0 0 14px 5px rgba(235,40,40,.8),inset 0 0 10px 2px rgba(235,40,40,.5);
+animation-duration:.6s}`;
+
 export interface SendGlow {
   start(): void;
+  /** true：紅色（關鍵時段）；false：回到橘色。 */
+  setAlert(alert: boolean): void;
   stop(): void;
 }
 
@@ -39,6 +45,24 @@ export function createSendGlow(deps: SendGlowDeps): SendGlow {
   let windows: BrowserWindow[] = [];
   let active: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let alert = false;
+  const alertKeys = new Map<BrowserWindow, string>();
+
+  const paint = (win: BrowserWindow): void => {
+    if (win.isDestroyed()) return;
+    const key = alertKeys.get(win);
+    if (alert && key === undefined) {
+      alertKeys.set(win, '');
+      void win.webContents.insertCSS(ALERT_CSS).then((inserted) => {
+        if (win.isDestroyed()) return;
+        if (alert && alertKeys.get(win) === '') alertKeys.set(win, inserted);
+        else void win.webContents.removeInsertedCSS(inserted).catch(() => undefined);
+      }, () => { alertKeys.delete(win); });
+    } else if (!alert && key !== undefined) {
+      alertKeys.delete(win);
+      if (key !== '') void win.webContents.removeInsertedCSS(key).catch(() => undefined);
+    }
+  };
 
   const createGlowWindow = (): BrowserWindow => {
     const win = new BrowserWindow({
@@ -48,13 +72,16 @@ export function createSendGlow(deps: SendGlowDeps): SendGlow {
     });
     win.setIgnoreMouseEvents(true);
     win.setAlwaysOnTop(true, 'screen-saver');
-    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(GLOW_HTML)}`).catch(() => undefined);
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(GLOW_HTML)}`).then(() => paint(win), () => undefined);
     return win;
   };
 
   const apply = (rects: readonly LineWindowRect[]): void => {
     const bounds = rects.map((rect) => glowBounds(screen.screenToDipRect(null, rect), GLOW_MARGIN));
-    while (windows.length > bounds.length) windows.pop()?.destroy();
+    while (windows.length > bounds.length) {
+      const removed = windows.pop();
+      if (removed) { alertKeys.delete(removed); removed.destroy(); }
+    }
     while (windows.length < bounds.length) windows.push(createGlowWindow());
     bounds.forEach((b, i) => {
       const win = windows[i];
@@ -78,6 +105,8 @@ export function createSendGlow(deps: SendGlowDeps): SendGlow {
     timer = null;
     for (const win of windows) if (!win.isDestroyed()) win.destroy();
     windows = [];
+    alertKeys.clear();
+    alert = false;
   };
 
   return {
@@ -86,6 +115,10 @@ export function createSendGlow(deps: SendGlowDeps): SendGlow {
       const controller = new AbortController();
       active = controller;
       void poll(controller);
+    },
+    setAlert(next) {
+      alert = next;
+      for (const win of windows) paint(win);
     },
     stop: clear,
   };

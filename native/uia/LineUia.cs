@@ -705,6 +705,10 @@ internal static partial class LineUia {
     }
     if (command == "send_enter" && request.ContainsKey("inputTick") && request["inputTick"] != null) {
       inputTick = (uint)RequireLong(request, "inputTick", 0, UInt32.MaxValue);
+      if (request.ContainsKey("inputCursorX") && request.ContainsKey("inputCursorY")) {
+        InputCursor = new ScreenPoint { X = (int)RequireLong(request, "inputCursorX", Int32.MinValue, Int32.MaxValue),
+          Y = (int)RequireLong(request, "inputCursorY", Int32.MinValue, Int32.MaxValue) };
+      }
     }
     if (command == "restore_foreground") prevForeground = RequireLong(request, "prev", 0, Int64.MaxValue);
     if (command == "check_state" || command == "set_text" || command == "send_enter" || command == "check_result"
@@ -977,7 +981,7 @@ internal static partial class LineUia {
     return result;
   }
 
-  [StructLayout(LayoutKind.Sequential)] struct ScreenPoint { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] internal struct ScreenPoint { public int X, Y; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(ScreenPoint point);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
   const uint GaRoot = 2;

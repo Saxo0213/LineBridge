@@ -74,6 +74,11 @@ export const FILL_FAILURE_CASES: SendCase[] = [
   // 0.1.11 背景模式：LINE 不在前景時不等閒置，inputTick 為 null。
   { response: { ok: true, window: 'separate', mode: 'background', inputTick: null },
     expected: { ok: true, window: 'separate', lineVersion: null, gate: null, inputMode: 'background' } },
+  // 0.1.38：基準時的游標位置一起回傳（負座標是左側螢幕）；不是整數就不帶。
+  { response: { ok: true, window: 'main', mode: 'background', inputTick: 500, inputCursorX: -1200, inputCursorY: 300 },
+    expected: { ok: true, window: 'main', lineVersion: null, gate: { inputTick: 500, inputCursorX: -1200, inputCursorY: 300 }, inputMode: 'background' } },
+  { response: { ok: true, window: 'main', mode: 'background', inputTick: 500, inputCursorX: 1.5, inputCursorY: 300 },
+    expected: { ok: true, window: 'main', lineVersion: null, gate: { inputTick: 500 }, inputMode: 'background' } },
   { response: uiaFail('uia_state_draft_present'),
     expected: { ok: false, code: 'send_action_draft_present', cause: 'uia_state_draft_present', lineVersion: MEASURED_VERSION } },
   { response: uiaFail('uia_text_mismatch', { cleared: true }),

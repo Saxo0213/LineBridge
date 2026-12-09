@@ -111,13 +111,14 @@ export const SEND_TO_TARGET_DEFINITION = {
 
 type Failure = { ok: false; code: string; cause?: string } & Record<string, unknown>;
 
-/** 不打擾使用者：填字（貼圖）時的最後輸入 tick；舊版 LineUia 沒有回傳時為 null。 */
-type Gate = { inputTick: number } | null;
+/** 不打擾使用者：填字（貼圖）時的最後輸入 tick 與游標位置；舊版 LineUia 沒有回傳時為 null。 */
+type InputGate = { inputTick: number; inputCursorX?: number; inputCursorY?: number };
+type Gate = InputGate | null;
 
 /** 各元件的介面（和 uia、system 的實作同形；mcp 不 import 它們）。 */
 export interface SendTextPorts {
   fillText(title: string, text: string, signal: AbortSignal): Promise<{ ok: true; gate?: Gate } | Failure>;
-  pressEnter(title: string, text: string, signal: AbortSignal, inputTick?: number):
+  pressEnter(title: string, text: string, signal: AbortSignal, gate?: InputGate):
     Promise<{ ok: true; before: { count: number; last: string | null } } | (Failure & { mayHaveSent: boolean })>;
   checkResult(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
@@ -130,7 +131,7 @@ export interface SendMediaPorts {
   /** 送出那一項之前的檔案檢查（不碰 LINE）：圖片或一般檔案，以及要交給 LineUia 的完整路徑。 */
   inspectFile(path: string): { ok: true; media: 'image' | 'file'; path: string } | Failure;
   pasteImage(title: string, path: string, signal: AbortSignal): Promise<{ ok: true; gate?: Gate } | Failure>;
-  pressImageEnter(title: string, signal: AbortSignal, inputTick?: number): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
+  pressImageEnter(title: string, signal: AbortSignal, gate?: InputGate): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
   sendFile(title: string, path: string, signal: AbortSignal): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
   checkMedia(title: string, media: 'image' | 'file', before: Before, signal: AbortSignal):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
@@ -168,7 +169,7 @@ function failureOf(state: 'failed' | 'unknown', result: Failure): ItemResult {
 export async function sendText(ports: SendTextPorts, title: string, text: string, signal: AbortSignal): Promise<ItemResult> {
   const filled = await ports.fillText(title, text, signal);
   if (!filled.ok) return failureOf('failed', filled);
-  const entered = await ports.pressEnter(title, text, signal, filled.gate?.inputTick);
+  const entered = await ports.pressEnter(title, text, signal, filled.gate ?? undefined);
   if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
   const checked = await ports.checkResult(title, text, entered.before, signal);
   if (!checked.ok) return failureOf('unknown', checked);
@@ -186,7 +187,7 @@ export async function sendMedia(ports: SendMediaPorts, title: string, media: 'im
   if (media === 'image') {
     const pasted = await ports.pasteImage(title, path, signal);
     if (!pasted.ok) return failureOf('failed', pasted);
-    const entered = await ports.pressImageEnter(title, signal, pasted.gate?.inputTick);
+    const entered = await ports.pressImageEnter(title, signal, pasted.gate ?? undefined);
     if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
     before = entered.before;
   } else {
