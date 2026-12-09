@@ -8,6 +8,10 @@ export const SETTINGS_KEYS = Object.freeze({
   sendStopped: 'send_stopped',
   /** 預設權限等級（F5〈權限等級〉）：沒有個別設定的聊天室用這個等級。 */
   defaultPermissionLevel: 'default_permission_level',
+  /** F9 agent 設定（JSON 文字；格式由 agent/agent-config.ts 檢查）。 */
+  agentConfig: 'agent_config',
+  /** F9 媒體裝置 A（錄音）的裝置 id。 */
+  callCaptureDevice: 'call_capture_device',
 });
 
 /** 沒有設定過預設權限時的等級（F5〈權限等級〉）。 */
@@ -50,5 +54,15 @@ export class SettingsRepository {
   setDefaultPermissionLevel(level: PermissionLevel): void {
     if (!isPermissionLevel(level)) throw new Error('permission_invalid_level');
     this.set(SETTINGS_KEYS.defaultPermissionLevel, level);
+  }
+
+  /** F9：存起來的文字（agent 設定 JSON、裝置 id）；沒有時回 null。檢查格式是呼叫端的事。 */
+  getText(key: typeof SETTINGS_KEYS.agentConfig | typeof SETTINGS_KEYS.callCaptureDevice): string | null {
+    return this.get(key);
+  }
+
+  /** F9：寫入文字（IPC 專用）。 */
+  setText(key: typeof SETTINGS_KEYS.agentConfig | typeof SETTINGS_KEYS.callCaptureDevice, value: string): void {
+    this.set(key, value);
   }
 }

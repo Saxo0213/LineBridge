@@ -18,3 +18,7 @@ export type AgentErrorCode = (typeof AGENT_ERROR_CODES)[number];
 export { dequeueEvent, enqueueEvent, MAX_MERGED_MESSAGE_IDS } from './event-queue.js';
 export { eventPrompt } from './event-prompt.js';
 export { checkAcpBotPaths, type AcpBotPathProblem } from './agent-paths.js';
+export { AGENT_EVENT_NAMES, AGENT_TOOL_KINDS, AgentConfigSchema, agentWantsEvent, parseAgentConfigText, type AgentConfig,
+  type AgentToolKind } from './agent-config.js';
+export { AgentRunner, type AgentClient, type AgentPermissionQuestion, type AgentRunnerDeps, type AgentRunnerState,
+  type AgentTurnResult, type AgentTurnStatus } from './agent-runner.js';

@@ -4,6 +4,7 @@
 // - session/prompt：prompt 文字是 "ask" 時先送 session/request_permission，回覆 "allowed:<optionId>" 或 "cancelled"；
 //   其他文字回 "echo:<文字>"，分兩個 agent_message_chunk 送出，再回 stopReason end_turn。
 //   文字是 "hang" 時不回覆（測逾時）。
+//   觸發器的事件 JSON：title 是 "ask"／"hang" 時和上面相同。
 import { createInterface } from 'node:readline';
 
 let nextId = 1000;
@@ -27,8 +28,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (message.method === 'session/prompt') {
     const { sessionId, prompt } = message.params;
     const text = prompt[0].text;
-    if (text === 'hang') return;
-    if (text === 'ask') {
+    let title = null;
+    try { title = JSON.parse(text).title ?? null; } catch { /* 不是事件 JSON */ }
+    if (text === 'hang' || title === 'hang') return;
+    if (text === 'ask' || title === 'ask') {
       const id = nextId++;
       waiting.set(id, (result) => {
         const outcome = result.outcome.outcome === 'selected' ? `allowed:${result.outcome.optionId}` : 'cancelled';
