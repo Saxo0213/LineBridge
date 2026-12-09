@@ -11,8 +11,10 @@ import { DEFAULT_MCP_PORT, MIN_WINDOW_WIDTH, openingBounds, readSettings, writeS
 import { detectLocale, t, type Locale } from '../shared/i18n/index.js';
 import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-sync.js';
 import { ATTACHMENT_SCHEME, type DashboardSyncSnapshot, type UpdateStatus } from '../shared/ipc-contract.js';
-import { AttachmentRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate, openDatabase, PendingSendRepository,
-  PermissionRepository, SendLogRepository, SettingsRepository, ViewerRepository, type DatabaseSync } from './db/index.js';
+import { AgentEventRepository, AttachmentRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate,
+  openDatabase, PendingSendRepository, PermissionRepository, SendLogRepository, SETTINGS_KEYS, SettingsRepository, ViewerRepository,
+  type DatabaseSync } from './db/index.js';
+import { agentWantsEvent, AgentRunner, checkAcpBotPaths, MessageTrigger, parseAgentConfigText, PermissionQuestions } from './agent/index.js';
 import { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, createDashboardIpcHandlers, createDataIpcHandlers,
   createUpdateIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerUpdateIpc,
   registerViewerIpc, resolveAttachmentPath, type DashboardStore } from './ipc/index.js';
@@ -183,6 +185,11 @@ const thumbProbeAbort = new AbortController();
 let stopThumbProbe: (() => void) | null = null;
 /** T3.1 MCP HTTP server；結束時在 DB 關閉前停止。 */
 let mcpServer: McpHttpServer | null = null;
+/** F9 agent 觸發器（DB 開啟後建立）。 */
+let agentRunner: AgentRunner | null = null;
+let messageTrigger: MessageTrigger | null = null;
+/** F9 agent 的工具詢問（儀表板確認／取消）。 */
+const permissionQuestions = new PermissionQuestions();
 
 /**
  * T3.4：寫入 Claude（stdio bridge，用 node 執行）與 Codex（HTTP）的 MCP 設定。
@@ -549,6 +556,9 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
       if (accountVerified && !guard.verified) logger.info('accounts', 'send blocked', { reason: 'sync_not_monitoring' });
       accountVerified = guard.verified;
       accountRecheckUsed = guard.recheckUsed;
+      if (status.state === 'monitoring') {
+        try { messageTrigger?.onMonitoring(); } catch { logger.warn('agent', 'failed', { code: 'agent_message_trigger_failed' }); }
+      }
       if (guard.recheck) {
         // 0.1.26：走同步啟動重讀帳號；換了帳號時 checkAccount 跳「LINE 帳號已變更」視窗。
         logger.info('accounts', 'recheck', { reason: 'mid_or_schema_mismatch' });
@@ -573,7 +583,13 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
     createOfficialSnapshotImporter: createImporter,
     externalMonitorDiagnosticPath: join(paths.logsDir, SYNC_CONFIG.diagnosticFile),
     // T4.1：一輪監控結束而且有資料變動（LINEJS externalMonitorRoundComplete）。
-    onRoundComplete: () => eventBus.emit({ type: 'syncRoundComplete', at: new Date().toISOString() }),
+    onRoundComplete: () => {
+      eventBus.emit({ type: 'syncRoundComplete', at: new Date().toISOString() });
+      // F9：別人傳來的新訊息交給 agent（帳號確認過才觸發，換帳號期間不送舊帳號的事件）。
+      if (accountVerified) {
+        try { messageTrigger?.onRoundComplete(); } catch { logger.warn('agent', 'failed', { code: 'agent_message_trigger_failed' }); }
+      }
+    },
     // T4.3：每一輪 poll 結束（F6「最後一次 poll 的時間」）。
     onPollComplete: () => eventBus.emit({ type: 'syncPolled', seq: nextSyncSeq(), at: new Date().toISOString() }),
     onProgress: (progress) => {
@@ -803,6 +819,40 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
 }
 
 /**
+ * F9 agent 觸發器的組裝：設定存在 settings.agent_config；agent 用 LineBridge MCP（沒有 token，受 F5 權限管控）。
+ * log 只記事件名稱、狀態與代碼，不記聊天室、訊息或 agent 的回覆。
+ */
+function createAgentTrigger(db: DatabaseSync): void {
+  const settingsStore = new SettingsRepository(db);
+  const events = new AgentEventRepository(db);
+  const meta = new MetaRepository(db);
+  const permissionStore = createPermissionStore(db);
+  const getConfig = (): ReturnType<typeof parseAgentConfigText> => parseAgentConfigText(settingsStore.getText(SETTINGS_KEYS.agentConfig));
+  const runner = new AgentRunner({
+    getConfig,
+    mcpEndpoint: () => {
+      const port = mcpServer?.status().port ?? null;
+      return port === null ? null : `http://127.0.0.1:${port}/mcp`;
+    },
+    checkPaths: checkAcpBotPaths,
+    askUser: (question, signal) => permissionQuestions.ask(question, signal),
+    onTurn: (result) => logger.info('agent', 'turn', { event: result.event, status: result.status, stopReason: result.stopReason, code: result.code }),
+    onError: () => logger.warn('agent', 'failed', { code: 'agent_runner_failed' }),
+  });
+  agentRunner = runner;
+  messageTrigger = new MessageTrigger({
+    wanted: () => agentWantsEvent(getConfig(), 'message_received'),
+    maxRowid: () => events.maxMessageRowid(),
+    listAfter: (after, limit) => {
+      const ownMid = meta.getSelectedExternalSource()?.ownMid ?? null;
+      return ownMid ? events.listIncomingAfter(after, ownMid, limit) : null;
+    },
+    isHidden: (chatType, chatId) => !isVisible(permissionStore.getLevel(chatType, chatId)),
+    enqueue: (event) => runner.enqueue(event),
+  });
+}
+
+/**
  * T3.1：組裝 MCP（F4〈Transport〉〈系統元件〉）。傳輸只綁 127.0.0.1；dispatcher、速率限制、工具清單在這裡建立後傳入。
  * 權限判斷在 T3.2 接上。T3.3 加入 5 個讀取工具：查詢走 db 的 MessageQueryRepository；讀取工具不認識權限，
  * 這裡用 permissions 的 isVisible 與權限判斷同一個 store 的等級組出結果過濾的判斷式（hidden → false）再傳入。
@@ -908,7 +958,10 @@ async function startMcpServer(): Promise<void> {
     const quitStartedAt = Date.now();
     logger.info('app', 'quitting');
     // T3.1：先停止 MCP（不再收新的 request、中止進行中的 request），DB 關閉前等它結束。
-    const mcpStopped = (mcpServer?.shutdown() ?? Promise.resolve()).catch(() => undefined);
+    // F9：agent 先停（中止這一輪、結束程序），工具詢問全部取消。
+    permissionQuestions.cancelAll();
+    const agentStopped = (agentRunner?.halt() ?? Promise.resolve()).catch(() => undefined);
+    const mcpStopped = agentStopped.then(() => mcpServer?.shutdown()).catch(() => undefined);
     // M2 里程碑審查：中止啟動中的工作（建立 importer、讀取帳號）並等它結束，再停止已建立的匯入或監控。
     syncStartAbort.abort();
     const syncStartStopped = Promise.all([syncStarting ?? Promise.resolve(), syncSupervisor?.shutdown() ?? Promise.resolve()])
@@ -935,6 +988,7 @@ async function startMcpServer(): Promise<void> {
   void app.whenReady().then(() => {
     logger.info('app', 'started', { version: app.getVersion() });
     database = openAppDatabase();
+    if (database) createAgentTrigger(database);
     // F8 檢視器（唯讀）：視窗載入前註冊。DB 開啟失敗時回空結果；附件的圖片、開啟、在資料夾中顯示都回「無法取得」。
     const attachmentFiles = database ? { attachments: new AttachmentRepository(database), attachmentsRoot: paths.attachmentsDir } : null;
     protocol.handle(ATTACHMENT_SCHEME, attachmentFiles
