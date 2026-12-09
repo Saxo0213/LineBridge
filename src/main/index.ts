@@ -423,19 +423,21 @@ function trayMenu(locale: Locale): Electron.Menu {
 /**
  * M12 啟動時決定帳號資料夾：
  * 1. 讀 accounts.json；不存在時用 a1；格式不對時也用 a1（不覆寫原檔，下一次帳號綁定時才寫入新的對照表）。
- * 2. 資料目錄最上層還有 0.1.21 以前的資料庫或附件：搬進目前的帳號資料夾（只搬不刪，目的地已有就不搬）。
- * 3. 舊資料庫搬不動（目的地也沒有資料庫）：不開資料庫（blocked），避免在帳號資料夾建立空的資料庫、和舊資料分家。
+ * 2. 資料目錄最上層還有 0.1.21 以前的資料庫或附件：一律搬進 a1（只搬不刪，目的地已有就不搬）。
+ *    舊資料屬於升級前的帳號，也就是 a1；不搬進目前的資料夾（目前可能是剛建立、屬於另一個帳號的資料夾）。
+ * 3. 目前是 a1、舊資料庫搬不動（a1 也沒有資料庫）：不開資料庫（blocked），避免在 a1 建立空的資料庫、和舊資料分家。
  */
 function prepareAccountFolder(base: AppPaths): { registry: AccountRegistry; blocked: boolean } {
   const read = readRegistry(base.accountsFile);
   if (!read.ok) logger.warn('accounts', 'registry unreadable', { code: read.code });
   const existing = read.ok ? read.registry : null;
   const registry: AccountRegistry = existing ?? { active: DEFAULT_ACCOUNT_FOLDER, accounts: {} };
-  const accountDir = join(base.accountsDir, registry.active);
-  const moved = moveLegacyData(base.dataDir, accountDir, LEGACY_DATA_ITEMS);
-  if (moved.moved.length > 0) logger.info('accounts', 'legacy moved', { folder: registry.active, items: moved.moved.join(',') });
+  const legacyDir = join(base.accountsDir, DEFAULT_ACCOUNT_FOLDER);
+  const moved = moveLegacyData(base.dataDir, legacyDir, LEGACY_DATA_ITEMS);
+  if (moved.moved.length > 0) logger.info('accounts', 'legacy moved', { folder: DEFAULT_ACCOUNT_FOLDER, items: moved.moved.join(',') });
   for (const failure of moved.failed) logger.warn('accounts', 'legacy move failed', { item: failure.item, code: failure.code });
-  const blocked = existsSync(join(base.dataDir, 'linebridge.db')) && !existsSync(join(accountDir, 'linebridge.db'));
+  const blocked = registry.active === DEFAULT_ACCOUNT_FOLDER && existsSync(join(base.dataDir, 'linebridge.db'))
+    && !existsSync(join(legacyDir, 'linebridge.db'));
   if (read.ok && existing === null && !blocked) {
     try {
       writeRegistry(base.accountsFile, registry);
@@ -571,14 +573,25 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
   attachments.startOfficialCacheSweep();
   let lastStage: string | null = null;
   let lastProgressEvent: { stage: string; at: number } | null = null;
+  // 〔補強〕0.1.34：狀態相同時 onStatus 不通知，重試會完全沒有 log；每次嘗試記一筆（只記次數），診斷「一直停在重試中」用。
+  let startAttempts = 0;
+  let resumeAttempts = 0;
   // T2.5：supervisor 和 runtime 互相需要對方，用 closure 取得已建立的 runtime。
   const supervisor = new SyncSupervisor({
     retryInitialMs: SYNC_CONFIG.retryInitialMs,
     retryMaxMs: SYNC_CONFIG.retryMaxMs,
     classification: SYNC_CONFIG.classification,
-    start: (signal) => startOfficialLineSync({ runtime: runtime(), store: meta, beginImport: beginExternalImport,
-      identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs, checkAccount: (mid) => checkOfficialAccount(mid, meta), signal }),
-    resume: () => runtime().resumeExternalMonitor(meta.getSelectedExternalSource(), 'auto_retry'),
+    start: (signal) => {
+      startAttempts += 1;
+      if (startAttempts > 1) logger.info('sync', 'retry', { kind: 'start', attempt: startAttempts });
+      return startOfficialLineSync({ runtime: runtime(), store: meta, beginImport: beginExternalImport,
+        identityTimeoutMs: SYNC_CONFIG.identityTimeoutMs, checkAccount: (mid) => checkOfficialAccount(mid, meta), signal });
+    },
+    resume: () => {
+      resumeAttempts += 1;
+      logger.info('sync', 'retry', { kind: 'resume', attempt: resumeAttempts });
+      return runtime().resumeExternalMonitor(meta.getSelectedExternalSource(), 'auto_retry');
+    },
     busy: () => runtime().state.closing || runtime().state.externalImportOwner !== null,
     // syncStatus：寫 log（只記狀態與代碼），並發到 event bus（T4.1）。
     onStatus: (status) => {
@@ -1170,7 +1183,9 @@ async function startMcpServer(): Promise<void> {
       database?.close();
       database = null;
       logger.info('app', 'quit ready', { elapsedMs: Date.now() - quitStartedAt });
-      app.quit();
+      // 〔補強〕0.1.34：清理很快結束時（例如換帳號後同步和 MCP 已停），這裡仍在 will-quit 的同一輪；
+      // Electron 這時還沒清掉「結束中」的旗標，app.quit() 會被忽略，程式留在系統匣。延到下一輪再結束。
+      setImmediate(() => app.quit());
     });
   });
 

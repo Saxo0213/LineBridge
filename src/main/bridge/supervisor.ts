@@ -178,7 +178,7 @@ export class SyncSupervisor {
     if (result.ok || this.closing) return result;
     const decision = classifyStartFailure(result, this.deps.classification);
     const code = startFailureCode(result);
-    if (decision.retry) this.arm(() => { void this.run(); }, decision.state, code);
+    if (decision.retry) this.arm(() => { void this.run(); }, decision.state, code, true);
     else this.publish({ state: decision.state, code, retryInMs: null });
     return result;
   }
@@ -191,14 +191,22 @@ export class SyncSupervisor {
     await this.inFlight?.catch(() => undefined);
   }
 
-  private arm(action: () => void, state: SyncState, code: string | null): void {
+  /**
+   * 排一次重試。rearmWhenBusy：〔補強〕重新啟動（LineBridge 新增的重試）計時到時剛好忙碌，就再排一次，
+   * 不然同步會一直停在「重試中」卻不再嘗試。監控的 resume 照 LINEJS：忙碌時略過，由進行中的工作決定後續。
+   */
+  private arm(action: () => void, state: SyncState, code: string | null, rearmWhenBusy = false): void {
     this.clearTimer();
     const delay = this.delayMs;
     this.delayMs = nextRetryDelay(delay, this.deps.retryMaxMs);
     this.publish({ state, code, retryInMs: delay });
     this.timer = setTimeout(() => {
       this.timer = null;
-      if (this.closing || this.deps.busy()) return;
+      if (this.closing) return;
+      if (this.deps.busy()) {
+        if (rearmWhenBusy) this.arm(action, state, code, true);
+        return;
+      }
       action();
     }, delay);
     this.timer.unref();
