@@ -111,7 +111,7 @@ internal static partial class LineUia {
     "uia_send_window_invalid",      // send_enter：讀不到該視窗的頂層 hwnd，或 hwnd 不屬於 LINE 程序，不送鍵
     "uia_send_target_changed",      // send_enter：等焦點後重新定位，已經不是同一個視窗或同一個輸入框，不送鍵
     "uia_send_post_failed",         // send_enter：PostMessage WM_KEYDOWN 失敗（沒有送出按鍵）
-    "uia_user_active",              // set_text、paste_image：等待上限內使用者一直在操作（鍵盤或滑鼠），沒有碰 LINE
+    "uia_user_active",              // set_text、paste_image、open_chat、find_chat（切篩選）：等待上限內使用者一直在操作（鍵盤或滑鼠），沒有碰 LINE
     "uia_user_input",               // set_text、send_enter、paste_image：動作途中偵測到使用者輸入，中止；已清掉這次填的字（回應帶 cleared），沒有送鍵
     "uia_alert_preexisting",        // paste_image、send_file：動作前已經有 LINE 提示視窗（AlertWindow）開著，不動它、不送
     "uia_alert_close_failed",       // paste_image：貼上後跳出的提示視窗關不掉（WindowPattern.Close 後仍在）；沒有送出，視窗留著要使用者處理
@@ -771,6 +771,7 @@ internal static partial class LineUia {
       if (command == "paste_image" || (command == "set_text" && IsLineWindow(GetForegroundWindow(), line))) {
         idleBaseline = WaitIdle(idleMs, idleWaitMs);
       }
+      if (command == "open_chat" || (command == "find_chat" && !currentFilter)) WaitIdle(GuardIdleMs, GuardIdleWaitMs);
       if (command == "set_text" || command == "paste_image") foreground = GetForegroundWindow();
       Scene scene = Observe(line, profile);
       List<object> checkpoints = CheckStructure(profile, scene);

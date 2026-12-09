@@ -557,6 +557,11 @@ internal static partial class LineUia {
   // SendInput（Ctrl+V）會。tick 是 32 位元會繞回，一律 unchecked 相減。
   const int DefaultIdleMs = 1500;
   const int DefaultIdleWaitMs = 10000;
+  // 0.1.35：open_chat 會切換 LINE 主視窗顯示的聊天室；find_chat 切「全部」篩選會把 LINE 拉到前景。
+  // 使用者正在打字（注音組字中停下來選字也算）時這兩步會取消組字，所以動手前一律等使用者閒置 GuardIdleMs。
+  // 別的程式的組字狀態讀不到，只能用較長的閒置時間降低機率。等不到回 uia_user_active。
+  const int GuardIdleMs = 5000;
+  const int GuardIdleWaitMs = 20000;
   const int MaxIdleWaitMs = 60000;
   const int IdlePollMs = 100;
 
