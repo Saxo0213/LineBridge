@@ -4,7 +4,7 @@
 export { createUiaClient, parseUiaResponseLine, UIA_CLIENT_ERROR_CODES } from './uia-client.js';
 export type { UiaClient, UiaClientConfig, UiaClientErrorCode, UiaResponse } from './uia-client.js';
 // 定位層
-export { CHAT_WINDOW_ERROR_CODES, createChatWindowFinder, decideCandidates, parseCandidates, publicCandidates } from './locate/chat-window.js';
+export { CHAT_WINDOW_ERROR_CODES, createChatWindowFinder, currentFilterEligible, decideCandidates, parseCandidates, publicCandidates } from './locate/chat-window.js';
 export type { CandidateDecision, ChatWindowCandidate, ChatWindowConfig, ChatWindowErrorCode, ChatWindowFinder,
   ChatWindowResult, ParsedCandidate } from './locate/chat-window.js';
 export { collectPlainTexts, decideByContent, expectedMessageNames, formatDateLabel, formatTimeLabel, parsePreview, previewExpectation,

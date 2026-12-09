@@ -120,15 +120,21 @@ internal static partial class LineUia {
     // 0.1.15：點右下角，不點正中央。輸入框已有多行文字時（send_enter），點中央會把游標放到文字中間，
     // 0.1.15 對聊實測 Enter 後輸入框剩下前半段加一個換行、沒有送出。點在最後一行右側之後，Qt 把游標放在文字結尾；
     // 離右邊 BackgroundClickInsetX 避開捲軸。點完再送 End，確保游標在行尾。
-    var p = new POINT { X = (int)(r.Right - BackgroundClickInsetX), Y = (int)(r.Bottom - BackgroundClickInsetY) };
+    if (!PostClickAt(window, r.Right - BackgroundClickInsetX, r.Bottom - BackgroundClickInsetY)) return false;
+    PostMessageW(window, WmKeyDown, (IntPtr)VkEnd, (IntPtr)EndDownLParam);
+    PostMessageW(window, WmKeyUp, (IntPtr)VkEnd, unchecked((IntPtr)EndUpLParam));
+    Thread.Sleep(BackgroundSettleMs);
+    return true;
+  }
+
+  // 螢幕座標 (x, y) 轉成 window 的 client 座標，PostMessage 左鍵按下、放開（不碰焦點和前景）。座標落在 client 外 → false。
+  static bool PostClickAt(IntPtr window, double x, double y) {
+    var p = new POINT { X = (int)x, Y = (int)y };
     if (!ScreenToClient(window, ref p) || p.X < 0 || p.Y < 0 || p.X > 0x7FFF || p.Y > 0x7FFF) return false;
     IntPtr lParam = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
     if (!PostMessageW(window, WmLButtonDown, (IntPtr)MkLButton, lParam)) return false;
     Thread.Sleep(BackgroundClickMs);
     PostMessageW(window, WmLButtonUp, IntPtr.Zero, lParam);
-    Thread.Sleep(BackgroundSettleMs);
-    PostMessageW(window, WmKeyDown, (IntPtr)VkEnd, (IntPtr)EndDownLParam);
-    PostMessageW(window, WmKeyUp, (IntPtr)VkEnd, unchecked((IntPtr)EndUpLParam));
     Thread.Sleep(BackgroundSettleMs);
     return true;
   }

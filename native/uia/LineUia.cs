@@ -734,10 +734,16 @@ internal static partial class LineUia {
       settleMs = OptionalInt(request, "settleMs", 500, 10000, 1500);
     }
     string chatType = null;
+    // 0.1.21：currentFilter=true 時不切「全部」篩選（切篩選要 SetFocus，會把 LINE 拉到前景）。呼叫者只在 DB 沒有同名聊天室時才這樣用。
+    bool currentFilter = false;
     if (command == "find_chat" || command == "open_chat") {
       title = RequireString(request, "title", MaxNameChars);
       pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
       chatType = OptionalText(request, "chatType");
+      if (request.ContainsKey("currentFilter")) {
+        if (!(request["currentFilter"] is bool)) throw new UiaFailure("uia_argument_invalid").With("argument", "currentFilter");
+        currentFilter = (bool)request["currentFilter"];
+      }
     }
     if (command == "read_messages") {
       title = RequireString(request, "title", MaxNameChars);
@@ -776,9 +782,13 @@ internal static partial class LineUia {
         return r;
       }
       // find_chat、open_chat 都先把篩選切回「全部」，兩次列舉的清單才一致，也不會漏掉同名候選。
-      if (command == "find_chat") return FindChat(profile, EnsureAllFilter(profile, scene, line, pollMs), title, chatKind, line.Version);
+      // 0.1.21：currentFilter 時沿用目前的篩選（不碰焦點）。
+      if (command == "find_chat") {
+        return FindChat(profile, currentFilter ? scene : EnsureAllFilter(profile, scene, line, pollMs), title, chatKind, line.Version);
+      }
       if (command == "open_chat") {
-        return OpenChat(profile, EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, chatKind, timeoutMs, pollMs);
+        return OpenChat(profile, currentFilter ? scene : EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, chatKind,
+          timeoutMs, pollMs);
       }
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);

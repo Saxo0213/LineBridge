@@ -269,12 +269,23 @@ internal static partial class LineUia {
     if (preexisting >= 0) throw new UiaFailure("uia_open_title_preexisting").With("window", before[preexisting].Window);
     // Invoke 前最後再讀一次 Name 並完整核對：同一列可能已經換成別的聊天室。
     RequireOpenableCandidate(LiveName(item), title, itemName, profile, kind, items.Count);
-    try {
-      ((InvokePattern)pattern).Invoke();
-    } catch (ElementNotAvailableException) {
-      throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
-    } catch (Exception) {
-      throw new UiaFailure("uia_invoke_failed");
+    // 0.1.21：那一列整列在清單可見範圍內、主視窗沒有最小化時，改用背景左鍵點那一列（PostMessage 到主視窗 hwnd），
+    // 不碰焦點和前景（開發電腦實測 2026-12-09：前景不變、聊天室開在主視窗）。UIA Invoke 會把 LINE 拉到前景。
+    // 點完的核對和 Invoke 相同（下面的標題輪詢）。清單在開啟別的聊天室後會短暫重排，所以點之前用當下的矩形再確認一次。
+    string openMode;
+    IntPtr mainWindow;
+    try { mainWindow = MainWindowHandle(scene, line); } catch (UiaFailure) { mainWindow = IntPtr.Zero; }
+    if (BackgroundClickRow(item, mainWindow)) {
+      openMode = "background";
+    } else {
+      openMode = "invoke";
+      try {
+        ((InvokePattern)pattern).Invoke();
+      } catch (ElementNotAvailableException) {
+        throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
+      } catch (Exception) {
+        throw new UiaFailure("uia_invoke_failed");
+      }
     }
     Stopwatch watch = Stopwatch.StartNew();
     while (true) {
@@ -295,13 +306,31 @@ internal static partial class LineUia {
           r["window"] = opened[chosen].Window;
           r["titleMatch"] = matches[chosen];
           r["chatKind"] = opened[chosen].Kind;
+          r["openMode"] = openMode;
           return r;
         }
       } catch (ElementNotAvailableException) {
         // 畫面正在切換，下一輪再讀。
       }
-      if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_open_title_mismatch");
+      if (watch.ElapsedMilliseconds >= timeoutMs) throw new UiaFailure("uia_open_title_mismatch").With("openMode", openMode);
     }
+  }
+
+  // 0.1.21：背景點清單的一列。主視窗最小化、讀不到矩形、那一列不是整列落在父清單（LcListView）的可見範圍內 → false（呼叫者改用 Invoke）。
+  static bool BackgroundClickRow(Node item, IntPtr window) {
+    if (window == IntPtr.Zero || IsIconic(window)) return false;
+    System.Windows.Rect row, view;
+    try {
+      row = item.Element.Current.BoundingRectangle;
+      AutomationElement parent = TreeWalker.RawViewWalker.GetParent(item.Element);
+      if (parent == null) return false;
+      view = parent.Current.BoundingRectangle;
+    } catch (ElementNotAvailableException) {
+      return false;
+    }
+    if (row.IsEmpty || view.IsEmpty || row.Height < 8 || row.Width < 8) return false;
+    if (row.Top < view.Top || row.Bottom > view.Bottom || row.Left < view.Left || row.Right > view.Right) return false;
+    return PostClickAt(window, row.X + row.Width / 2, row.Y + row.Height / 2);
   }
 
   // 候選核對：Name 還是 title 的候選，而且聊天室名稱確定等於 title。名稱邊界不確定（chatName 為 null，例如「N人」欄前面

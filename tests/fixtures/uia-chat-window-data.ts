@@ -96,6 +96,12 @@ export const WINDOW_EXPECTATION: ChatContentExpectation = {
   others: [OTHER_CHAT],
   recent: [{ own: false, senderName: WINDOW_NAME, text: 'fake hello', occurredAt: localIso(7, 26) }],
 };
+/** 0.1.21：只有「有預期值、DB 沒有其他同名聊天室」才先用目前篩選找（不切篩選、不拉前景）。 */
+export const CURRENT_FILTER_ELIGIBLE_CASES: Array<{ name: string; expectation: ChatContentExpectation | undefined; expected: boolean }> = [
+  { name: 'no same-name chat in DB', expectation: { ...WINDOW_EXPECTATION, others: [] }, expected: true },
+  { name: 'same-name chat in DB', expectation: WINDOW_EXPECTATION, expected: false },
+  { name: 'no expectation', expectation: undefined, expected: false },
+];
 const messages = (names: string[]): UiaResponse => ({ ok: true, version: MEASURED_VERSION, window: 'main', itemCount: names.length, names });
 /** 假的 LineUia open_chat：該列目前的 Name 和傳入的 itemName 不同時，照 LineUia 回 uia_candidate_changed。 */
 const openRow = (current: Record<number, string>) => (params: Record<string, unknown>): UiaResponse =>

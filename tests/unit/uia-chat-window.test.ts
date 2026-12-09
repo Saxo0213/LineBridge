@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createChatWindowFinder,
   createUiaClient,
+  currentFilterEligible,
   decideCandidates,
   parseCandidates,
   parseUiaResponseLine,
@@ -28,6 +29,7 @@ import {
   CONTENT_SWAPPED_CASE,
   CONTENT_UNVERIFIABLE_CASE,
   CONTENT_VERIFY_FAILED_CASES,
+  CURRENT_FILTER_ELIGIBLE_CASES,
   DECIDE_OPEN_CANDIDATE_CASE,
   DECIDE_REJECT_CANDIDATE_CASES,
   FINDER_AMBIGUOUS_EXPECTED,
@@ -71,6 +73,12 @@ function tableClient(table: WindowTable): UiaClient {
 const signal = new AbortController().signal;
 const find = (table: WindowTable) => createChatWindowFinder(tableClient(table), FINDER_CONFIG).find(WINDOW_NAME, signal);
 const findWithContent = (c: ContentFinderCase) => createChatWindowFinder(tableClient(c.table), FINDER_CONFIG).find(WINDOW_NAME, signal, c.expectation);
+
+describe('currentFilterEligible (0.1.21)', () => {
+  it.each(CURRENT_FILTER_ELIGIBLE_CASES)('$name', ({ expectation, expected }) => {
+    expect(currentFilterEligible(expectation)).toEqual(expected);
+  });
+});
 
 describe('parseUiaResponseLine', () => {
   it('accepts ok:true and ok:false with a uia_ code from the first non-empty line', () => {

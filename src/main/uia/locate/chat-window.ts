@@ -175,6 +175,11 @@ function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse
   return { index: decision.index, itemName: chosen.itemName };
 }
 
+/** 0.1.21：可以不切篩選的條件：有指定聊天室（預期值），而且 DB 沒有其他同名聊天室。 */
+export function currentFilterEligible(expectation: ChatContentExpectation | undefined): boolean {
+  return expectation !== undefined && expectation.others.length === 0;
+}
+
 export function createChatWindowFinder(client: UiaClient, config: ChatWindowConfig): ChatWindowFinder {
   return {
     async find(title, signal, expectation) {
@@ -194,7 +199,15 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
             contentVerified: expectation.others.length > 0, lineVersion: versionOf(read) ?? null };
         }
       }
-      const found = await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
+      // 0.1.21 不切前景（開發電腦實測 2026-12-09）：切「全部」篩選要 SetFocus，會把 LINE 拉到前景。DB 沒有其他同名聊天室時，
+      // 先用目前的篩選找（currentFilter）；清單剛好一個候選才用，open_chat 也沿用目前篩選，那一列在可見範圍內就背景點擊開啟。
+      // 找不到或不只一個候選（篩選藏了目標、清單有同名），改走原本切「全部」的流程。DB 有同名時一律走原本流程（同名要完整候選）。
+      const quick = currentFilterEligible(expectation)
+        ? await client.request('find_chat', { title, pollMs: config.pollMs, currentFilter: true, ...kind }, signal) : null;
+      const quickCandidates = quick?.ok ? parseCandidates(quick.candidates) : null;
+      const currentFilter = quick !== null && quickCandidates !== null && quickCandidates.length === 1;
+      const found = currentFilter && quick ? quick : await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
+      const filterOption = currentFilter ? { currentFilter: true } : {};
       if (!found.ok) return failed(found.code === 'uia_chat_not_found' ? 'chat_window_not_found' : 'chat_window_find_failed', found);
       const candidates = parseCandidates(found.candidates);
       if (!candidates) return failed('chat_window_bad_response', found);
@@ -203,7 +216,7 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       const contentVerified = expectation !== undefined && !(candidates.length === 1 && expectation.others.length === 0);
 
       const opened = await client.request('open_chat', { title, index: chosen.index, ...(chosen.itemName !== undefined ? { itemName: chosen.itemName } : {}),
-        timeoutMs: config.openTimeoutMs, pollMs: config.pollMs, ...kind }, signal);
+        timeoutMs: config.openTimeoutMs, pollMs: config.pollMs, ...filterOption, ...kind }, signal);
       const lineVersion = versionOf(opened) ?? versionOf(found) ?? null;
       let result: ChatWindowResult;
       if (!opened.ok) {
