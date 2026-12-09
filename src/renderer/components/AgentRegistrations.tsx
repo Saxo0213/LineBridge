@@ -5,7 +5,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AgentRegisterPreview, AgentRegisterResult, AgentRegistrationList, AgentRegistrationView } from '../../shared/ipc-contract.js';
 import { rendererLocale, useText } from '../../shared/i18n/useText.js';
 import { agentClient, DashboardIpcError } from '../api.js';
+import { useDashboardEvents } from '../hooks/useDashboardEvents.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
+import { chatListRefreshKey } from './dashboard-model.js';
 
 export function AgentRegistrations() {
   const text = useText();
@@ -27,7 +29,9 @@ export function AgentRegistrations() {
   const load = useCallback(() => {
     client.listRegistrations().then(setList, (err: unknown) => setError(failText(err)));
   }, [client, failText]);
-  useEffect(load, [load]);
+  // 帳號確認發生在同步進入監看時：同步狀態改變就重新讀取，不必切換頁面。
+  const syncRefreshKey = chatListRefreshKey(useDashboardEvents().sync);
+  useEffect(load, [load, syncRefreshKey]);
 
   const run = (task: () => Promise<void>): void => {
     if (busy) return;
