@@ -545,6 +545,12 @@ internal static partial class LineUia {
       }
       placed = true;
       AutomationElement input = t.Input.Element;
+      // 0.1.47：前景不是 LINE 時，UIA SetFocus 為了越過前景鎖會自己送一次 Alt，更新最後輸入 tick，下面的比對就誤判成使用者輸入
+      // （測試電腦 0.1.46：前景是記事本／Explorer 時幾乎每次 uia_user_input）。先比一次輸入，再用 AttachThreadInput 把聊天室視窗切到前景（不產生輸入）。
+      if (GetForegroundWindow() != window) {
+        if (LastInputTick() != idleBaseline) throw new UiaFailure("uia_user_input").With("cleared", true);
+        AttachedSetForeground(window);
+      }
       if (!input.Current.HasKeyboardFocus) {
         try { input.SetFocus(); } catch (InvalidOperationException) { throw new UiaFailure("uia_paste_focus_failed"); }
         Stopwatch focusWatch = Stopwatch.StartNew();
@@ -726,21 +732,20 @@ internal static partial class LineUia {
     throw new UiaFailure("uia_user_input").With("cleared", cleared).With("foreground", returned);
   }
 
-  // 前景不是 window 時把它還給 window：先 SetForegroundWindow；被前景鎖擋下時改用 UIA SetFocus；
-  // 再不行就把這個執行緒的輸入暫時接到目前前景視窗的執行緒（AttachThreadInput）後再 SetForegroundWindow（不產生輸入）。
-  // 回傳 unchanged／set_foreground／uia_focus／attach_input／failed。
+  // 前景不是 window 時把它還給 window，依序試：SetForegroundWindow；把這個執行緒的輸入暫時接到目前前景視窗的執行緒
+  // （AttachThreadInput）後再 SetForegroundWindow（不產生輸入）；UIA SetFocus（越過前景鎖時會自己送一次 Alt）。
+  // 回傳 unchanged／set_foreground／attach_input／uia_focus／failed。
   // 前景切換是非同步的：呼叫後最多等 ForegroundSettleMs 再判斷（0.1.9 實測：前景已回到 LineBridge 視窗，但立刻讀到的還是 LINE，log 記成 restored=false）。
-  // 0.1.46：送圖片後 SetForegroundWindow 和 UIA SetFocus 都沒有把前景還回去（測試電腦 0.1.44／0.1.45，decision=restore、restored=false）。
   static string ReturnForeground(IntPtr window) {
     if (window == IntPtr.Zero || !IsWindow(window) || GetForegroundWindow() == window) return "unchanged";
     if (SetForegroundWindow(window) && ForegroundBecomes(window)) return "set_foreground";
+    if (AttachedSetForeground(window)) return "attach_input";
     try {
       AutomationElement.FromHandle(window).SetFocus();
     } catch (Exception) {
-      // 沒有焦點可設（例如頂層元素不接受焦點）：改用下一種方式。
+      // 沒有焦點可設（例如頂層元素不接受焦點）。
     }
-    if (ForegroundBecomes(window)) return "uia_focus";
-    return AttachedSetForeground(window) ? "attach_input" : "failed";
+    return ForegroundBecomes(window) ? "uia_focus" : "failed";
   }
 
   static bool AttachedSetForeground(IntPtr window) {
