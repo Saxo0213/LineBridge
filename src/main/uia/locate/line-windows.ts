@@ -2,6 +2,8 @@
 import type { UiaClient, UiaResponse } from '../uia-client.js';
 
 export interface LineWindowRect {
+  /** 視窗 hwnd（光暈排在它正上方，用 BrowserWindow.moveAbove）。 */
+  hwnd: number;
   x: number;
   y: number;
   width: number;
@@ -16,10 +18,10 @@ export function parseLineWindows(response: UiaResponse): LineWindowRect[] | null
   const rects: LineWindowRect[] = [];
   for (const value of response.windows as unknown[]) {
     if (!value || typeof value !== 'object') return null;
-    const { x, y, width, height } = value as Record<string, unknown>;
-    if (![x, y, width, height].every((n) => typeof n === 'number' && Number.isInteger(n))) return null;
-    if ((width as number) <= 0 || (height as number) <= 0) return null;
-    rects.push({ x: x as number, y: y as number, width: width as number, height: height as number });
+    const { hwnd, x, y, width, height } = value as Record<string, unknown>;
+    if (![hwnd, x, y, width, height].every((n) => typeof n === 'number' && Number.isInteger(n))) return null;
+    if ((hwnd as number) <= 0 || (width as number) <= 0 || (height as number) <= 0) return null;
+    rects.push({ hwnd: hwnd as number, x: x as number, y: y as number, width: width as number, height: height as number });
   }
   return rects;
 }

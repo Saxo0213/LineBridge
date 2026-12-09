@@ -972,6 +972,7 @@ internal static partial class LineUia {
       if (r.Right - r.Left < MinLineWindowSide || r.Bottom - r.Top < MinLineWindowSide) return true;
       if (!PartlyOnTop(window, r)) return true;
       var w = new Dictionary<string, object>();
+      w["hwnd"] = window.ToInt64();
       w["x"] = r.Left; w["y"] = r.Top; w["width"] = r.Right - r.Left; w["height"] = r.Bottom - r.Top;
       windows.Add(w);
       return true;

@@ -31,8 +31,9 @@ export interface SendGlowDeps {
 }
 
 /** 送出的關鍵時段（填字到 Enter、貼圖、選檔）改成紅色，提醒使用者這時別碰 LINE。 */
-const ALERT_CSS = `.glow{border-color:rgba(235,40,40,.98);box-shadow:0 0 14px 5px rgba(235,40,40,.8),inset 0 0 10px 2px rgba(235,40,40,.5);
-animation-duration:.6s}`;
+// insertCSS 插入的樣式排在頁面樣式之前（0.1.38 測試電腦實測一直是橘色），所以每一項都要 !important。
+const ALERT_CSS = `.glow{border-color:rgba(235,40,40,.98)!important;
+box-shadow:0 0 14px 5px rgba(235,40,40,.8),inset 0 0 10px 2px rgba(235,40,40,.5)!important;animation-duration:.6s!important}`;
 
 export interface SendGlow {
   start(): void;
@@ -67,11 +68,10 @@ export function createSendGlow(deps: SendGlowDeps): SendGlow {
   const createGlowWindow = (): BrowserWindow => {
     const win = new BrowserWindow({
       show: false, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
-      focusable: false, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, fullscreenable: false,
+      focusable: false, skipTaskbar: true, hasShadow: false, fullscreenable: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
     });
     win.setIgnoreMouseEvents(true);
-    win.setAlwaysOnTop(true, 'screen-saver');
     void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(GLOW_HTML)}`).then(() => paint(win), () => undefined);
     return win;
   };
@@ -85,9 +85,12 @@ export function createSendGlow(deps: SendGlowDeps): SendGlow {
     while (windows.length < bounds.length) windows.push(createGlowWindow());
     bounds.forEach((b, i) => {
       const win = windows[i];
-      if (!win || win.isDestroyed()) return;
+      const rect = rects[i];
+      if (!win || win.isDestroyed() || !rect) return;
       win.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
       if (!win.isVisible()) win.showInactive();
+      // 0.1.39：不設最上層，排在 LINE 視窗正上方：蓋住 LINE 的視窗也會蓋住光暈（0.1.38 測試電腦：光暈畫在別的視窗上面）。
+      try { win.moveAbove(`window:${rect.hwnd}:0`); } catch { /* LINE 視窗剛好關掉：下一輪再排 */ }
     });
   };
 

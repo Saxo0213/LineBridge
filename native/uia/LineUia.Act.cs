@@ -33,6 +33,11 @@ internal static partial class LineUia {
         TypeBackground(window, text);
         if (WaitValue(t, text, timeoutMs, pollMs)) break;
         bool cleared = ClearOwnTextBackground(t, window, text);
+        // 0.1.39：LINE 在前景、填字途中使用者打了字（0.1.38 測試電腦 A3）：回 uia_user_input，不重打。
+        // 輸入框混著使用者的字時不會清（分不出哪些是自己的），cleared=false，字留給使用者處理；Value 不等於 text，不會送出。
+        if (idleBaseline.HasValue && CountsAsUserInput(LastInputTick() != idleBaseline.Value, InputCursor, CursorNow())) {
+          throw new UiaFailure("uia_user_input").With("cleared", cleared).With("mode", mode);
+        }
         if (!cleared || attempt >= BackgroundRetries || !BackgroundClick(t, window)) {
           throw new UiaFailure("uia_text_mismatch").With("cleared", cleared).With("mode", mode).With("attempts", attempt + 1);
         }
@@ -608,11 +613,21 @@ internal static partial class LineUia {
   }
 
   // 等使用者閒置 idleMs；waitMs 內等不到回 uia_user_active（還沒碰 LINE）。回傳閒置時的最後輸入 tick（之後比對的基準），同時記下游標位置。
+  // 0.1.39：輪詢之間的輸入伴隨游標移動時當成單純移動滑鼠，不重新計時（0.1.38 測試電腦 A2：移動滑鼠 9 秒，送出就晚了 9 秒）。
   static uint WaitIdle(int idleMs, int waitMs) {
     Stopwatch watch = Stopwatch.StartNew();
+    uint seen = LastInputTick();
+    uint effective = seen;
+    ScreenPoint? cursor = CursorNow();
     while (true) {
       uint last = LastInputTick();
-      if (DecideInputGate(unchecked((uint)Environment.TickCount), last, null, idleMs) == "proceed") { InputCursor = CursorNow(); return last; }
+      ScreenPoint? now = CursorNow();
+      if (last != seen) {
+        if (CountsAsUserInput(true, cursor, now)) effective = last;
+        seen = last;
+      }
+      cursor = now;
+      if (DecideInputGate(unchecked((uint)Environment.TickCount), effective, null, idleMs) == "proceed") { InputCursor = now; return last; }
       if (watch.ElapsedMilliseconds >= waitMs) throw new UiaFailure("uia_user_active");
       Thread.Sleep(IdlePollMs);
     }

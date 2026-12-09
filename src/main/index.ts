@@ -837,7 +837,14 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   const sendGlow = createSendGlow({ readWindows: (signal) => glowReader.read(signal), pollMs: SEND_CONFIG.glowPollMs });
   const tool = createSendToTargetTool<ChatContentExpectation>({
     expectations,
-    findWindow: (title, signal, expectation) => finder.find(title, signal, expectation),
+    findWindow: async (title, signal, expectation) => {
+      const startedAt = Date.now();
+      const found = await finder.find(title, signal, expectation);
+      // 0.1.39：只記開啟結果與耗時（含等使用者閒置的時間），不記聊天室。
+      logger.info('send', 'chat_window', found.ok ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, elapsedMs: Date.now() - startedAt }
+        : { ok: false, code: found.code, cause: found.cause ?? null, elapsedMs: Date.now() - startedAt });
+      return found;
+    },
     checkState: (title, signal) => stateChecker.check(title, signal),
     fillText: async (title, text, signal) => {
       // 填字到 Enter 是關鍵時段：光暈改紅色；填字失敗或 Enter 結束後回到橘色。
