@@ -109,9 +109,36 @@ export interface ContentFinderCase {
   expected: unknown;
 }
 
+/**
+ * 開啟前聊天室沒開：open_chat 成功之前 read_messages 回 uia_chat_not_open（0.1.12 捷徑先讀已開聊天室，讀不到才走 find_chat）。
+ * 每次呼叫都回新的狀態，同一個案例可以重複使用。
+ */
+const closedUntilOpened = (open: (params: Record<string, unknown>) => UiaResponse, names: string[]) => {
+  let opened = false;
+  return {
+    open_chat: (params: Record<string, unknown>): UiaResponse => {
+      const response = open(params);
+      opened = response.ok === true;
+      return response;
+    },
+    read_messages: (): UiaResponse => (opened ? messages(names) : { ok: false, code: 'uia_chat_not_open', version: MEASURED_VERSION }),
+  };
+};
+/** 已經開著、內容相符：只讀訊息清單，不呼叫 find_chat、open_chat（表裡沒有它們，呼叫就會失敗）。 */
+export const CONTENT_ALREADY_OPEN_FAST_CASE: ContentFinderCase = {
+  table: { read_messages: messages([FAKE_DATE_LABEL, `${WINDOW_NAME}, fake hello, 上午 7:26`]) },
+  expectation: WINDOW_EXPECTATION,
+  expected: {
+    ok: true, title: WINDOW_NAME, window: 'main', alreadyOpen: true, titleMatch: null, chatKind: null, contentVerified: true,
+    lineVersion: MEASURED_VERSION,
+  },
+};
+
 export const CONTENT_OPEN_CASE: ContentFinderCase = {
-  table: { find_chat: TWINS, open_chat: openRow({ 1: contentItem(1, 'fake hello').itemName }),
-    read_messages: messages([FAKE_DATE_LABEL, `${WINDOW_NAME}, fake hello, 上午 7:26`]) },
+  get table(): WindowTable {
+    return { find_chat: TWINS, ...closedUntilOpened(openRow({ 1: contentItem(1, 'fake hello').itemName }),
+      [FAKE_DATE_LABEL, `${WINDOW_NAME}, fake hello, 上午 7:26`]) };
+  },
   expectation: WINDOW_EXPECTATION,
   expected: {
     ok: true, title: WINDOW_NAME, window: 'main', alreadyOpen: false, titleMatch: 'exact', chatKind: 'one_to_one', contentVerified: true,
@@ -127,15 +154,19 @@ const withChatType = (response: UiaResponse | ((params: Record<string, unknown>)
   params.chatType !== FAKE_CHAT_TYPE ? { ok: false, code: 'uia_argument_invalid', argument: 'chatType' }
     : typeof response === 'function' ? response(params) : response;
 export const CONTENT_CHAT_TYPE_CASE: ContentFinderCase = {
-  table: { find_chat: withChatType(TWINS), open_chat: withChatType(openRow({ 1: contentItem(1, 'fake hello').itemName })),
-    read_messages: messages([FAKE_DATE_LABEL, `${WINDOW_NAME}, fake hello, 上午 7:26`]) },
+  get table(): WindowTable {
+    return { find_chat: withChatType(TWINS), ...closedUntilOpened(withChatType(openRow({ 1: contentItem(1, 'fake hello').itemName })),
+      [FAKE_DATE_LABEL, `${WINDOW_NAME}, fake hello, 上午 7:26`]) };
+  },
   expectation: { ...WINDOW_EXPECTATION, chatType: FAKE_CHAT_TYPE },
   expected: CONTENT_OPEN_CASE.expected,
 };
 /** find_chat 之後兩列互換：檢查過的那一列現在是另一個聊天室。 */
 export const CONTENT_SWAPPED_CASE: ContentFinderCase = {
-  table: { find_chat: TWINS, open_chat: openRow({ 1: contentItem(1, 'fake bye').itemName, 2: contentItem(2, 'fake hello').itemName }),
-    read_messages: messages([`${WINDOW_NAME}, fake hello, 上午 7:26`]) },
+  get table(): WindowTable {
+    return { find_chat: TWINS, ...closedUntilOpened(openRow({ 1: contentItem(1, 'fake bye').itemName, 2: contentItem(2, 'fake hello').itemName }),
+      [`${WINDOW_NAME}, fake hello, 上午 7:26`]) };
+  },
   expectation: WINDOW_EXPECTATION,
   expected: { ok: false, code: 'chat_window_open_failed', cause: 'uia_candidate_changed', lineVersion: MEASURED_VERSION },
 };

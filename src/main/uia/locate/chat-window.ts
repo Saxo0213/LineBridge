@@ -180,6 +180,18 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
     async find(title, signal, expectation) {
       // T9.2：有目標的 chatType 時傳給 LineUia，清單 Name 依白名單的聊天室種類解析（F3〈元件拆分〉）。
       const kind = expectation?.chatType !== undefined ? { chatType: expectation.chatType } : {};
+      // 不切前景的捷徑（0.1.12，2026-12-09 測試電腦實測：find_chat 切「全部」篩選要 SetFocus，會把 LINE 主視窗拉到前景）：
+      // 有預期值時，先唯讀讀已開聊天室的訊息清單（read_messages 只讀 UIA，不碰焦點）。標題相符的聊天室已經開著，
+      // 而且通過開啟後同一套內容比對（verifyMessages：有目標獨有的訊息 Name），就是目標聊天室，不必再看清單。
+      // 沒開、比對不通過、讀取失敗，都走原本的 find_chat／open_chat。
+      if (expectation) {
+        const read = await client.request('read_messages', { title, count: config.verifyItemCount }, signal);
+        const names = read.ok && Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
+        if (read.ok && names && (read.window === 'main' || read.window === 'separate') && verifyMessages(names, expectation, config.format)) {
+          return { ok: true, title, window: read.window, alreadyOpen: true, titleMatch: null, chatKind: null, contentVerified: true,
+            lineVersion: versionOf(read) ?? null };
+        }
+      }
       const found = await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
       if (!found.ok) return failed(found.code === 'uia_chat_not_found' ? 'chat_window_not_found' : 'chat_window_find_failed', found);
       const candidates = parseCandidates(found.candidates);
