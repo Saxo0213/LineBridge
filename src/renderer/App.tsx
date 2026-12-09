@@ -34,7 +34,7 @@ export function App() {
           {nav('permissions', text('nav.permissions'))}
           {nav('records', text('nav.records'))}
           {nav('messages', text('nav.messages'))}
-          {nav('agent', text('nav.agentShort'))}
+          {nav('agent', text('nav.agent'))}
         </nav>
       </aside>
       <main className="main-region">

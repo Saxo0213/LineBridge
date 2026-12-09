@@ -8,18 +8,17 @@ export interface AgentForm {
   cwd: string;
   permissionAllow: AgentConfigView['permissionAllow'];
   idleMinutes: string;
-  turnTimeoutMinutes: string;
   events: AgentConfigView['events'];
   enabled: boolean;
 }
 
 export const EMPTY_AGENT_FORM: AgentForm = { command: '', argsText: '', cwd: '', permissionAllow: [], idleMinutes: '30',
-  turnTimeoutMinutes: '10', events: [], enabled: false };
+  events: [], enabled: false };
 
 export function formFromConfig(config: AgentConfigView | null): AgentForm {
   if (!config) return EMPTY_AGENT_FORM;
   return { command: config.command, argsText: config.args.join('\n'), cwd: config.cwd, permissionAllow: [...config.permissionAllow],
-    idleMinutes: String(config.idleMinutes), turnTimeoutMinutes: String(config.turnTimeoutMinutes), events: [...config.events],
+    idleMinutes: String(config.idleMinutes), events: [...config.events],
     enabled: config.enabled };
 }
 
@@ -32,7 +31,6 @@ export function configFromForm(form: AgentForm): AgentConfigView {
     cwd: form.cwd.trim(),
     permissionAllow: AGENT_TOOL_KIND_OPTIONS.filter((kind) => form.permissionAllow.includes(kind)),
     idleMinutes: number(form.idleMinutes),
-    turnTimeoutMinutes: number(form.turnTimeoutMinutes),
     events: AGENT_EVENT_OPTIONS.filter((name) => form.events.includes(name)),
     enabled: form.enabled,
   };

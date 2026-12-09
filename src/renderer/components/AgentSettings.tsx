@@ -12,7 +12,7 @@ import { ConfirmDialog } from './ConfirmDialog.js';
 
 const FIELD_TEXT = {
   command: 'agent.field.command', args: 'agent.field.args', cwd: 'agent.field.cwd', permissionAllow: 'agent.field.permissionAllow',
-  idleMinutes: 'agent.field.idleMinutes', turnTimeoutMinutes: 'agent.field.turnTimeoutMinutes', events: 'agent.field.events',
+  idleMinutes: 'agent.field.idleMinutes', events: 'agent.field.events',
   enabled: 'agent.field.enabled',
 } as const satisfies Record<string, TextKey>;
 
@@ -66,8 +66,9 @@ export function AgentSettings() {
   const set = <K extends keyof AgentForm>(key: K, value: AgentForm[K]): void => setForm((current) => ({ ...current, [key]: value }));
 
   return <section className="dashboard-page agent-page" aria-label={text('nav.agent')}>
+    <AgentRegistrations />
     <section className="panel">
-      <h2>{text('nav.agent')}</h2>
+      <h2>{text('agent.createTitle')}</h2>
       {status && <p role="status">{text('agent.status', { arg0: text(`agent.state.${status.state}`) })}
         {status.lastErrorCode && <> · {text('agent.lastError', { arg0: status.lastErrorCode })}</>}</p>}
       {message && <div className={message.error ? 'error-banner' : 'dashboard-empty'} role={message.error ? 'alert' : 'status'}>
@@ -88,8 +89,6 @@ export function AgentSettings() {
         </fieldset>
         <label>{text(FIELD_TEXT.idleMinutes)}
           <input type="number" min={1} max={240} value={form.idleMinutes} onChange={(e) => set('idleMinutes', e.target.value)} /></label>
-        <label>{text(FIELD_TEXT.turnTimeoutMinutes)}
-          <input type="number" min={1} max={120} value={form.turnTimeoutMinutes} onChange={(e) => set('turnTimeoutMinutes', e.target.value)} /></label>
         <fieldset><legend>{text(FIELD_TEXT.events)}</legend>
           {AGENT_EVENT_OPTIONS.map((name) => <label key={name} className="agent-check">{text(`agent.event.${name}`)}
             <input type="checkbox" checked={form.events.includes(name)} onChange={() => set('events', toggleItem(form.events, name))} />
@@ -103,7 +102,6 @@ export function AgentSettings() {
         <button type="button" className="primary" onClick={save} disabled={busy}>{text('agent.save')}</button>
       </div>
     </section>
-    <AgentRegistrations />
     {preview && <ConfirmDialog title={text('agent.confirmTitle')} busy={busy} onConfirm={apply} onCancel={() => setPreview(null)}>
       {preview.changes.length === 0 ? <p>{text('agent.confirmEmpty')}</p> : <ul>{preview.changes.map((field) => <li key={field}>
         {text(FIELD_TEXT[field])}：{show(fieldValue(preview.from, field))} → {show(fieldValue(preview.to, field))}

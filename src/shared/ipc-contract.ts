@@ -63,12 +63,10 @@ export interface AgentConfigView {
   cwd: string;
   permissionAllow: (typeof AGENT_TOOL_KIND_OPTIONS)[number][];
   idleMinutes: number;
-  turnTimeoutMinutes: number;
   events: (typeof AGENT_EVENT_OPTIONS)[number][];
   enabled: boolean;
 }
-export const AGENT_CONFIG_FIELDS = ['command', 'args', 'cwd', 'permissionAllow', 'idleMinutes', 'turnTimeoutMinutes', 'events',
-  'enabled'] as const satisfies readonly (keyof AgentConfigView)[];
+export const AGENT_CONFIG_FIELDS = ['command', 'args', 'cwd', 'permissionAllow', 'idleMinutes', 'events', 'enabled'] as const satisfies readonly (keyof AgentConfigView)[];
 export type AgentConfigField = (typeof AGENT_CONFIG_FIELDS)[number];
 
 export interface AgentStatusView {

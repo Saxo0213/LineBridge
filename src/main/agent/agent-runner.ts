@@ -177,22 +177,17 @@ export class AgentRunner {
   // ---- 一輪 ----
 
   private async runTurn(config: AgentConfig, event: AgentEvent): Promise<void> {
-    const turnMs = config.turnTimeoutMinutes * 60_000;
+    // 〔補強〕一輪不設期限（LINEJS 有 turnTimeoutMinutes）：處理來電時，一輪可能和通話一樣長。
+    // 啟動程序仍有 START_TIMEOUT_MS；中止靠 halt()（LineBridge 結束）。
     const control: CurrentTurn = { stop: false, promptActive: false, abort: new AbortController() };
-    const deadlineAt = Date.now() + turnMs;
     this.current = control;
-    const deadline = setTimeout(() => control.abort.abort(), turnMs);
-    deadline.unref();
     let result: AgentTurnResult;
     try {
       const client = await this.ensureProcess(config);
       if (control.stop) throw new AcpError('ACP_CANCELLED', 'The turn was cancelled');
-      const remaining = deadlineAt - Date.now();
-      if (remaining <= 0) throw new AcpError('ACP_TURN_TIMEOUT', 'The turn timed out before the prompt');
       control.promptActive = true;
       const answer = await client.prompt({
         text: eventPrompt(event),
-        timeoutMs: Math.max(1000, remaining),
         onPermission: (request) => this.askPermission(config, control, request),
       });
       result = { event: event.event, status: 'completed', stopReason: answer.stopReason, code: null };
@@ -203,7 +198,6 @@ export class AgentRunner {
       result = { event: event.event, status: cancelled ? 'cancelled' : 'failed', stopReason: null, code: cancelled ? 'ACP_CANCELLED' : failure.code };
       if (!cancelled) this.lastErrorCode = failure.code;
     } finally {
-      clearTimeout(deadline);
       control.promptActive = false;
       control.abort.abort();
       this.current = undefined;

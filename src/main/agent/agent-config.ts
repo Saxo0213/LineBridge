@@ -18,7 +18,6 @@ export const AgentConfigSchema = z.object({
   permissionAllow: z.array(z.enum(AGENT_TOOL_KINDS)).max(AGENT_TOOL_KINDS.length).default([])
     .transform((kinds) => [...new Set(kinds)]),
   idleMinutes: z.number().int().min(1).max(240).default(30),
-  turnTimeoutMinutes: z.number().int().min(1).max(120).default(10),
   events: z.array(z.enum(AGENT_EVENT_NAMES)).max(AGENT_EVENT_NAMES.length).default([])
     .transform((names) => [...new Set(names)]),
   enabled: z.boolean().default(false),
@@ -31,6 +30,12 @@ export function parseAgentConfigText(text: string | null): AgentConfig | null {
   if (text === null) return null;
   let value: unknown;
   try { value = JSON.parse(text); } catch { return null; }
+  // 〔補強〕一輪不設期限：舊設定存的 turnTimeoutMinutes 讀進來時丟掉，不讓 strict 檢查把整份設定判為無效。
+  if (value !== null && typeof value === 'object' && !Array.isArray(value) && 'turnTimeoutMinutes' in value) {
+    const rest: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+    delete rest.turnTimeoutMinutes;
+    value = rest;
+  }
   const parsed = AgentConfigSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
