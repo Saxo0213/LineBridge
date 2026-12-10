@@ -21,17 +21,18 @@ export type ResolvedChat = { chatType: ChatType; chatId: string } | null;
  * - none → ringing／active：新的一通，用 newId。
  * - 通話中（ringing ↔ active）名稱不變：同一通，保留 callId。名稱變了視為另一通。
  * - 這次或上次讀不到名稱（null）：當成同一通，沿用讀得到的那個名稱與聊天室（1 對 1 接通後的語音視窗沒有名稱）。
+ * - 同一通已經對到聊天室：沿用，不再用名稱重找（視訊通話視窗分不出 1 對 1 或群組，同名時會對不到）。
  * - → none：結束。
  */
 export function nextCallState(prev: CallState, observed: ObservedCall, chat: ResolvedChat, newId: string): CallState {
   if (observed.phase === 'none') return NO_CALL;
   const same = prev.phase !== 'none' && prev.callId !== null && (observed.title === null || prev.title === null || prev.title === observed.title);
-  const keep = same && observed.title === null;
+  const keep = same && (observed.title === null || prev.chatId !== null);
   return {
     phase: observed.phase,
     callId: same ? prev.callId : newId,
     chatId: keep ? prev.chatId : chat?.chatId ?? null,
-    title: keep ? prev.title : observed.title,
+    title: keep ? prev.title ?? observed.title : observed.title,
     chatType: keep ? prev.chatType : chat?.chatType ?? null,
     media: observed.media,
     camera: observed.camera,
@@ -53,7 +54,7 @@ export class CallWatcher {
   private timer: NodeJS.Timeout | null = null;
   private abort = new AbortController();
   private lastError: string | null = null;
-  private running = false;
+  private inflight: Promise<void> | null = null;
 
   constructor(private readonly deps: CallWatcherDeps) {}
 
@@ -80,25 +81,31 @@ export class CallWatcher {
     this.abort.abort();
   }
 
-  /** 讀一次（也給測試和工具呼叫後立刻更新用）。 */
-  async tick(): Promise<void> {
-    if (this.running) return;
-    this.running = true;
-    try {
-      const result = await this.deps.port.read(this.abort.signal);
-      if (!result.ok) {
-        if (this.lastError !== result.code) this.deps.onError?.(result.code);
-        this.lastError = result.code;
-        return;
-      }
-      this.lastError = null;
-      const chat = result.call.phase === 'none' || result.call.title === null ? null : this.deps.resolveChat(result.call.title, result.call.kind ?? null);
-      const next = nextCallState(this.state, result.call, chat, randomUUID());
-      const prev = this.state;
-      this.state = next;
-      if (prev.callId !== next.callId || prev.phase !== next.phase || prev.camera !== next.camera) this.deps.onChange(next, prev);
-    } finally {
-      this.running = false;
+  /** 操作之後用：等正在進行的讀取結束，再讀一次，讀完才回（狀態反映操作的結果）。 */
+  async refresh(): Promise<void> {
+    while (this.inflight) await this.inflight;
+    await this.tick();
+  }
+
+  /** 讀一次；已經在讀時回傳那一次。 */
+  tick(): Promise<void> {
+    if (this.inflight) return this.inflight;
+    this.inflight = this.readOnce().finally(() => { this.inflight = null; });
+    return this.inflight;
+  }
+
+  private async readOnce(): Promise<void> {
+    const result = await this.deps.port.read(this.abort.signal);
+    if (!result.ok) {
+      if (this.lastError !== result.code) this.deps.onError?.(result.code);
+      this.lastError = result.code;
+      return;
     }
+    this.lastError = null;
+    const chat = result.call.phase === 'none' || result.call.title === null ? null : this.deps.resolveChat(result.call.title, result.call.kind ?? null);
+    const next = nextCallState(this.state, result.call, chat, randomUUID());
+    const prev = this.state;
+    this.state = next;
+    if (prev.callId !== next.callId || prev.phase !== next.phase || prev.camera !== next.camera) this.deps.onChange(next, prev);
   }
 }

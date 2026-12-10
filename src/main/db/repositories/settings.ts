@@ -12,6 +12,8 @@ export const SETTINGS_KEYS = Object.freeze({
   agentConfig: 'agent_config',
   /** F9 媒體裝置 A（錄音）的裝置 id。 */
   callCaptureDevice: 'call_capture_device',
+  /** F9 接聽權限預設值：'true' 可接聽；沒有記錄或其他值都是不可接聽。 */
+  defaultCallAnswer: 'default_call_answer',
 });
 
 /** 沒有設定過預設權限時的等級（F5〈權限等級〉）。 */
@@ -54,6 +56,16 @@ export class SettingsRepository {
   setDefaultPermissionLevel(level: PermissionLevel): void {
     if (!isPermissionLevel(level)) throw new Error('permission_invalid_level');
     this.set(SETTINGS_KEYS.defaultPermissionLevel, level);
+  }
+
+  /** F9 接聽權限預設值。只有記錄是 'true' 時可接聽（無法判斷時寧可不接）。 */
+  getDefaultCallAnswer(): boolean {
+    return this.get(SETTINGS_KEYS.defaultCallAnswer) === TRUE_TEXT;
+  }
+
+  /** 設定接聽權限預設值（IPC 專用）。 */
+  setDefaultCallAnswer(on: boolean): void {
+    this.set(SETTINGS_KEYS.defaultCallAnswer, on ? TRUE_TEXT : FALSE_TEXT);
   }
 
   /** F9：存起來的文字（agent 設定 JSON、裝置 id）；沒有時回 null。檢查格式是呼叫端的事。 */

@@ -62,6 +62,8 @@ const api: LineBridgeApi = {
     listCallAnswer: () => ipcRenderer.invoke(IPC_CHANNELS.callListAnswer),
     previewCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callPreviewAnswer, input),
     applyCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callApplyAnswer, input),
+    previewDefaultCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callPreviewDefaultAnswer, input),
+    applyDefaultCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callApplyDefaultAnswer, input),
   },
 };
 

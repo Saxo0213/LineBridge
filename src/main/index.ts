@@ -987,8 +987,11 @@ function createAgentIpcDeps(db: DatabaseSync | null): AgentIpcDeps {
     revoke: (id) => need(registrations).remove(id),
     listCallAnswer: () => calls?.listCallAnswer() ?? [],
     chatTitle: (chatType, chatId) => need(chats).getChat(chatType, chatId)?.title ?? null,
-    isCallAnswer: (chatType, chatId) => need(calls).isCallAnswer(chatType, chatId),
+    getCallAnswer: (chatType, chatId) => need(calls).getCallAnswer(chatType, chatId),
     setCallAnswer: (chatType, chatId, on) => need(calls).setCallAnswer(chatType, chatId, on),
+    getDefaultCallAnswer: () => settingsStore?.getDefaultCallAnswer() ?? false,
+    setDefaultCallAnswer: (on) => need(settingsStore).setDefaultCallAnswer(on),
+    countDefaultCallAnswer: () => need(chats).listChats().filter((chat) => need(calls).getCallAnswer(chat.chatType, chat.chatId) === null).length,
   };
 }
 
@@ -1014,7 +1017,8 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     },
   };
   const chatOf = (state: { chatType: string | null; chatId: string | null }) => state.chatType && state.chatId
-    ? { level: permissionStore.getLevel(state.chatType, state.chatId), callAnswer: calls.isCallAnswer(state.chatType, state.chatId) }
+    ? { level: permissionStore.getLevel(state.chatType, state.chatId),
+      callAnswer: calls.isCallAnswer(state.chatType, state.chatId, settingsStore.getDefaultCallAnswer()) }
     : null;
   const stream = new CallStreamServer({
     port: CALL_CONFIG.streamPort,
@@ -1069,9 +1073,9 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     },
     act: async (action, _options, signal) => {
       const done = await actor.act(action, signal);
-      // 只記代碼；操作完立刻重讀一次狀態。
+      // 只記代碼；操作完重讀一次狀態，讀完才回（之後的 get_call_state 反映操作結果）。
       if (!done.ok) logger.info('call', 'action failed', { action, code: done.code, cause: done.cause });
-      void watcher.tick();
+      await watcher.refresh().catch(() => undefined);
       return done.ok ? { ok: true } : { ok: false, code: done.code };
     },
     openStream: (callId) => ({ url: stream.url(), token: stream.tokens.issue(callId) }),

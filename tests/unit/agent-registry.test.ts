@@ -63,8 +63,11 @@ function ipc(folder: string, verified: boolean) {
     revoke: () => false,
     listCallAnswer: () => [],
     chatTitle: () => null,
-    isCallAnswer: () => false,
+    getCallAnswer: () => null,
     setCallAnswer: () => undefined,
+    getDefaultCallAnswer: () => false,
+    setDefaultCallAnswer: () => undefined,
+    countDefaultCallAnswer: () => 0,
   };
   return { handlers: createAgentIpcHandlers(deps), registered };
 }

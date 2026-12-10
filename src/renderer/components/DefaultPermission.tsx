@@ -1,4 +1,4 @@
-// 預設權限等級（F5〈權限等級〉、F6〈形式〉，2026-12-09 使用者決定）：「權限」頁最上方的固定欄。
+// 預設權限等級（F5〈權限等級〉、F6〈形式〉，2026-12-09 使用者決定）：「權限」頁最上方的固定欄，標題「訊息權限」。
 // 沒有個別設定的聊天室都使用這個等級。改變不會直接生效：先向 main 要預覽，確認視窗列出從哪一級改成哪一級、
 // 會一起改變的聊天室數與新等級的效果，按「確認」才寫入（F6〈變更確認〉）。
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -17,9 +17,11 @@ export interface DefaultPermissionProps {
   onFailed(code: string): void;
   /** 和預設權限同一行、放在右側的內容（權限頁的聊天室名稱篩選，2026-12-09 使用者要求）。 */
   children?: ReactNode;
+  /** 下一行的內容（F9 接聽權限預設值）。 */
+  below?: ReactNode;
 }
 
-export function DefaultPermission({ level, client, onChanged, onFailed, children }: DefaultPermissionProps) {
+export function DefaultPermission({ level, client, onChanged, onFailed, children, below }: DefaultPermissionProps) {
   const text = useText();
   const [preview, setPreview] = useState<DashboardDefaultPermissionPreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,7 +76,7 @@ export function DefaultPermission({ level, client, onChanged, onFailed, children
       </label>
       {children}
     </div>
-    <p className="permissions-default-hint">{text('dashboard.defaultPermissionHint')}</p>
+    {below && <div className="permissions-default-row">{below}</div>}
     {preview && <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) close(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="default-permission-confirm"
         onKeyDown={(event) => { if (event.key === 'Escape' && !busy) close(); }}>

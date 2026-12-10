@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { DashboardRepository, DatabaseSync } from '../../src/main/db/index.ts';
 import { createDashboardIpcHandlers, type DashboardStore } from '../../src/main/ipc/index.ts';
 import { DashboardIpcError, unwrapDashboardResult } from '../../src/renderer/api.ts';
-import { chatKey, filterChatsByName, replaceChat, totalUnread } from '../../src/renderer/components/dashboard-model.ts';
+import { CHAT_KIND_FILTERS, chatKey, filterChatsByKind, filterChatsByName, replaceChat, totalUnread } from '../../src/renderer/components/dashboard-model.ts';
 import type { DashboardChat } from '../../src/shared/ipc-contract.ts';
 import { dashboardDeps, FAKE_DASHBOARD_CHATS, openDashboardFixture } from '../fixtures/dashboard.ts';
 import {
@@ -161,5 +161,11 @@ describe('dashboard-model', () => {
     const [first, , third] = FAKE_DASHBOARD_CHATS as [DashboardChat, DashboardChat, DashboardChat];
     expect(['  fake ', 'QUIET', 'nothing', ''].map((query) => filterChatsByName(FAKE_DASHBOARD_CHATS, query)))
       .toEqual([[first, third], [third], [], FAKE_DASHBOARD_CHATS]);
+  });
+
+  it('filters chats by kind: all, direct only, everything but direct', () => {
+    const [first, second, third] = FAKE_DASHBOARD_CHATS as [DashboardChat, DashboardChat, DashboardChat];
+    expect(CHAT_KIND_FILTERS.map((kind) => filterChatsByKind(FAKE_DASHBOARD_CHATS, kind)))
+      .toEqual([FAKE_DASHBOARD_CHATS, [second], [first, third]]);
   });
 });

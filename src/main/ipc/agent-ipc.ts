@@ -4,7 +4,7 @@
 // - 工具詢問的按鈕本身就是決定（同 T4.5 待確認送出）。
 import { z } from 'zod';
 import { ChatTypeSchema } from '../../shared/contracts/account.js';
-import { AGENT_CONFIG_FIELDS, IPC_CHANNELS, type AgentConfigField, type AgentConfigView, type AgentRegistrationList, type CallAnswerKey,
+import { AGENT_CONFIG_FIELDS, IPC_CHANNELS, type AgentConfigField, type AgentConfigView, type AgentRegistrationList, type CallAnswerList,
   type DashboardIpcErrorCode, type DashboardIpcResult } from '../../shared/ipc-contract.js';
 import type { AgentIpcDeps, AgentIpcHandlers, AgentIpcOptions, IpcHandleTarget } from './index.js';
 
@@ -21,7 +21,11 @@ const NameSchema = z.string().max(100).refine((value) => value.trim().length > 0
 const RegisterSchema = z.strictObject({ name: NameSchema });
 const ApplyRegisterSchema = z.strictObject({ name: NameSchema, accountFolder: z.string().regex(/^a\d{1,4}$/) });
 const RevokeSchema = z.strictObject({ id: z.uuid() });
-const CallAnswerSchema =z.strictObject({ chatType: ChatTypeSchema, chatId: z.string().min(1).max(512), on: z.boolean() });
+const CallAnswerSchema = z.strictObject({ chatType: ChatTypeSchema, chatId: z.string().min(1).max(512), on: z.boolean().nullable() });
+const CallAnswerApplySchema = z.strictObject({ chatType: ChatTypeSchema, chatId: z.string().min(1).max(512),
+  from: z.boolean().nullable(), to: z.boolean().nullable() }).refine((value) => value.from !== value.to);
+const DefaultAnswerSchema = z.strictObject({ on: z.boolean() });
+const DefaultAnswerApplySchema = z.strictObject({ from: z.boolean(), to: z.boolean() }).refine((value) => value.from !== value.to);
 
 function sameConfig(a: AgentConfigView | null, b: AgentConfigView | null): boolean {
   return a === null || b === null ? a === b : diffAgentConfig(a, b).length === 0;
@@ -36,6 +40,8 @@ export function createAgentIpcHandlers(deps: AgentIpcDeps, options: AgentIpcOpti
     try { return task(); } catch { return fail(code); }
   };
   const status = () => guard('dashboard_read_failed', () => ({ ok: true as const, value: deps.status() }));
+  const answerList = (): DashboardIpcResult<CallAnswerList> => guard('dashboard_read_failed',
+    () => ({ ok: true as const, value: { defaultOn: deps.getDefaultCallAnswer(), items: deps.listCallAnswer() } }));
   const registrations = (): DashboardIpcResult<AgentRegistrationList> => guard('dashboard_read_failed',
     () => ({ ok: true as const, value: { account: deps.currentAccount(), items: deps.listRegistrations() } }));
   const validate = (input: unknown): { ok: true; config: AgentConfigView } | { ok: false; result: DashboardIpcResult<never> } => {
@@ -129,7 +135,7 @@ export function createAgentIpcHandlers(deps: AgentIpcDeps, options: AgentIpcOpti
       options.onRegistrationChanged?.({ action: 'revoke', accountFolder: found.value.accountFolder });
       return registrations();
     },
-    listCallAnswer: () => guard('dashboard_read_failed', () => ({ ok: true, value: deps.listCallAnswer() })),
+    listCallAnswer: () => answerList(),
     previewCallAnswer: (input) => {
       const parsed = CallAnswerSchema.safeParse(input);
       if (!parsed.success) return fail('dashboard_invalid_input');
@@ -137,23 +143,46 @@ export function createAgentIpcHandlers(deps: AgentIpcDeps, options: AgentIpcOpti
       return guard('dashboard_read_failed', () => {
         const title = deps.chatTitle(chatType, chatId);
         if (title === null) return fail('dashboard_chat_not_found');
-        return { ok: true, value: { chatType, chatId, title, from: deps.isCallAnswer(chatType, chatId), to: on } };
+        const from = deps.getCallAnswer(chatType, chatId);
+        if (from === on) return fail('dashboard_invalid_input');
+        return { ok: true, value: { chatType, chatId, title, from, to: on, defaultOn: deps.getDefaultCallAnswer() } };
       });
     },
     applyCallAnswer: (input) => {
-      const parsed = CallAnswerSchema.safeParse(input);
+      const parsed = CallAnswerApplySchema.safeParse(input);
       if (!parsed.success) return fail('dashboard_invalid_input');
-      const { chatType, chatId, on } = parsed.data;
+      const { chatType, chatId, from, to } = parsed.data;
       const checked = guard('dashboard_read_failed', (): DashboardIpcResult<null> => {
         if (deps.chatTitle(chatType, chatId) === null) return fail('dashboard_chat_not_found');
-        // 確認視窗列的是「目前 → on」；目前已經是 on 表示預覽之後被改過。
-        return deps.isCallAnswer(chatType, chatId) === on ? fail('dashboard_config_changed') : { ok: true, value: null };
+        // 確認視窗列的是「from → to」；目前已經不是 from 表示預覽之後被改過。
+        return deps.getCallAnswer(chatType, chatId) !== from ? fail('dashboard_config_changed') : { ok: true, value: null };
       });
       if (!checked.ok) return checked;
-      const written = guard('dashboard_write_failed', () => { deps.setCallAnswer(chatType, chatId, on); return { ok: true as const, value: null }; });
+      const written = guard('dashboard_write_failed', () => { deps.setCallAnswer(chatType, chatId, to); return { ok: true as const, value: null }; });
       if (!written.ok) return written;
-      options.onCallAnswerChanged?.({ chatType, on });
-      return guard('dashboard_read_failed', (): DashboardIpcResult<CallAnswerKey[]> => ({ ok: true, value: deps.listCallAnswer() }));
+      options.onCallAnswerChanged?.({ chatType, on: to });
+      return answerList();
+    },
+    previewDefaultCallAnswer: (input) => {
+      const parsed = DefaultAnswerSchema.safeParse(input);
+      if (!parsed.success) return fail('dashboard_invalid_input');
+      return guard('dashboard_read_failed', () => {
+        const from = deps.getDefaultCallAnswer();
+        if (from === parsed.data.on) return fail('dashboard_invalid_input');
+        return { ok: true, value: { from, to: parsed.data.on, affected: deps.countDefaultCallAnswer() } };
+      });
+    },
+    applyDefaultCallAnswer: (input) => {
+      const parsed = DefaultAnswerApplySchema.safeParse(input);
+      if (!parsed.success) return fail('dashboard_invalid_input');
+      const { from, to } = parsed.data;
+      const current = guard('dashboard_read_failed', () => ({ ok: true as const, value: deps.getDefaultCallAnswer() }));
+      if (!current.ok) return current;
+      if (current.value !== from) return fail('dashboard_config_changed');
+      const written = guard('dashboard_write_failed', () => { deps.setDefaultCallAnswer(to); return { ok: true as const, value: null }; });
+      if (!written.ok) return written;
+      options.onCallAnswerChanged?.({ chatType: null, on: to });
+      return answerList();
     },
   };
 }
@@ -173,4 +202,6 @@ export function registerAgentIpc(target: IpcHandleTarget, handlers: AgentIpcHand
   target.handle(IPC_CHANNELS.callListAnswer, () => handlers.listCallAnswer());
   target.handle(IPC_CHANNELS.callPreviewAnswer, (_event, input) => handlers.previewCallAnswer(input));
   target.handle(IPC_CHANNELS.callApplyAnswer, (_event, input) => handlers.applyCallAnswer(input));
+  target.handle(IPC_CHANNELS.callPreviewDefaultAnswer, (_event, input) => handlers.previewDefaultCallAnswer(input));
+  target.handle(IPC_CHANNELS.callApplyDefaultAnswer, (_event, input) => handlers.applyDefaultCallAnswer(input));
 }

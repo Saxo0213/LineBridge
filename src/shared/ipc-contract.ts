@@ -51,6 +51,8 @@ export const IPC_CHANNELS = {
   callListAnswer: 'call:listAnswer',
   callPreviewAnswer: 'call:previewAnswer',
   callApplyAnswer: 'call:applyAnswer',
+  callPreviewDefaultAnswer: 'call:previewDefaultAnswer',
+  callApplyDefaultAnswer: 'call:applyDefaultAnswer',
 } as const;
 
 /** F9〈設定〉agent 欄位（和 src/main/agent/agent-config.ts 相同；shared 不能 import main）。 */
@@ -149,22 +151,51 @@ export interface AgentRevokeInput {
   id: string;
 }
 
-/** F9〈權限〉「可接聽」開關。 */
+/** F9〈權限〉接聽權限：個別設定（有設定的聊天室）。 */
 export interface CallAnswerKey {
   chatType: string;
   chatId: string;
+  on: boolean;
 }
 
+/** 接聽權限預設值與個別設定；沒有個別設定的聊天室用 defaultOn。 */
+export interface CallAnswerList {
+  defaultOn: boolean;
+  items: CallAnswerKey[];
+}
+
+/** 個別設定的變更；on 是 null 表示改回用預設。 */
 export interface CallAnswerChange {
   chatType: string;
   chatId: string;
-  on: boolean;
+  on: boolean | null;
+}
+
+/** 執行個別設定的變更：目前不是 from 時不寫入（dashboard_config_changed）。 */
+export interface CallAnswerApply {
+  chatType: string;
+  chatId: string;
+  from: boolean | null;
+  to: boolean | null;
 }
 
 export interface CallAnswerPreview {
   chatType: string;
   chatId: string;
   title: string;
+  from: boolean | null;
+  to: boolean | null;
+  defaultOn: boolean;
+}
+
+/** 接聽權限預設值的變更；affected 是目前用預設、會一起改變的聊天室數。 */
+export interface CallAnswerDefaultPreview {
+  from: boolean;
+  to: boolean;
+  affected: number;
+}
+
+export interface CallAnswerDefaultChange {
   from: boolean;
   to: boolean;
 }
@@ -649,8 +680,10 @@ export interface LineBridgeApi {
     applyRegister(input: AgentRegisterPreview): Promise<DashboardIpcResult<AgentRegisterResult>>;
     previewRevoke(input: AgentRevokeInput): Promise<DashboardIpcResult<AgentRegistrationView>>;
     applyRevoke(input: AgentRevokeInput): Promise<DashboardIpcResult<AgentRegistrationList>>;
-    listCallAnswer(): Promise<DashboardIpcResult<CallAnswerKey[]>>;
+    listCallAnswer(): Promise<DashboardIpcResult<CallAnswerList>>;
     previewCallAnswer(input: CallAnswerChange): Promise<DashboardIpcResult<CallAnswerPreview>>;
-    applyCallAnswer(input: CallAnswerChange): Promise<DashboardIpcResult<CallAnswerKey[]>>;
+    applyCallAnswer(input: CallAnswerApply): Promise<DashboardIpcResult<CallAnswerList>>;
+    previewDefaultCallAnswer(input: { on: boolean }): Promise<DashboardIpcResult<CallAnswerDefaultPreview>>;
+    applyDefaultCallAnswer(input: CallAnswerDefaultChange): Promise<DashboardIpcResult<CallAnswerList>>;
   };
 }

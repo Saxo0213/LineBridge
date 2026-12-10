@@ -4,9 +4,15 @@ import type { CallLogRecord } from '../../src/main/db/index.ts';
 export const FAKE_CALL_CHAT = { chatType: 'direct', chatId: 'u0000000000000000000000000000c001' } as const;
 export const FAKE_OTHER_CHAT = { chatType: 'group', chatId: 'c0000000000000000000000000000c002' } as const;
 
-export const EXPECTED_CALL_ANSWER_AFTER_ON = { single: true, other: false,
-  list: [{ chatType: 'direct', chatId: 'u0000000000000000000000000000c001' }] };
-export const EXPECTED_CALL_ANSWER_AFTER_OFF = { single: false, list: [] };
+export const EXPECTED_CALL_ANSWER_AFTER_ON = { single: true, other: null, otherWithDefaultOn: true,
+  list: [{ chatType: 'direct', chatId: 'u0000000000000000000000000000c001', on: true }] };
+/** 個別設成不可接聽：預設是可接聽也不能接。 */
+export const EXPECTED_CALL_ANSWER_AFTER_OFF = { single: false, withDefaultOn: false,
+  list: [{ chatType: 'direct', chatId: 'u0000000000000000000000000000c001', on: false }] };
+/** 改回預設：沒有個別設定，跟著預設。 */
+export const EXPECTED_CALL_ANSWER_AFTER_DEFAULT = { single: null, withDefaultOn: true, withDefaultOff: false, list: [] };
+/** 接聽權限預設值：沒有記錄是不可接聽；寫入後讀回。 */
+export const EXPECTED_DEFAULT_CALL_ANSWER = { before: false, afterOn: true, afterOff: false };
 
 export const FAKE_CALL_LOGS: CallLogRecord[] = [
   { callId: 'call-1', chatType: 'direct', chatId: 'u0000000000000000000000000000c001', action: 'answer', result: 'ok' },

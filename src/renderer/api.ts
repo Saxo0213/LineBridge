@@ -1,7 +1,7 @@
 // renderer 取得 preload 暴露的白名單 API（T4.1）。
 import type { AgentApplyConfigInput, AgentConfigPreview, AgentConfigView, AgentQuestionView, AgentRegisterPreview, AgentRegisterResult,
-  AgentRegistrationList, AgentRegistrationView, AgentStatusView, AgentTestView, CallAnswerChange,
-  CallAnswerKey, CallAnswerPreview, DashboardApplyDefaultPermissionInput, DashboardApplyPermissionInput, DashboardChat, DashboardDefaultPermissionPreview,
+  AgentRegistrationList, AgentRegistrationView, AgentStatusView, AgentTestView, CallAnswerApply, CallAnswerChange,
+  CallAnswerDefaultChange, CallAnswerDefaultPreview, CallAnswerList, CallAnswerPreview, DashboardApplyDefaultPermissionInput, DashboardApplyPermissionInput, DashboardChat, DashboardDefaultPermissionPreview,
   DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionChange, DashboardPermissionLevel, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSendLogFilter, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
   LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
   ViewerListMessagesInput, ViewerMessagePage, ViewerRetryResult, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
@@ -143,9 +143,11 @@ export interface AgentClient {
   applyRegister(preview: AgentRegisterPreview): Promise<AgentRegisterResult>;
   previewRevoke(id: string): Promise<AgentRegistrationView>;
   applyRevoke(id: string): Promise<AgentRegistrationList>;
-  listCallAnswer(): Promise<CallAnswerKey[]>;
+  listCallAnswer(): Promise<CallAnswerList>;
   previewCallAnswer(input: CallAnswerChange): Promise<CallAnswerPreview>;
-  applyCallAnswer(input: CallAnswerChange): Promise<CallAnswerKey[]>;
+  applyCallAnswer(input: CallAnswerApply): Promise<CallAnswerList>;
+  previewDefaultCallAnswer(on: boolean): Promise<CallAnswerDefaultPreview>;
+  applyDefaultCallAnswer(input: CallAnswerDefaultChange): Promise<CallAnswerList>;
 }
 
 export function agentClient(): AgentClient {
@@ -165,6 +167,8 @@ export function agentClient(): AgentClient {
     listCallAnswer: () => unwrapDashboard(agent.listCallAnswer()),
     previewCallAnswer: (input) => unwrapDashboard(agent.previewCallAnswer(input)),
     applyCallAnswer: (input) => unwrapDashboard(agent.applyCallAnswer(input)),
+    previewDefaultCallAnswer: (on) => unwrapDashboard(agent.previewDefaultCallAnswer({ on })),
+    applyDefaultCallAnswer: (input) => unwrapDashboard(agent.applyDefaultCallAnswer(input)),
   };
 }
 

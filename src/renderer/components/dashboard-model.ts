@@ -37,6 +37,16 @@ export function filterChatsByName(chats: readonly DashboardChat[], query: string
   return chats.filter((chat) => chat.title.toLocaleLowerCase().includes(needle));
 }
 
+/** 權限頁聊天室列表的種類篩選：全部、個人（direct）、群組（direct 以外）。 */
+export const CHAT_KIND_FILTERS = ['all', 'direct', 'group'] as const;
+export type ChatKindFilter = typeof CHAT_KIND_FILTERS[number];
+
+/** 純函式：依種類篩選；排序不變。 */
+export function filterChatsByKind(chats: readonly DashboardChat[], kind: ChatKindFilter): DashboardChat[] {
+  if (kind === 'all') return [...chats];
+  return chats.filter((chat) => (chat.chatType === 'direct') === (kind === 'direct'));
+}
+
 /** 純函式：套用一筆更新後的列表（權限變更後 main 回傳的那一列）；排序不變。 */
 export function replaceChat(chats: readonly DashboardChat[], updated: DashboardChat): DashboardChat[] {
   const key = chatKey(updated);

@@ -36,26 +36,34 @@ interface CallLogDbRow {
 export class CallRepository {
   constructor(private readonly db: DatabaseSync) {}
 
-  /** 這個聊天室的「可接聽」是否開著。 */
-  isCallAnswer(chatType: string, chatId: string): boolean {
-    return this.db.prepare('SELECT 1 FROM call_answer WHERE chat_type = ? AND chat_id = ?').get(chatType, chatId) !== undefined;
+  /** 這個聊天室的個別接聽權限：true 可接聽、false 不可接聽、null 用預設。 */
+  getCallAnswer(chatType: string, chatId: string): boolean | null {
+    const row = this.db.prepare('SELECT allowed FROM call_answer WHERE chat_type = ? AND chat_id = ?').get(chatType, chatId) as
+      { allowed: number | bigint } | undefined;
+    return row ? Number(row.allowed) === 1 : null;
   }
 
-  /** 開關「可接聽」（IPC 專用）。 */
-  setCallAnswer(chatType: string, chatId: string, on: boolean): void {
-    if (on) {
-      this.db.prepare(`INSERT INTO call_answer(chat_type, chat_id) VALUES (?, ?)
-        ON CONFLICT(chat_type, chat_id) DO UPDATE SET updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)`).run(chatType, chatId);
-    } else {
+  /** 這個聊天室實際能不能接（個別設定，沒有時用 defaultOn）。 */
+  isCallAnswer(chatType: string, chatId: string, defaultOn: boolean): boolean {
+    return this.getCallAnswer(chatType, chatId) ?? defaultOn;
+  }
+
+  /** 設定個別接聽權限（IPC 專用）；null 刪掉個別設定、改用預設。 */
+  setCallAnswer(chatType: string, chatId: string, on: boolean | null): void {
+    if (on === null) {
       this.db.prepare('DELETE FROM call_answer WHERE chat_type = ? AND chat_id = ?').run(chatType, chatId);
+      return;
     }
+    this.db.prepare(`INSERT INTO call_answer(chat_type, chat_id, allowed) VALUES (?, ?, ?)
+      ON CONFLICT(chat_type, chat_id) DO UPDATE SET allowed = excluded.allowed, updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)`)
+      .run(chatType, chatId, on ? 1 : 0);
   }
 
-  /** 「可接聽」開著的聊天室（儀表板列表用）。 */
-  listCallAnswer(): { chatType: string; chatId: string }[] {
-    const rows = this.db.prepare('SELECT chat_type, chat_id FROM call_answer ORDER BY chat_type, chat_id').all() as unknown as
-      { chat_type: string; chat_id: string }[];
-    return rows.map((row) => ({ chatType: row.chat_type, chatId: row.chat_id }));
+  /** 有個別接聽權限的聊天室（儀表板列表用）。 */
+  listCallAnswer(): { chatType: string; chatId: string; on: boolean }[] {
+    const rows = this.db.prepare('SELECT chat_type, chat_id, allowed FROM call_answer ORDER BY chat_type, chat_id').all() as unknown as
+      { chat_type: string; chat_id: string; allowed: number | bigint }[];
+    return rows.map((row) => ({ chatType: row.chat_type, chatId: row.chat_id, on: Number(row.allowed) === 1 }));
   }
 
   appendLog(record: CallLogRecord): void {

@@ -1,6 +1,6 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
 import type { AgentConfigField, AgentConfigPreview, AgentConfigView, AgentQuestionView, AgentRegisterPreview, AgentRegisterResult,
-  AgentRegistrationList, AgentRegistrationView, AgentStatusView, AgentTestView, CallAnswerKey,
+  AgentRegistrationList, AgentRegistrationView, AgentStatusView, AgentTestView, CallAnswerDefaultPreview, CallAnswerKey, CallAnswerList,
   CallAnswerPreview, DashboardChat, DashboardDefaultPermissionPreview, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
   DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
@@ -193,11 +193,17 @@ export interface AgentIpcDeps {
   register(name: string, accountFolder: string): AgentRegisterResult;
   /** 刪除後回 true；不存在回 false。 */
   revoke(id: string): boolean;
+  /** 有個別接聽權限的聊天室。 */
   listCallAnswer(): CallAnswerKey[];
   /** 聊天室名稱；DB 沒有這個聊天室時回 null。 */
   chatTitle(chatType: string, chatId: string): string | null;
-  isCallAnswer(chatType: string, chatId: string): boolean;
-  setCallAnswer(chatType: string, chatId: string, on: boolean): void;
+  /** 個別接聽權限；null 用預設。 */
+  getCallAnswer(chatType: string, chatId: string): boolean | null;
+  setCallAnswer(chatType: string, chatId: string, on: boolean | null): void;
+  getDefaultCallAnswer(): boolean;
+  setDefaultCallAnswer(on: boolean): void;
+  /** 沒有個別接聽權限的聊天室數（預設值改變時一起改變）。 */
+  countDefaultCallAnswer(): number;
 }
 
 export interface AgentIpcOptions {
@@ -205,7 +211,7 @@ export interface AgentIpcOptions {
   /** 寫入後通知組裝點記 log（只記欄位名稱）。 */
   onConfigChanged?: (fields: AgentConfigField[]) => void;
   onQuestionDecided?: (decision: 'allow' | 'reject') => void;
-  onCallAnswerChanged?: (change: { chatType: string; on: boolean }) => void;
+  onCallAnswerChanged?: (change: { chatType: string | null; on: boolean | null }) => void;
   /** 登記或取消登記後通知組裝點記 log（只記帳號資料夾，不記名稱或 token）。 */
   onRegistrationChanged?: (change: { action: 'register' | 'revoke'; accountFolder: string }) => void;
 }
@@ -222,9 +228,11 @@ export interface AgentIpcHandlers {
   applyRegister(input: unknown): DashboardIpcResult<AgentRegisterResult>;
   previewRevoke(input: unknown): DashboardIpcResult<AgentRegistrationView>;
   applyRevoke(input: unknown): DashboardIpcResult<AgentRegistrationList>;
-  listCallAnswer(): DashboardIpcResult<CallAnswerKey[]>;
+  listCallAnswer(): DashboardIpcResult<CallAnswerList>;
   previewCallAnswer(input: unknown): DashboardIpcResult<CallAnswerPreview>;
-  applyCallAnswer(input: unknown): DashboardIpcResult<CallAnswerKey[]>;
+  applyCallAnswer(input: unknown): DashboardIpcResult<CallAnswerList>;
+  previewDefaultCallAnswer(input: unknown): DashboardIpcResult<CallAnswerDefaultPreview>;
+  applyDefaultCallAnswer(input: unknown): DashboardIpcResult<CallAnswerList>;
 }
 
 export { createAgentIpcHandlers, diffAgentConfig, registerAgentIpc } from './agent-ipc.js';
