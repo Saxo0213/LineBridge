@@ -1,6 +1,6 @@
 // F3〈刪除訊息〉：社群訊息從所有成員端刪除（delete_message）；LineUia 的 partial class。LineBridge 新寫。
-// 實測依據：docs/reference/uia-group-actions.md §3.1（右鍵選單）、§3.3（刪除流程）、§3.3.1（捲動）。
-// 不切前景：右鍵與捲動用 PostMessage，選單、對話框、確認框用 UIA Invoke。訊息 Name 只用來比對，不回傳。
+// 實測依據：docs/reference/uia-group-actions.md §3.1（右鍵選單）、§3.3（刪除流程）、§3.3.2（聊天室搜尋）。
+// 不切前景：右鍵與聊天室搜尋用 PostMessage（點擊、WM_CHAR、Enter），選單、對話框、確認框用 UIA Invoke。不捲動。訊息 Name 只用來比對，不回傳。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -21,13 +21,20 @@ internal static partial class LineUia {
     public string AlertTextClass;
     public HashSet<string> AlertTextContains;
     public HashSet<string> ConfirmName;
+    // 聊天室搜尋（標題列「搜尋聊天」；只認聊天室面板底下的元素，主視窗左上的聊天清單搜尋不碰）。
+    public string SearchPanelClass;
+    public HashSet<string> SearchButtonName;
+    public string SearchBoxClass;
+    public HashSet<string> SearchCloseName;
+    public HashSet<string> SearchNextName;
+    public string SearchCounterClass;
+    public System.Text.RegularExpressions.Regex SearchCounter;   // 「第幾筆/共幾筆」
   }
 
   const int MaxDeleteNames = 4;
-  const int DefaultMaxScroll = 60;
-  const int WheelDelta = 120;
-  const uint WmMouseWheel = 0x020A;
-  const int ScrollSettleMs = 150;
+  const int MaxDeleteQueryChars = 200;
+  const int MaxSearchHits = 20;
+  const int SearchOpenWaitMs = 2000, SearchCounterWaitMs = 4000, SearchStepWaitMs = 2000, SearchCloseWaitMs = 1500;
   const int VisibleMarginPx = 10;
   // 自己的泡泡右緣離項目右緣約 58 px（開發電腦實測），75 px 落在最短的泡泡內。
   const int OwnClickInsetX = 75, OtherClickInsetX = 110;
@@ -157,35 +164,114 @@ internal static partial class LineUia {
     return !r.IsEmpty && !Double.IsInfinity(r.X) && !Double.IsInfinity(r.Y) && r.Width > 0 && r.Height > 0;
   }
 
-  // 對頂層視窗送一格滾輪（lParam 是螢幕座標）。delta > 0 往上（較舊的訊息）。
-  static bool PostWheel(IntPtr window, System.Windows.Rect list, int delta) {
-    int x = (int)(list.X + list.Width / 2), y = (int)(list.Y + list.Height / 2);
-    IntPtr wParam = (IntPtr)(delta << 16);
-    IntPtr lParam = (IntPtr)((y << 16) | (x & 0xFFFF));
-    bool ok = PostMessageW(window, WmMouseWheel, wParam, lParam);
-    Thread.Sleep(ScrollSettleMs);
-    return ok;
+  // 目標整則在訊息清單可見範圍內（上下各留 VisibleMarginPx）。
+  static bool FullyVisible(DeleteTarget t) {
+    if (t.Item == null) return false;
+    System.Windows.Rect list = RectOf(t.List), r = RectOf(t.Item);
+    return UsableRect(list) && UsableRect(r) && r.Top >= list.Top + VisibleMarginPx && r.Bottom <= list.Bottom - VisibleMarginPx;
   }
 
-  // 捲動 + 訊息定位：目標整則在清單可見範圍內才回傳。找不到時往上捲，最多 maxScroll 格。
-  static DeleteTarget ScrollToTarget(Profile profile, LineProcess line, string title, HashSet<string> names, int maxScroll) {
-    for (int step = 0; ; step++) {
-      DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
-      System.Windows.Rect list = RectOf(t.List);
-      if (!UsableRect(list)) throw new UiaFailure("uia_delete_not_visible");
-      int delta;
-      if (t.Item == null) {
-        delta = WheelDelta;
-      } else {
-        System.Windows.Rect r = RectOf(t.Item);
-        if (!UsableRect(r)) throw new UiaFailure("uia_delete_not_visible");
-        if (r.Top >= list.Top + VisibleMarginPx && r.Bottom <= list.Bottom - VisibleMarginPx) return t;
-        // 比清單還高的訊息無法整則顯示。
-        if (r.Height > list.Height - 2 * VisibleMarginPx) throw new UiaFailure("uia_delete_not_visible");
-        delta = r.Top < list.Top + VisibleMarginPx ? WheelDelta : -WheelDelta;
+  // 1～2 訊息定位：畫面上有（整則可見）就直接用；沒有時用聊天室搜尋 query 跳過去（不捲動）。
+  static DeleteTarget FindDeleteTarget(Profile profile, LineProcess line, string title, HashSet<string> names, string query, int pollMs) {
+    DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
+    if (FullyVisible(t)) return t;
+    if (query == null) throw new UiaFailure(t.Item == null ? "uia_delete_message_not_found" : "uia_delete_not_visible");
+    return SearchToTarget(profile, line, title, names, query, pollMs);
+  }
+
+  // 聊天室面板底下（ClassName 鏈含 SearchPanelClass）的元素；主視窗左上的聊天清單搜尋不在面板裡。
+  static List<Node> PanelNodes(WindowTree tree, DeleteSpec spec, string cls, HashSet<string> names) {
+    string panel = "/" + spec.SearchPanelClass + "/";
+    return tree.Nodes.FindAll(delegate (Node n) {
+      return n.ClassName == cls && ("/" + n.Chain + "/").Contains(panel) && (names == null || names.Contains(LiveName(n)));
+    });
+  }
+
+  static WindowTree ChatTree(Profile profile, LineProcess line, string title) {
+    return LocateInput(profile, Observe(line, profile), title, true).Chat.Tree;
+  }
+
+  // 「第幾筆/共幾筆」：面板裡剛好一個符合格式的文字才算；沒有回 null。
+  static int[] SearchCounterOf(WindowTree tree, DeleteSpec spec) {
+    int[] found = null;
+    foreach (Node n in PanelNodes(tree, spec, spec.SearchCounterClass, null)) {
+      System.Text.RegularExpressions.Match m = spec.SearchCounter.Match(LiveName(n));
+      if (!m.Success) continue;
+      if (found != null) return null;
+      found = new int[] { Int32.Parse(m.Groups[1].Value), Int32.Parse(m.Groups[2].Value) };
+    }
+    return found;
+  }
+
+  static bool ClickNode(IntPtr window, Node n) {
+    System.Windows.Rect r = RectOf(n);
+    return UsableRect(r) && PostClickAt(window, r.X + r.Width / 2, r.Y + r.Height / 2);
+  }
+
+  // 聊天室搜尋：背景點標題列「搜尋聊天」→ 背景點面板裡的搜尋框、WM_CHAR 打 query → Enter → 讀「i/N」；
+  // 每一筆都重新定位，目標整則可見就停，否則背景點「下一筆」，最多 MaxSearchHits 筆。結束時一定關掉搜尋列（finally）。
+  static DeleteTarget SearchToTarget(Profile profile, LineProcess line, string title, HashSet<string> names, string query, int pollMs) {
+    DeleteSpec spec = profile.MessageDelete;
+    InputTarget chat = LocateInput(profile, Observe(line, profile), title, true);
+    IntPtr window = TopWindowHandle(chat, line);
+    WindowTree tree = chat.Chat.Tree;
+    if (PanelNodes(tree, spec, spec.SearchBoxClass, null).Count > 0) throw new UiaFailure("uia_delete_search_busy");
+    List<Node> buttons = PanelNodes(tree, spec, spec.ButtonClass, spec.SearchButtonName);
+    if (buttons.Count != 1 || !ClickNode(window, buttons[0])) throw new UiaFailure("uia_delete_search_failed").With("step", "button");
+    try {
+      Node box = null;
+      Stopwatch watch = Stopwatch.StartNew();
+      while (box == null) {
+        List<Node> boxes = PanelNodes(ChatTree(profile, line, title), spec, spec.SearchBoxClass, null);
+        if (boxes.Count == 1) box = boxes[0];
+        else if (watch.ElapsedMilliseconds >= SearchOpenWaitMs) throw new UiaFailure("uia_delete_search_failed").With("step", "box");
+        else Thread.Sleep(pollMs);
       }
-      if (step >= maxScroll) throw new UiaFailure(t.Item == null ? "uia_delete_message_not_found" : "uia_delete_not_visible");
-      if (!PostWheel(t.Window, list, delta)) throw new UiaFailure("uia_delete_click_failed");
+      if (!ClickNode(window, box)) throw new UiaFailure("uia_delete_search_failed").With("step", "box");
+      TypeBackground(window, query);
+      PostMessageW(window, WmKeyDown, (IntPtr)VkReturn, (IntPtr)1);
+      PostMessageW(window, WmKeyUp, (IntPtr)VkReturn, unchecked((IntPtr)(int)0xC0000001));
+      int[] counter = WaitSearchCounter(profile, line, title, spec, null, SearchCounterWaitMs, pollMs);
+      if (counter == null) throw new UiaFailure("uia_delete_message_not_found");
+      for (int hit = 0; hit < MaxSearchHits; hit++) {
+        DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
+        if (FullyVisible(t)) return t;
+        if (counter[0] >= counter[1]) break;
+        List<Node> next = PanelNodes(ChatTree(profile, line, title), spec, spec.ButtonClass, spec.SearchNextName);
+        if (next.Count != 1 || !ClickNode(window, next[0])) break;
+        counter = WaitSearchCounter(profile, line, title, spec, counter, SearchStepWaitMs, pollMs);
+        if (counter == null) break;
+      }
+      throw new UiaFailure("uia_delete_message_not_found");
+    } finally {
+      CloseChatSearch(profile, line, title, spec, window, pollMs);
+    }
+  }
+
+  // 等計數出現（before 是 null）或和 before 不同。
+  static int[] WaitSearchCounter(Profile profile, LineProcess line, string title, DeleteSpec spec, int[] before, int waitMs, int pollMs) {
+    Stopwatch watch = Stopwatch.StartNew();
+    while (true) {
+      int[] now = SearchCounterOf(ChatTree(profile, line, title), spec);
+      if (now != null && (before == null || now[0] != before[0])) return now;
+      if (watch.ElapsedMilliseconds >= waitMs) return null;
+      Thread.Sleep(pollMs);
+    }
+  }
+
+  // 背景點面板裡的「關閉搜尋欄位」，等搜尋框消失。關不掉不丟例外（刪除另外判斷目標是否可見）。
+  static void CloseChatSearch(Profile profile, LineProcess line, string title, DeleteSpec spec, IntPtr window, int pollMs) {
+    try {
+      List<Node> close = PanelNodes(ChatTree(profile, line, title), spec, spec.ButtonClass, spec.SearchCloseName);
+      if (close.Count != 1 || !ClickNode(window, close[0])) return;
+      Stopwatch watch = Stopwatch.StartNew();
+      while (PanelNodes(ChatTree(profile, line, title), spec, spec.SearchBoxClass, null).Count > 0 && watch.ElapsedMilliseconds < SearchCloseWaitMs) {
+        Thread.Sleep(pollMs);
+      }
+    } catch (UiaFailure) {
+      // 畫面變了：留給呼叫者重新定位。
+    } catch (ElementNotAvailableException) {
+      // 同上。
     }
   }
 
@@ -263,12 +349,14 @@ internal static partial class LineUia {
     return null;
   }
 
-  static Dictionary<string, object> DeleteMessage(Profile profile, LineProcess line, string title, List<string> nameList, bool own, int maxScroll) {
+  static Dictionary<string, object> DeleteMessage(Profile profile, LineProcess line, string title, List<string> nameList, bool own, string query, int pollMs) {
     DeleteSpec spec = profile.MessageDelete;
     if (spec == null) throw new UiaFailure("uia_delete_unsupported");
     var names = new HashSet<string>(nameList, StringComparer.Ordinal);
-    // 1～2 訊息定位與捲動。
-    DeleteTarget t = ScrollToTarget(profile, line, title, names, maxScroll);
+    // 1～2 訊息定位（畫面上沒有時聊天室搜尋）。搜尋列關掉後清單可能位移，重新定位一次，要還是整則可見。
+    FindDeleteTarget(profile, line, title, names, query, pollMs);
+    DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
+    if (!FullyVisible(t)) throw new UiaFailure(t.Item == null ? "uia_delete_message_not_found" : "uia_delete_not_visible");
     // 3 右鍵：點擊前一刻重讀 rect。項目比泡泡高（自己的單行訊息上方有空白），依序試項目內的幾個高度；
     // 點到空白會開出聊天室背景選單（沒有刪除、收回、檢舉），關掉後換下一個高度。點擊都在目標項目的 rect 內。
     System.Windows.Rect r = RectOf(t.Item);

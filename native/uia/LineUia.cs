@@ -47,7 +47,8 @@
 //                                                而且 alertWatchMs 內沒有 AlertWindow，才是 sent；出現 AlertWindow 就關閉，回 failed（alert:true）；
 //                                                關不掉回 unknown（alertOpen:true）
 //   這三個指令會改剪貼簿（paste_image，事後還原）、送 Ctrl+V（SendInput，送前確認前景）、按選檔視窗的「開啟」（會送出）。
-//   delete_message {title, chatType?, names, own, maxScroll?}  F3〈刪除訊息〉：社群訊息從所有成員端刪除（LineUia.Delete.cs）
+//   delete_message {title, chatType?, names, own, query?}  F3〈刪除訊息〉：社群訊息從所有成員端刪除（LineUia.Delete.cs）；
+//                                                畫面上沒有目標時用聊天室搜尋 query 跳過去（不捲動）
 // --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、is_subsequence、decide_delete_match、decide_delete_menu、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
@@ -161,7 +162,7 @@ internal static partial class LineUia {
     "uia_file_dialog_stuck",        // send_file：按「開啟」後時限內選檔視窗沒有關閉、按「開啟」後跳出訊息框但關不掉，或切換資料夾時選檔視窗自己關了（是否送出不確定；關不掉時 cause 帶原本的代碼）
     "uia_file_dialog_close_failed", // send_file：最後一次按「開啟」之前的核對失敗，但 WM_CLOSE 後 2 秒內選檔視窗（或它的訊息框）沒有消失；沒有送出，視窗留著要使用者處理（cause 帶原本的代碼）
     "uia_delete_unsupported",       // delete_message：這個 LINE 版本的白名單沒有 messageDelete
-    "uia_delete_message_not_found", // delete_message：捲動 maxScroll 格後訊息清單仍沒有符合的項目
+    "uia_delete_message_not_found", // delete_message：畫面上沒有符合的項目，聊天室搜尋也沒有跳到它（或沒有 query）
     "uia_delete_message_ambiguous", // delete_message：訊息清單有超過一個符合的項目
     "uia_delete_not_visible",       // delete_message：目標或訊息清單讀不到位置，或無法整則顯示在清單內
     "uia_delete_click_failed",      // delete_message：右鍵或滾輪的 PostMessage 失敗、座標落在視窗外
@@ -170,6 +171,8 @@ internal static partial class LineUia {
     "uia_delete_dialog_mismatch",   // delete_message：刪除範圍對話框沒有出現，或「全員的訊息記錄」不是剛好一個（已關閉；沒有刪除）
     "uia_delete_confirm_mismatch",  // delete_message：確認框沒有出現，或「確定」不是剛好一個（已關閉；沒有刪除）
     "uia_delete_result_unknown",    // delete_message：按「確定」失敗，或時限內目標沒有從清單消失（是否刪除不確定）
+    "uia_delete_search_busy",       // delete_message：聊天室搜尋列已經開著（使用者在用），不碰
+    "uia_delete_search_failed",     // delete_message：聊天室搜尋的按鈕、搜尋框、結果計數找不到，或打字沒對上（已關搜尋列）
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
   };
@@ -535,6 +538,13 @@ internal static partial class LineUia {
       s.AlertTextClass = Str(d, "alertTextClass");
       s.AlertTextContains = Names(d, "alertTextContains");
       s.ConfirmName = Names(d, "confirm");
+      s.SearchPanelClass = Str(d, "searchPanelClass");
+      s.SearchButtonName = Names(d, "searchButton");
+      s.SearchBoxClass = Str(d, "searchBoxClass");
+      s.SearchCloseName = Names(d, "searchClose");
+      s.SearchNextName = Names(d, "searchNext");
+      s.SearchCounterClass = Str(d, "searchCounterClass");
+      s.SearchCounter = Rx(Str(d, "searchCounter"));
       if (s.DeleteName.Overlaps(s.UnsendName) || s.DeleteName.Overlaps(s.ReportName) || s.UnsendName.Overlaps(s.ReportName)) throw Invalid();
       return s;
     }
@@ -950,13 +960,14 @@ internal static partial class LineUia {
     }
     List<string> deleteNames = null;
     bool deleteOwn = false;
-    int maxScroll = 0;
+    string deleteQuery = null;
     if (command == "delete_message") {
       title = RequireString(request, "title", MaxNameChars);
       chatType = OptionalText(request, "chatType");
       deleteNames = RequireDeleteNames(request);
       deleteOwn = RequireBool(request, "own");
-      maxScroll = OptionalInt(request, "maxScroll", 0, 200, DefaultMaxScroll);
+      if (request.ContainsKey("query")) deleteQuery = RequireString(request, "query", MaxDeleteQueryChars);
+      pollMs = OptionalInt(request, "pollMs", 25, 1000, 50);
     }
     // 檔案路徑最後檢查（其他參數不對時先回參數錯誤）；存在與否也在碰 LINE 之前。
     if (command == "paste_image" || command == "send_file") filePath = RequireFilePath(request);
@@ -1016,7 +1027,7 @@ internal static partial class LineUia {
           timeoutMs, pollMs, search);
       }
       if (command == "open_chat_by_message") return OpenChatByMessage(profile, scene, line, title, query, chatKind, timeoutMs, pollMs);
-      if (command == "delete_message") return DeleteMessage(profile, line, title, deleteNames, deleteOwn, maxScroll);
+      if (command == "delete_message") return DeleteMessage(profile, line, title, deleteNames, deleteOwn, deleteQuery, pollMs);
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
       if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs);

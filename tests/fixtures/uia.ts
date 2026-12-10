@@ -121,6 +121,8 @@ export const UIA_ERROR_CODES = [
   'uia_delete_dialog_mismatch',
   'uia_delete_confirm_mismatch',
   'uia_delete_result_unknown',
+  'uia_delete_search_busy',
+  'uia_delete_search_failed',
   'uia_element_unavailable',
   'uia_internal',
 ];

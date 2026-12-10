@@ -28,6 +28,15 @@ export const DELETE_ACTION_CODE_CASES: Array<[string, string]> = [
   ['uia_client_bad_response', 'delete_action_unknown'],
 ];
 
+/** deleteSearchQuery：[訊息原文, 最大長度, 預期搜尋字]。 */
+export const DELETE_SEARCH_QUERY_CASES: Array<[string, number, string | null]> = [
+  ['fake one line', 100, 'fake one line'],
+  ['\n  fake first line  \nfake second line', 100, 'fake first line'],
+  ['fake long text', 4, 'fake'],
+  ['假的中文訊息', 3, '假的中'],
+  ['   \n \n', 100, null],
+];
+
 /** decidePermission 的 delete 動作：[等級, 聊天室類型, 全域停送, 預期]。 */
 export const DELETE_POLICY = { unsendableChatTypes: ['community', 'thread'] as const, deletableChatTypes: ['community'] as const };
 export const DELETE_PERMISSION_CASES: Array<['hidden' | 'read' | 'confirm' | 'auto', 'direct' | 'group' | 'community' | 'thread', boolean, unknown]> = [

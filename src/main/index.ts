@@ -173,9 +173,9 @@ const SEND_CONFIG = {
   mediaRequestTimeoutMs: 40_000,
   imagePaste: { timeoutMs: 3_000, pollMs: 100, idleMs: 1_500, idleWaitMs: 10_000 },
   fileDialog: { dialogTimeoutMs: 5_000, pollMs: 50 },
-  /** F3〈刪除訊息〉：找不到目標時最多往上捲 60 格（約 5000 px）；讀 DB 找 messageId 最多 10 頁、每頁 100 則。 */
-  deleteAction: { maxScroll: 60 },
-  /** 捲動每格要重新讀整個視窗，60 格加上選單、對話框約 30～40 秒。 */
+  /** F3〈刪除訊息〉：畫面上沒有目標時用聊天室搜尋，搜尋字取訊息第一行最多 100 字；讀 DB 找 messageId 最多 10 頁、每頁 100 則。 */
+  deleteAction: { maxQueryChars: 100 },
+  /** 搜尋（最多逐筆看 20 筆結果）加上選單、對話框約 20～30 秒。 */
   deleteRequestTimeoutMs: 60_000,
   deleteLookup: { pageSize: 100, maxPages: 10 },
   /** 送出中的光暈：每隔這麼久重新讀 LINE 視窗位置。 */
@@ -945,9 +945,9 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
         : { ok: false, code: found.code, cause: found.cause ?? null, action: 'delete' });
       return found;
     },
-    deleteMessage: async (title, chatType, names, own, signal) => {
+    deleteMessage: async (title, chatType, names, own, text, signal) => {
       const startedAt = Date.now();
-      const deleted = await deleteAction.deleteMessage(title, chatType, names, own, signal);
+      const deleted = await deleteAction.deleteMessage(title, chatType, names, own, text, signal);
       // 只記結果與代碼，不記聊天室或訊息。
       logger.info('send', 'delete', deleted.ok ? { ok: true, own, elapsedMs: Date.now() - startedAt }
         : { ok: false, code: deleted.code, cause: deleted.cause, own, elapsedMs: Date.now() - startedAt });

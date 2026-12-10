@@ -1,5 +1,5 @@
-// F3〈刪除訊息〉「刪除工具」元件：呼叫 LineUia delete_message（捲動 → 訊息定位 → 右鍵選單 → 選單判斷 → 對話框 → 確認框 → 結果檢查）。
-// LineBridge 新寫。只依賴 uia-client 的介面，不碰 db。預期 Name 是聊天內容：只傳給 LineUia，不回傳給 agent、不寫 log。
+// F3〈刪除訊息〉「刪除工具」元件：呼叫 LineUia delete_message（訊息定位 → 畫面上沒有時聊天室搜尋 → 右鍵選單 → 選單判斷 → 對話框 → 確認框 → 結果檢查）。
+// LineBridge 新寫。只依賴 uia-client 的介面，不碰 db。預期 Name 與搜尋字是聊天內容：只傳給 LineUia，不回傳給 agent、不寫 log。
 import { uiaCauseOf, type UiaClient } from '../uia-client.js';
 
 /**
@@ -11,15 +11,15 @@ export const DELETE_ACTION_ERROR_CODES = ['delete_action_failed', 'delete_action
 export type DeleteActionErrorCode = typeof DELETE_ACTION_ERROR_CODES[number];
 
 export interface DeleteActionConfig {
-  /** 找不到時最多往上捲幾格（LineUia 範圍 0～200）。 */
-  maxScroll: number;
+  /** 聊天室搜尋字的最大長度（取訊息第一行）。 */
+  maxQueryChars: number;
 }
 
 export type DeleteActionResult = { ok: true } | { ok: false; code: DeleteActionErrorCode; cause: string };
 
 export interface DeleteAction {
-  /** names：去掉已讀欄後的預期 Name（1～4 個）；own：自己的訊息。 */
-  deleteMessage(title: string, chatType: string, names: readonly string[], own: boolean, signal: AbortSignal): Promise<DeleteActionResult>;
+  /** names：去掉已讀欄後的預期 Name（1～4 個）；own：自己的訊息；text：訊息原文（畫面上沒有時拿來做聊天室搜尋）。 */
+  deleteMessage(title: string, chatType: string, names: readonly string[], own: boolean, text: string, signal: AbortSignal): Promise<DeleteActionResult>;
 }
 
 /** 按下確認之後才會出現的代碼，以及 LineUia 程序可能已經動手但沒有回應的 uia-client 代碼。 */
@@ -31,10 +31,18 @@ export function deleteActionCode(cause: string): DeleteActionErrorCode {
   return UNKNOWN_CAUSES.has(cause) ? 'delete_action_unknown' : 'delete_action_failed';
 }
 
+/** 純函式：聊天室搜尋字 = 訊息第一個非空白行（去頭尾空白），最多 maxChars 個字元；沒有可用的字回 null（不搜尋）。 */
+export function deleteSearchQuery(text: string, maxChars: number): string | null {
+  const line = text.split(/\r?\n/).map((part) => part.trim()).find((part) => part.length > 0);
+  if (line === undefined) return null;
+  return Array.from(line).slice(0, maxChars).join('');
+}
+
 export function createDeleteAction(client: UiaClient, config: DeleteActionConfig): DeleteAction {
   return {
-    async deleteMessage(title, chatType, names, own, signal) {
-      const response = await client.request('delete_message', { title, chatType, names: [...names], own, maxScroll: config.maxScroll }, signal);
+    async deleteMessage(title, chatType, names, own, text, signal) {
+      const query = deleteSearchQuery(text, config.maxQueryChars);
+      const response = await client.request('delete_message', { title, chatType, names: [...names], own, ...(query ? { query } : {}) }, signal);
       if (!response.ok) return { ok: false, code: deleteActionCode(response.code), cause: uiaCauseOf(response) };
       if (response.result !== 'deleted') return { ok: false, code: 'delete_action_unknown', cause: 'uia_client_bad_response' };
       return { ok: true };
