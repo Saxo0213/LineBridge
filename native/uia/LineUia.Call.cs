@@ -249,39 +249,9 @@ internal static partial class LineUia {
   }
 
   // ---------------- call_action ----------------
-  // 操作前的前景不是 LINE／LineCall 時，操作完（成功或失敗）若前景變成 LINE／LineCall，就還給原本的視窗（回應帶 foreground）。
+  // 前景：LINE 自己把通知與通話視窗拉到前景，LineBridge 不還原（還原後 LINE 會再搶回，只多一次閃爍）。
   static Dictionary<string, object> CallAction(Profile profile, LineProcess line, string action) {
     CallSpec spec = RequireCallSpec(profile);
-    IntPtr before = GetForegroundWindow();
-    bool beforeIsLine = IsCallProcessWindow(spec, line, before);
-    try {
-      Dictionary<string, object> r = CallActionCore(spec, profile, line, action);
-      r["foreground"] = RestoreCallForeground(spec, line, before, beforeIsLine);
-      return r;
-    } catch (UiaFailure f) {
-      f.Extra["foreground"] = RestoreCallForeground(spec, line, before, beforeIsLine);
-      throw;
-    }
-  }
-
-  static bool IsCallProcessWindow(CallSpec spec, LineProcess line, IntPtr window) {
-    if (window == IntPtr.Zero) return false;
-    uint pid;
-    if (GetWindowThreadProcessId(window, out pid) == 0) return false;
-    if (line.ProcessIds.Contains((int)pid)) return true;
-    foreach (Process p in Process.GetProcessesByName(spec.ProcessName)) using (p) if (p.Id == (int)pid) return true;
-    return false;
-  }
-
-  static string RestoreCallForeground(CallSpec spec, LineProcess line, IntPtr before, bool beforeIsLine) {
-    bool valid = before != IntPtr.Zero && IsWindow(before);
-    string decision = DecideRestore(valid, valid && beforeIsLine, IsCallProcessWindow(spec, line, GetForegroundWindow()));
-    if (decision != "restore") return decision;
-    string method = ReturnForeground(before);
-    return method == "failed" ? "restore_failed" : "restored";
-  }
-
-  static Dictionary<string, object> CallActionCore(CallSpec spec, Profile profile, LineProcess line, string action) {
     List<CallWindow> windows = CallWindows(spec, line);
     CallWindow active = FirstOf(windows, spec.VoiceClass) ?? FirstOf(windows, spec.GroupClass) ?? FirstOf(windows, spec.VideoClass);
     CallWindow toast = FirstOf(windows, spec.ToastClass);
