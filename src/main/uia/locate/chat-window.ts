@@ -81,9 +81,17 @@ export interface ChatWindowFinder {
   /**
    * `expectation` 有傳時，同名聊天室照 F3〈同名聊天室〉用訊息內容確認。
    * `searchFirst`：不讀目前篩選的清單，直接用聊天清單搜尋框找（delete_message 用；F3〈刪除訊息〉）。
+   * `onRoute`：告訴呼叫者這次走哪一條路（記 log 用）。
    */
-  find(title: string, signal: AbortSignal, expectation?: ChatContentExpectation, options?: { searchFirst?: boolean }): Promise<ChatWindowResult>;
+  find(title: string, signal: AbortSignal, expectation?: ChatContentExpectation,
+    options?: { searchFirst?: boolean; onRoute?: (route: ChatWindowRoute) => void }): Promise<ChatWindowResult>;
 }
+
+/**
+ * 找聊天室窗走的路：open（已開著，比對通過）、current（目前篩選的清單）、search（聊天清單搜尋框）、
+ * all（切「全部」篩選）、message（用訊息搜尋開啟，同名聊天室）。
+ */
+export type ChatWindowRoute = 'open' | 'current' | 'search' | 'all' | 'message';
 
 export interface ChatWindowConfig {
   /** open_chat 等標題出現的上限與輪詢間隔（毫秒；LineUia 的範圍 500～15000、50～2000）。 */
@@ -227,6 +235,7 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
         if (read.ok && names && (read.window === 'main' || read.window === 'separate') && verifyMessages(names, expectation, config.format)) {
           // contentVerified 的意義是「同名聊天室要靠內容分辨」（呼叫者據此只送一則，send_same_name_single_item）。
           // 捷徑一律比對內容，但只有 DB 有其他同名聊天室時才算同名（0.1.12 誤設成 true，每批只送得出一則；測試電腦實測）。
+          options?.onRoute?.('open');
           return { ok: true, title, window: read.window, alreadyOpen: true, titleMatch: null, chatKind: null,
             contentVerified: expectation.others.length > 0, lineVersion: versionOf(read) ?? null };
         }
@@ -248,6 +257,7 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       else if (useSearch) found = searched;
       else found = await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
       const filterOption = currentFilter ? { currentFilter: true } : useSearch ? { search: true } : {};
+      options?.onRoute?.(currentFilter ? 'current' : useSearch ? 'search' : 'all');
       if (!found.ok) return failed(found.code === 'uia_chat_not_found' ? 'chat_window_not_found' : 'chat_window_find_failed', found);
       const candidates = parseCandidates(found.candidates);
       if (!candidates) return failed('chat_window_bad_response', found);
@@ -256,6 +266,7 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
         // 0.1.44：同名聊天室用預覽分不出來時，改用目標獨有的一句訊息搜尋開啟（F3〈同名聊天室〉）。沒點開任何列就回原本的錯誤。
         const byMessage = expectation && !chosen.result.ok && MESSAGE_FALLBACK_CODES.has(chosen.result.code)
           ? await openByMessage(client, config, title, expectation, kind, signal) : null;
+        if (byMessage) options?.onRoute?.('message');
         return byMessage ?? chosen.result;
       }
       const contentVerified = expectation !== undefined && !(candidates.length === 1 && expectation.others.length === 0);

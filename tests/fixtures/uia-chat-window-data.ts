@@ -77,10 +77,17 @@ export const FINDER_SEARCH_FIRST_TABLE: WindowTable = {
   find_chat: (p) => (p.search === true || p.currentFilter === true ? found([RAW_CANDIDATE]) : { ok: false, code: 'uia_filter_switch_failed' }),
   open_chat: (p) => (p.search === true ? OPENED : { ok: false, code: 'uia_test_wrong_mode' }),
 };
-export const FINDER_SEARCH_FIRST_CASES: { searchFirst: boolean; expected: unknown }[] = [
-  { searchFirst: true, expected: FINDER_OPEN_EXPECTED },
-  { searchFirst: false, expected: { ok: false, code: 'chat_window_open_failed', cause: 'uia_test_wrong_mode' } },
+export const FINDER_SEARCH_FIRST_CASES: { searchFirst: boolean; expected: unknown; routes: string[] }[] = [
+  { searchFirst: true, expected: FINDER_OPEN_EXPECTED, routes: ['search'] },
+  { searchFirst: false, expected: { ok: false, code: 'chat_window_open_failed', cause: 'uia_test_wrong_mode' }, routes: ['current'] },
 ];
+/** FINDER_SEARCH_CASES 各案例走的路（onRoute）。 */
+export const FINDER_SEARCH_ROUTES: Record<string, string[]> = {
+  'search finds it': ['search'],
+  'search fails, filter switch finds it': ['all'],
+};
+/** 已開著而且比對通過：走 open。 */
+export const FINDER_OPEN_ROUTES = ['open'];
 export const FINDER_PREEXISTING_TABLE: WindowTable = {
   find_chat: found([RAW_CANDIDATE]),
   open_chat: { ok: false, code: 'uia_open_title_preexisting', version: MEASURED_VERSION, window: 'separate' },

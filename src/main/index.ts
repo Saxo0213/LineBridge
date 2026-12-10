@@ -879,10 +879,11 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     expectations,
     findWindow: async (title, signal, expectation) => {
       const startedAt = Date.now();
-      const found = await finder.find(title, signal, expectation);
-      // 0.1.39：只記開啟結果與耗時（含等使用者閒置的時間），不記聊天室。
-      logger.info('send', 'chat_window', found.ok ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, elapsedMs: Date.now() - startedAt }
-        : { ok: false, code: found.code, cause: found.cause ?? null, elapsedMs: Date.now() - startedAt });
+      let route: string | null = null;
+      const found = await finder.find(title, signal, expectation, { onRoute: (value) => { route = value; } });
+      // 0.1.39：只記開啟結果、耗時（含等使用者閒置的時間）與走的路（route），不記聊天室。
+      logger.info('send', 'chat_window', found.ok ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, elapsedMs: Date.now() - startedAt }
+        : { ok: false, code: found.code, cause: found.cause ?? null, route, elapsedMs: Date.now() - startedAt });
       return found;
     },
     checkState: (title, signal) => stateChecker.check(title, signal),
@@ -952,9 +953,12 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   const deleteTool = createDeleteMessageTool<ChatContentExpectation>({
     lookup,
     findWindow: async (title, signal, expectation) => {
-      const found = await finder.find(title, signal, expectation, { searchFirst: true });
-      logger.info('send', 'chat_window', found.ok ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, action: 'delete' }
-        : { ok: false, code: found.code, cause: found.cause ?? null, action: 'delete' });
+      const startedAt = Date.now();
+      let route: string | null = null;
+      const found = await finder.find(title, signal, expectation, { searchFirst: true, onRoute: (value) => { route = value; } });
+      logger.info('send', 'chat_window', found.ok
+        ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, elapsedMs: Date.now() - startedAt, action: 'delete' }
+        : { ok: false, code: found.code, cause: found.cause ?? null, route, elapsedMs: Date.now() - startedAt, action: 'delete' });
       return found;
     },
     deleteMessage: async (title, chatType, names, neighbors, own, text, signal) => {
@@ -1311,7 +1315,19 @@ async function startMcpServer(): Promise<void> {
       recent: recentTextMessages(targetMessages, UIA_CONFIG.recentTextMessages),
     };
   };
-  const findTool = createFindChatWindowTool({ finder: createChatWindowFinder(uiaClient, UIA_CONFIG.chatWindow), expectations });
+  const chatWindowFinder = createChatWindowFinder(uiaClient, UIA_CONFIG.chatWindow);
+  const findTool = createFindChatWindowTool({ expectations, finder: {
+    // 記開啟結果、耗時與走的路（route），不記聊天室。
+    find: async (title, signal, expectation) => {
+      const startedAt = Date.now();
+      let route: string | null = null;
+      const found = await chatWindowFinder.find(title, signal, expectation, { onRoute: (value) => { route = value; } });
+      logger.info('send', 'chat_window', found.ok
+        ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, elapsedMs: Date.now() - startedAt, action: 'find' }
+        : { ok: false, code: found.code, cause: found.cause ?? null, route, elapsedMs: Date.now() - startedAt, action: 'find' });
+      return found;
+    },
+  } });
   // T5.2：find_chat_window 有傳 chatType + chatId 時檢查那個聊天室；只帶名稱時，系統用名稱在 DB 找出同名的聊天室
   // （標題、暱稱、顯示名稱完全相同），每一個都要通過權限判斷。找不到或 DB 開啟失敗時回空陣列，權限判斷拒絕（fail-closed）。
   const resolveTarget = (call: PermissionToolCall): ResolvedTargets => {

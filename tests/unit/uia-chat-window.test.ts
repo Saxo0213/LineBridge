@@ -58,7 +58,7 @@ import {
   EXPECTED_LINE_UIA_EXE_EXISTS,
   type ContentFinderCase,
   type WindowTable,
-  FINDER_SEARCH_CASES, FINDER_SEARCH_FIRST_CASES, FINDER_SEARCH_FIRST_TABLE, WINDOW_EXPECTATION,
+  FINDER_SEARCH_CASES, FINDER_SEARCH_FIRST_CASES, FINDER_SEARCH_FIRST_TABLE, WINDOW_EXPECTATION, FINDER_SEARCH_ROUTES, FINDER_OPEN_ROUTES,
   MESSAGE_OPEN_CASES,
 } from '../fixtures/uia-chat-window-data.ts';
 
@@ -127,9 +127,25 @@ describe('createChatWindowFinder', () => {
     expect(await find(table)).toEqual(FINDER_OPEN_EXPECTED);
   });
 
-  it.each(FINDER_SEARCH_FIRST_CASES)('goes straight to the search box when searchFirst is $searchFirst', async ({ searchFirst, expected }) => {
+  it.each(FINDER_SEARCH_FIRST_CASES)('goes straight to the search box when searchFirst is $searchFirst', async ({ searchFirst, expected, routes }) => {
     const finder = createChatWindowFinder(tableClient(FINDER_SEARCH_FIRST_TABLE), FINDER_CONFIG);
-    expect(await finder.find(WINDOW_NAME, signal, { ...WINDOW_EXPECTATION, others: [] }, { searchFirst })).toEqual(expected);
+    const seen: string[] = [];
+    expect(await finder.find(WINDOW_NAME, signal, { ...WINDOW_EXPECTATION, others: [] }, { searchFirst, onRoute: (route) => seen.push(route) }))
+      .toEqual(expected);
+    expect(seen).toEqual(routes);
+  });
+
+  it.each(FINDER_SEARCH_CASES)('reports the route taken: $name', async ({ name, table }) => {
+    const seen: string[] = [];
+    await createChatWindowFinder(tableClient(table), FINDER_CONFIG).find(WINDOW_NAME, signal, undefined, { onRoute: (route) => seen.push(route) });
+    expect(seen).toEqual(FINDER_SEARCH_ROUTES[name]);
+  });
+
+  it('reports open for an already-open chat whose messages match', async () => {
+    const seen: string[] = [];
+    await createChatWindowFinder(tableClient(CONTENT_ALREADY_OPEN_FAST_CASE.table), FINDER_CONFIG)
+      .find(WINDOW_NAME, signal, CONTENT_ALREADY_OPEN_FAST_CASE.expectation, { onRoute: (route) => seen.push(route) });
+    expect(seen).toEqual(FINDER_OPEN_ROUTES);
   });
 
   it('treats a preexisting matching window as already open', async () => {

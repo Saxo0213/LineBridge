@@ -6,7 +6,7 @@ export type { UiaClient, UiaClientConfig, UiaClientErrorCode, UiaResponse } from
 // 定位層
 export { CHAT_WINDOW_ERROR_CODES, createChatWindowFinder, currentFilterEligible, decideCandidates, parseCandidates, publicCandidates } from './locate/chat-window.js';
 export type { CandidateDecision, ChatWindowCandidate, ChatWindowConfig, ChatWindowErrorCode, ChatWindowFinder,
-  ChatWindowResult, ParsedCandidate } from './locate/chat-window.js';
+  ChatWindowResult, ChatWindowRoute, ParsedCandidate } from './locate/chat-window.js';
 export { collectPlainTexts, decideByContent, deleteNeighborNames, expectedMessageNames, expectedReplyNames, listedMessageNames,formatDateLabel, formatTimeLabel, messageSearchQuery, parsePreview,
   previewExpectation, recentTextMessages, verifyMessages } from './locate/chat-content.js';
 export type { ChatContentExpectation, ChatContentFormat, ContentDecision, ExpectedMessage, ExpectedReply, ListedMessage,ParsedPreview, PreviewExpectation, SameNameChat,
