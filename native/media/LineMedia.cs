@@ -19,6 +19,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Windows.Automation;
 
 static class LineMedia {
   const byte KindAudio = 0x01;
@@ -276,14 +277,16 @@ static class LineMedia {
     foreach (Process p in Process.GetProcessesByName(processName)) using (p) pids.Add((uint)p.Id);
     if (pids.Count == 0) return IntPtr.Zero;
     IntPtr found = IntPtr.Zero;
-    var name = new StringBuilder(256);
+    // F9〈LINE 通話視窗〉的 class 是 UIA ClassName（Qt 視窗的 Win32 class 名稱不同），和 LineUia 一樣用 UIA 讀。
     EnumWindows((hwnd, _) => {
       uint pid;
       GetWindowThreadProcessId(hwnd, out pid);
       if (!pids.Contains(pid) || !IsWindowVisible(hwnd)) return true;
-      name.Length = 0;
-      GetClassName(hwnd, name, name.Capacity);
-      if (!classes.Contains(name.ToString())) return true;
+      try {
+        if (!classes.Contains(AutomationElement.FromHandle(hwnd).Current.ClassName ?? "")) return true;
+      } catch (Exception) {
+        return true;
+      }
       found = hwnd;
       return false;
     }, IntPtr.Zero);
@@ -346,7 +349,6 @@ static class LineMedia {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int max);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
   [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropVariant value);

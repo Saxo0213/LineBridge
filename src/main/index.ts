@@ -1046,6 +1046,7 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     if (!capture || (callId !== null && capture.callId !== callId)) return;
     capture.handle.stop();
     capture = null;
+    logger.info('call', 'media', { action: 'stop' });
   };
   const stream = new CallStreamServer({
     port: CALL_CONFIG.streamPort,
@@ -1055,6 +1056,7 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       if (!hello) return;
       const deviceId = settingsStore.getText(SETTINGS_KEYS.callCaptureDevice);
       if (!deviceId) logger.info('call', 'media', { code: 'media_device_not_set' });
+      logger.info('call', 'media', { action: 'start', audio: Boolean(deviceId), fps: hello.videoFps ?? 0 });
       capture = { callId, handle: media.startStream({
         deviceId: deviceId || null, fps: hello.videoFps ?? 0, processName: CALL_CONFIG.mediaProcessName,
         windowClasses: CALL_CONFIG.mediaWindowClasses,

@@ -108,6 +108,9 @@ $mediaArguments = @(
   "/out:$mediaOutput",
   "/reference:$(Join-Path $frameworkRoot 'System.Web.Extensions.dll')",
   "/reference:$(Join-Path $frameworkRoot 'System.Drawing.dll')",
+  "/reference:$(Join-Path $wpfRoot 'UIAutomationClient.dll')",
+  "/reference:$(Join-Path $wpfRoot 'UIAutomationTypes.dll')",
+  "/reference:$(Join-Path $wpfRoot 'WindowsBase.dll')",
   (Join-Path $nativeRoot 'media\LineMedia.cs')
 )
 & $compiler @mediaArguments

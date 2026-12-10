@@ -116,7 +116,9 @@ export class CallStreamServer {
     session?.socket.close(1000, 'call_ended');
     this.sessions.delete(callId);
     this.tokens.revoke(callId);
-    if (session) this.options.onSession?.(callId, null);
+    if (!session) return;
+    this.options.onLog?.({ callId, action: 'stream_close', result: 'call_ended' });
+    this.options.onSession?.(callId, null);
   }
 
   async shutdown(): Promise<void> {
