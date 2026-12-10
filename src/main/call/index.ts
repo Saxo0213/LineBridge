@@ -9,7 +9,7 @@ export const CALL_ERROR_CODES = [
 export type CallErrorCode = (typeof CALL_ERROR_CODES)[number];
 
 export { resamplePcm16, splitFrames } from './audio-resample.js';
-export { CallWatcher, nextCallState, type CallStatePort, type CallWatcherDeps, type ObservedCall, type ResolvedChat } from './call-watcher.js';
+export { CallWatcher, nextCallState, pickCallChat, suppressLeftCall, type CallStatePort, type CallWatcherDeps, type ObservedCall, type ResolvedChat } from './call-watcher.js';
 export {
   AUDIO_SAMPLE_RATES, audioFrameBytes, DEFAULT_SAMPLE_RATE, DEFAULT_VIDEO_FPS, encodeAudioFrame, encodeControl, encodeVideoFrame, FRAME_KIND,
   MAX_JPEG_BYTES, parseHello, type AudioSampleRate, type StreamControl, type StreamHello,

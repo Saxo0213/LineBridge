@@ -274,6 +274,18 @@ export class MessageQueryRepository {
     return rows.map((row) => ({ chatType: text(row.chat_type) as ChatType, chatId: text(row.chat_id) }));
   }
 
+  /** F9：這個聊天室最近一則通話事件（content.nativeContentType 6，例如「群組語音通話已開始。」）的時間；沒有時回 null。 */
+  latestCallEventAt(chatType: ChatType, chatId: string): number | null {
+    const rows = this.all(
+      `SELECT max(m.occurred_at) AS at FROM messages m
+       WHERE m.chat_type = $chatType AND m.chat_id = $chatId AND m.kind = 'event'
+         AND CAST(json_extract(m.content, '$.nativeContentType') AS TEXT) = '6'`,
+      { chatType, chatId },
+    );
+    const at = rows[0]?.at;
+    return typeof at === 'number' || typeof at === 'bigint' ? Number(at) : null;
+  }
+
   /**
    * Chats that have messages in the window, with counts, from the same row set queryTargetMessageRows returns for the same
    * filters (MESSAGE_SCOPE_WHERE_SQL, MESSAGE_FILTER_WHERE_SQL). Newest chat activity first.

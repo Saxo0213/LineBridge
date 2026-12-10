@@ -39,12 +39,41 @@ export function nextCallState(prev: CallState, observed: ObservedCall, chat: Res
   };
 }
 
+/**
+ * 純函式：自己離開、但群組通話還在進行時，聊天清單「通話已開始」還在，讀到的是 ringing。這不是新的來電：
+ * - active → ringing（同名或讀不到名稱）：記下這個名稱（left），當成 none。
+ * - 之後讀到同名的 ringing 都當成 none；讀到 none、別的名稱或 active 時清掉 left。
+ */
+export function suppressLeftCall(prev: CallState, observed: ObservedCall, left: string | null): { observed: ObservedCall; left: string | null } {
+  if (observed.phase === 'ringing' && left !== null && (observed.title === left || observed.title === null)) return { observed: { phase: 'none' }, left };
+  if (observed.phase === 'ringing' && prev.phase === 'active' && (observed.title === null || observed.title === prev.title)) {
+    const title = prev.title ?? observed.title;
+    return title === null ? { observed, left: null } : { observed: { phase: 'none' }, left: title };
+  }
+  return { observed, left: null };
+}
+
+/**
+ * 純函式：同名的聊天室有好幾個時，選最近有通話事件（「群組語音通話已開始。」等）的那一個：
+ * 最新的事件要在 windowMs 內，而且比其他候選都新；否則對不到（null）。只有一個候選時就是它。
+ */
+export function pickCallChat(candidates: readonly { chatType: ChatType; chatId: string; lastCallAt: number | null }[], now: number,
+  windowMs: number): ResolvedChat {
+  const [only] = candidates;
+  if (only && candidates.length === 1) return { chatType: only.chatType, chatId: only.chatId };
+  const recent = candidates.filter((c) => c.lastCallAt !== null && now - c.lastCallAt <= windowMs)
+    .sort((a, b) => (b.lastCallAt ?? 0) - (a.lastCallAt ?? 0));
+  const [first, second] = recent;
+  if (!first || (second && second.lastCallAt === first.lastCallAt)) return null;
+  return { chatType: first.chatType, chatId: first.chatId };
+}
+
 export interface CallWatcherDeps {
   port: CallStatePort;
   /** 名稱 → 聊天室（kind 是 direct／group 時只找那一種）。 */
   resolveChat(title: string, kind: 'direct' | 'group' | null): ResolvedChat;
   intervalMs: number;
-  /** 狀態改變時（callId、phase 或鏡頭）。 */
+  /** 狀態改變時（callId、phase、鏡頭，或晚一點才對到聊天室）。 */
   onChange(next: CallState, prev: CallState): void;
   onError?(code: string): void;
 }
@@ -55,6 +84,8 @@ export class CallWatcher {
   private abort = new AbortController();
   private lastError: string | null = null;
   private inflight: Promise<void> | null = null;
+  /** 自己離開、還在進行的群組通話名稱（suppressLeftCall）。 */
+  private left: string | null = null;
 
   constructor(private readonly deps: CallWatcherDeps) {}
 
@@ -102,10 +133,15 @@ export class CallWatcher {
       return;
     }
     this.lastError = null;
-    const chat = result.call.phase === 'none' || result.call.title === null ? null : this.deps.resolveChat(result.call.title, result.call.kind ?? null);
-    const next = nextCallState(this.state, result.call, chat, randomUUID());
+    const suppressed = suppressLeftCall(this.state, result.call, this.left);
+    this.left = suppressed.left;
+    const observed = suppressed.observed;
+    const chat = observed.phase === 'none' || observed.title === null ? null : this.deps.resolveChat(observed.title, observed.kind ?? null);
+    const next = nextCallState(this.state, observed, chat, randomUUID());
     const prev = this.state;
     this.state = next;
-    if (prev.callId !== next.callId || prev.phase !== next.phase || prev.camera !== next.camera) this.deps.onChange(next, prev);
+    if (prev.callId !== next.callId || prev.phase !== next.phase || prev.camera !== next.camera || prev.chatId !== next.chatId) {
+      this.deps.onChange(next, prev);
+    }
   }
 }

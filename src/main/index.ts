@@ -18,7 +18,7 @@ import { AgentEventRepository, AgentRegistrationRepository, AttachmentRepository
   type DatabaseSync } from './db/index.js';
 import { AgentConfigSchema, agentWantsEvent, AgentRunner, bearerToken, checkAcpBotPaths, hashAgentToken, identifyAgent, issueAgentToken,
   LAUNCHED_AGENT_ID, MessageTrigger, parseAgentConfigText, PermissionQuestions, RegistrationRequests, testAgent } from './agent/index.js';
-import { CallStreamServer, CallWatcher, type CallState, type CallStatePort } from './call/index.js';
+import { CallStreamServer, CallWatcher, pickCallChat, type CallState, type CallStatePort } from './call/index.js';
 import { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, createDashboardIpcHandlers, createDataIpcHandlers,
   createUpdateIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerUpdateIpc,
   createAgentIpcHandlers, registerAgentIpc, type AgentIpcDeps,
@@ -104,6 +104,8 @@ const CALL_CONFIG = {
   readTimeoutMs: 8_000,
   // 群組加入最長：開聊天室、加入、確認、等通話視窗（約 20 秒）。
   actionTimeoutMs: 30_000,
+  // 同名聊天室用通話事件分辨時，事件要在這段時間內。
+  callEventWindowMs: 10 * 60_000,
 } as const;
 
 /**
@@ -1037,10 +1039,11 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     intervalMs: CALL_CONFIG.watchIntervalMs,
     resolveChat: (title, kind) => {
       // 1 對 1 只找 direct，群組只找 group／room；名稱要完全相同而且只有一個（OCR 讀錯就對不到，不能接）。
+      // 同名的有好幾個時，選最近有通話事件的那一個（DB 同步到「通話已開始」之後才對得到）。
       const same = queries.listTargetsByExactName(title).filter((t) => kind === null
         || (kind === 'direct' ? t.chatType === 'direct' : t.chatType === 'group' || t.chatType === 'room'));
-      const only = same.length === 1 ? same[0] : undefined;
-      return only ? { chatType: only.chatType, chatId: only.chatId } : null;
+      return pickCallChat(same.map((t) => ({ ...t, lastCallAt: same.length > 1 ? queries.latestCallEventAt(t.chatType, t.chatId) : null })),
+        Date.now(), CALL_CONFIG.callEventWindowMs);
     },
     onChange: (next: CallState, prev: CallState) => {
       logger.info('call', 'state', { phase: next.phase, media: next.media, camera: next.camera });
@@ -1050,7 +1053,9 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       }
       // 新的來電：聊天室認得出來、不是 hidden、「可接聽」開著，agent 選了 call_incoming 才觸發。
       const chat = chatOf(next);
-      if (next.phase === 'ringing' && next.callId && next.callId !== prev.callId && next.chatType && next.chatId && next.title && next.media
+      // 新的來電，或同一通響鈴中晚一點才對到聊天室（同名群組要等 DB 同步到通話事件）。
+      const newlyKnown = next.callId !== prev.callId || prev.chatId === null;
+      if (next.phase === 'ringing' && next.callId && newlyKnown && next.chatType && next.chatId && next.title && next.media
           && chat && chat.callAnswer && callVisible(chat) && accountVerified
           && agentWantsEvent(parseAgentConfigText(settingsStore.getText(SETTINGS_KEYS.agentConfig)), 'call_incoming')) {
         agentRunner?.enqueue({ event: 'call_incoming', callId: next.callId, chatId: next.chatId, title: next.title, chatType: next.chatType,
