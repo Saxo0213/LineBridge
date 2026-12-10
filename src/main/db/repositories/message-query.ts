@@ -343,13 +343,22 @@ export class MessageQueryRepository {
    * F3〈標註〉的成員名單。來源：D:\LINEJS\packages\database\src\agent-repository.ts mentionRows（MEMBER_DISPLAY_NAME_SQL），
    * 改寫成 SQLite；line_accounts 換成 $ownMid（同檔頭），community_own_members LineBridge 沒有，社群的自己固定為 NULL；
    * thread 不合併上層社群的成員（LineBridge 沒有 resolveThreadParentChatId）。
+   * LineBridge 新增：conversation_members 只有社群會寫入（官方 DB 沒有群組成員名單），所以另外加上這個聊天室訊息的發話者
+   * （名稱同 SENDER_NAME_SQL 的好友暱稱、好友名稱、成員名稱）。沒發過言的群組成員對不到。
    */
   listMentionCandidates(chatType: ChatType, chatId: string): { members: { mid: string; name: string }[]; selfMid: string | null } {
     const rows = this.all(`SELECT cm.member_id AS mid,
          COALESCE(NULLIF(lc.nickname, ''), NULLIF(lc.display_name, ''), NULLIF(cm.display_name, '')) AS name
        FROM conversation_members cm
        LEFT JOIN line_contacts lc ON lc.mid = cm.member_id
-       WHERE cm.chat_type = $chatType AND cm.chat_id = $chatId`, { chatType, chatId });
+       WHERE cm.chat_type = $chatType AND cm.chat_id = $chatId
+       UNION
+       SELECT m.sender_id AS mid,
+         COALESCE(NULLIF(lc.nickname, ''), NULLIF(lc.display_name, ''), NULLIF(cm.display_name, '')) AS name
+       FROM (SELECT DISTINCT sender_id FROM messages WHERE chat_type = $chatType AND chat_id = $chatId AND sender_id IS NOT NULL) m
+       LEFT JOIN line_contacts lc ON lc.mid = m.sender_id
+       LEFT JOIN conversation_members cm ON cm.chat_type = $chatType AND cm.chat_id = $chatId AND cm.member_id = m.sender_id`,
+    { chatType, chatId });
     const ownMid = this.ownMid();
     return {
       members: rows.flatMap((row) => typeof row.mid === 'string' && typeof row.name === 'string' && row.name ? [{ mid: row.mid, name: row.name }] : []),

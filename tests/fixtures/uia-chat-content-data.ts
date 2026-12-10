@@ -151,6 +151,9 @@ const only = (recent: (typeof OWN_MESSAGE)[]): VerifyExpectation => ({ recent, o
 export const VERIFY_MATCH_CASES: VerifyCase[] = [
   { names: ['2026年12月8日', 'Fake Person A, fake hello, 上午 7:26'], expectation: only([OWN_MESSAGE, OTHER_MESSAGE]), expected: true },
   { names: ['fake, reply, 下午 1:05'], expectation: only([OWN_MESSAGE]), expected: true },
+  // 群組：自己的訊息結尾是「已讀 N」。
+  { names: ['fake, reply, 下午 1:05, 已讀 2'], expectation: only([OWN_MESSAGE]), expected: true },
+  { names: ['fake, reply, 下午 1:05, 已讀 x'], expectation: only([OWN_MESSAGE]), expected: false },
   { names: ['Fake Person A, fake hello, 上午 7:27', 'fake, reply, 下午 1:05, 已編輯'], expectation: only([OWN_MESSAGE, OTHER_MESSAGE]), expected: false },
   { names: [], expectation: only([OWN_MESSAGE]), expected: false },
 ];

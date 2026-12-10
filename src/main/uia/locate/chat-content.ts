@@ -293,6 +293,15 @@ export function messageSearchQuery(expectation: Pick<ChatContentExpectation, 're
 }
 
 /** 一則訊息在訊息清單上預期的完整 Name（F3〈同名聊天室〉第 3 項）。對方的訊息沒有寄件者名稱時無法組出，回空陣列。 */
+/** 純函式：去掉結尾的「, 已讀」或「, 已讀 N」；沒有已讀欄時原樣回傳。 */
+export function withoutReadLabel(name: string, format: ChatContentFormat): string {
+  const suffix = `${format.separator}${format.read}`;
+  const at = name.lastIndexOf(suffix);
+  if (at < 0) return name;
+  const rest = name.slice(at + suffix.length);
+  return rest === '' || /^ \d+$/.test(rest) ? name.slice(0, at) : name;
+}
+
 export function expectedMessageNames(message: ExpectedMessage, format: ChatContentFormat): string[] {
   const sep = format.separator;
   const time = formatTimeLabel(message.occurredAt, format);
@@ -308,7 +317,8 @@ export function expectedMessageNames(message: ExpectedMessage, format: ChatConte
 export function verifyMessages(names: readonly string[], expectation: Pick<ChatContentExpectation, 'recent' | 'others'>,
   format: ChatContentFormat): boolean {
   if (expectation.others.some((other) => !other.recentComplete)) return false;
-  const shown = new Set(names);
+  // 群組裡自己的訊息結尾是「已讀 N」（帶人數）：去掉已讀欄的 Name 也算出現（對上預期的「文字, 時間」）。
+  const shown = new Set(names.flatMap((name) => [name, withoutReadLabel(name, format)]));
   const shared = new Set(expectation.others.flatMap((other) => other.recent.flatMap((message) => expectedMessageNames(message, format))));
   return expectation.recent.some((message) => expectedMessageNames(message, format).some((name) => shown.has(name) && !shared.has(name)));
 }
