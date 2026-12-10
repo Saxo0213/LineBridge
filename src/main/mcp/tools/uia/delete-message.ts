@@ -143,10 +143,18 @@ async function deleteOne<Expectation>(deps: DeleteMessageDeps<Expectation>, inpu
   const looked = deps.lookup(input);
   if (typeof looked === 'string') return { state: 'failed', code: looked };
   const opened = await deps.findWindow(input.title, signal, looked.expectation);
-  if (!opened.ok) return { state: 'failed', code: opened.code, ...(opened.cause ? { cause: opened.cause } : {}) };
+  // 主視窗左側不在「聊天」分頁時找聊天室窗會失敗，但右側聊天室可能還開著：交給刪除工具確認標題與目標訊息 Name。
+  if (!opened.ok && !isChatTabInactive(opened)) {
+    return { state: 'failed', code: opened.code, ...(opened.cause ? { cause: opened.cause } : {}) };
+  }
   const deleted = await deps.deleteMessage(input.title, input.chatType, looked.names, looked.own, looked.text, signal);
   if (deleted.ok) return { state: 'sent' };
   return { state: deleted.code === 'delete_action_unknown' ? 'unknown' : 'failed', code: deleted.code, cause: deleted.cause };
+}
+
+/** 純函式：找聊天室窗失敗的原因是主視窗不在「聊天」分頁（下層代碼在 code 或 cause）。 */
+export function isChatTabInactive(failure: { code: string; cause?: string }): boolean {
+  return failure.code === 'uia_chat_tab_not_active' || failure.cause === 'uia_chat_tab_not_active';
 }
 
 /** 核准元件的介面（和 permissions 的 ApprovalBroker、system 的 approvalLogState 同形）。 */

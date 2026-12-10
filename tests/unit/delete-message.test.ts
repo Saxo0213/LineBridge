@@ -1,10 +1,11 @@
 // F3〈刪除訊息〉：delete_message 的純函式（參數、紀錄文字、代碼對應、權限、核准卡片項目）。只用假資料，只比對輸入→輸出。
 import { describe, expect, it } from 'vitest';
-import { deleteLogText, parseDeleteMessageArgs } from '../../src/main/mcp/index.ts';
+import { deleteLogText, isChatTabInactive, parseDeleteMessageArgs } from '../../src/main/mcp/index.ts';
 import { decidePermission } from '../../src/main/permissions/index.ts';
 import { deleteActionCode, deleteSearchQuery } from '../../src/main/uia/index.ts';
 import { pendingItemsView } from '../../src/renderer/components/dashboard-model.ts';
 import {
+  CHAT_TAB_INACTIVE_CASES,
   DELETE_ACTION_CODE_CASES,
   DELETE_LOG_TEXT_CASE,
   DELETE_NO_CONFIG_CASE,
@@ -26,6 +27,10 @@ describe('delete_message', () => {
 
   it.each(DELETE_ACTION_CODE_CASES)('maps %s', (cause, expected) => {
     expect(deleteActionCode(cause)).toEqual(expected);
+  });
+
+  it.each(CHAT_TAB_INACTIVE_CASES)('chat tab inactive %j', (failure, expected) => {
+    expect(isChatTabInactive(failure)).toEqual(expected);
   });
 
   it.each(DELETE_SEARCH_QUERY_CASES)('search query for %j (max %d)', (text, maxChars, expected) => {

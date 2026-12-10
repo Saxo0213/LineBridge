@@ -195,7 +195,7 @@ async function openByMessage(client: UiaClient, config: ChatWindowConfig, title:
   if ((opened.window !== 'main' && opened.window !== 'separate') || typeof opened.titleMatch !== 'string' || typeof opened.chatKind !== 'string') {
     return failed('chat_window_bad_response', opened);
   }
-  const read = await client.request('read_messages', { title, count: config.verifyItemCount }, signal);
+  const read = await client.request('read_messages', { title, count: config.verifyItemCount, ...kind }, signal);
   if (!read.ok) return failed('chat_window_verify_failed', read);
   const names = Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
   if (!names) return failed('chat_window_bad_response', read);
@@ -219,7 +219,7 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       // 而且通過開啟後同一套內容比對（verifyMessages：有目標獨有的訊息 Name），就是目標聊天室，不必再看清單。
       // 沒開、比對不通過、讀取失敗，都走原本的 find_chat／open_chat。
       if (expectation) {
-        const read = await client.request('read_messages', { title, count: config.verifyItemCount }, signal);
+        const read = await client.request('read_messages', { title, count: config.verifyItemCount, ...kind }, signal);
         const names = read.ok && Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
         if (read.ok && names && (read.window === 'main' || read.window === 'separate') && verifyMessages(names, expectation, config.format)) {
           // contentVerified 的意義是「同名聊天室要靠內容分辨」（呼叫者據此只送一則，send_same_name_single_item）。
@@ -274,7 +274,7 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       if (!contentVerified || !expectation) return result;
 
       // 開啟後的比對（F3〈同名聊天室〉第 3 項）。
-      const read = await client.request('read_messages', { title, count: config.verifyItemCount }, signal);
+      const read = await client.request('read_messages', { title, count: config.verifyItemCount, ...kind }, signal);
       if (!read.ok) return failed('chat_window_verify_failed', read);
       const names = Array.isArray(read.names) && read.names.every((name) => typeof name === 'string') ? read.names as string[] : null;
       if (!names) return failed('chat_window_bad_response', read);

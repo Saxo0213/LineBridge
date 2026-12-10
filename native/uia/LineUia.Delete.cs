@@ -34,10 +34,11 @@ internal static partial class LineUia {
   const int MaxDeleteNames = 4;
   const int MaxDeleteQueryChars = 200;
   const int MaxSearchHits = 20;
-  const int SearchOpenWaitMs = 2000, SearchCounterWaitMs = 4000, SearchStepWaitMs = 2000, SearchCloseWaitMs = 1500;
+  const int SearchClickWaitMs = 800, SearchClickTries = 3, SearchCounterWaitMs = 4000, SearchStepWaitMs = 2000;
   const int VisibleMarginPx = 10;
-  // 自己的泡泡右緣離項目右緣約 58 px（開發電腦實測），75 px 落在最短的泡泡內。
-  const int OwnClickInsetX = 75, OtherClickInsetX = 110;
+  // 右鍵的水平位置，依序試。自己的泡泡右緣離項目右緣約 58 px；別人的泡泡左緣離項目左緣約 56 px，
+  // 單字泡泡（「好」）右緣約在 100 px，110 px 點不到（開發電腦實測）。
+  static readonly int[] OwnClickInsetsX = { 75 }, OtherClickInsetsX = { 70, 110 };
   const int DeleteDialogWaitMs = 2000, DeleteResultWaitMs = 3000, DeletePollMs = 50;
 
   // 純函式：訊息項目 Name 去掉結尾的已讀欄（「, 已讀」「, 已讀 3」）。沒有已讀欄時原樣回傳。
@@ -203,9 +204,33 @@ internal static partial class LineUia {
     return found;
   }
 
+  // 背景點按鈕：先送 WM_MOUSEMOVE 讓 Qt 按鈕進入 hover，再按下放開；沒有 hover 時按鈕不接受點擊（開發電腦實測：
+  // 「搜尋聊天」「關閉搜尋欄位」只送按下放開時沒有作用）。
   static bool ClickNode(IntPtr window, Node n) {
     System.Windows.Rect r = RectOf(n);
-    return UsableRect(r) && PostClickAt(window, r.X + r.Width / 2, r.Y + r.Height / 2);
+    if (!UsableRect(r)) return false;
+    double x = r.X + r.Width / 2, y = r.Y + r.Height / 2;
+    POINT p;
+    if (!ToClient(window, x, y, out p)) return false;
+    PostMessageW(window, WmMouseMove, IntPtr.Zero, (IntPtr)((p.Y << 16) | (p.X & 0xFFFF)));
+    Thread.Sleep(BackgroundClickMs);
+    return PostClickAt(window, x, y);
+  }
+
+  // 背景點面板按鈕，直到 done 成立：Qt 按鈕的背景點擊時有時沒反應（開發電腦實測，同一顆按鈕第二次才生效），
+  // 每次點完等 SearchClickWaitMs，畫面沒變才重新找按鈕再點，最多 SearchClickTries 次。
+  static bool ClickPanelButtonUntil(Profile profile, LineProcess line, string title, DeleteSpec spec, IntPtr window,
+      HashSet<string> buttonName, Predicate<WindowTree> done, int pollMs) {
+    for (int attempt = 0; attempt < SearchClickTries; attempt++) {
+      List<Node> buttons = PanelNodes(ChatTree(profile, line, title), spec, spec.ButtonClass, buttonName);
+      if (buttons.Count != 1 || !ClickNode(window, buttons[0])) return false;
+      Stopwatch watch = Stopwatch.StartNew();
+      while (watch.ElapsedMilliseconds < SearchClickWaitMs) {
+        Thread.Sleep(pollMs);
+        if (done(ChatTree(profile, line, title))) return true;
+      }
+    }
+    return false;
   }
 
   // 聊天室搜尋：背景點標題列「搜尋聊天」→ 背景點面板裡的搜尋框、WM_CHAR 打 query → Enter → 讀「i/N」；
@@ -216,18 +241,12 @@ internal static partial class LineUia {
     IntPtr window = TopWindowHandle(chat, line);
     WindowTree tree = chat.Chat.Tree;
     if (PanelNodes(tree, spec, spec.SearchBoxClass, null).Count > 0) throw new UiaFailure("uia_delete_search_busy");
-    List<Node> buttons = PanelNodes(tree, spec, spec.ButtonClass, spec.SearchButtonName);
-    if (buttons.Count != 1 || !ClickNode(window, buttons[0])) throw new UiaFailure("uia_delete_search_failed").With("step", "button");
+    bool opened = ClickPanelButtonUntil(profile, line, title, spec, window, spec.SearchButtonName,
+      delegate (WindowTree t) { return PanelNodes(t, spec, spec.SearchBoxClass, null).Count == 1; }, pollMs);
     try {
-      Node box = null;
-      Stopwatch watch = Stopwatch.StartNew();
-      while (box == null) {
-        List<Node> boxes = PanelNodes(ChatTree(profile, line, title), spec, spec.SearchBoxClass, null);
-        if (boxes.Count == 1) box = boxes[0];
-        else if (watch.ElapsedMilliseconds >= SearchOpenWaitMs) throw new UiaFailure("uia_delete_search_failed").With("step", "box");
-        else Thread.Sleep(pollMs);
-      }
-      if (!ClickNode(window, box)) throw new UiaFailure("uia_delete_search_failed").With("step", "box");
+      if (!opened) throw new UiaFailure("uia_delete_search_failed").With("step", "button");
+      List<Node> boxes = PanelNodes(ChatTree(profile, line, title), spec, spec.SearchBoxClass, null);
+      if (boxes.Count != 1 || !ClickNode(window, boxes[0])) throw new UiaFailure("uia_delete_search_failed").With("step", "box");
       TypeBackground(window, query);
       PostMessageW(window, WmKeyDown, (IntPtr)VkReturn, (IntPtr)1);
       PostMessageW(window, WmKeyUp, (IntPtr)VkReturn, unchecked((IntPtr)(int)0xC0000001));
@@ -262,12 +281,9 @@ internal static partial class LineUia {
   // 背景點面板裡的「關閉搜尋欄位」，等搜尋框消失。關不掉不丟例外（刪除另外判斷目標是否可見）。
   static void CloseChatSearch(Profile profile, LineProcess line, string title, DeleteSpec spec, IntPtr window, int pollMs) {
     try {
-      List<Node> close = PanelNodes(ChatTree(profile, line, title), spec, spec.ButtonClass, spec.SearchCloseName);
-      if (close.Count != 1 || !ClickNode(window, close[0])) return;
-      Stopwatch watch = Stopwatch.StartNew();
-      while (PanelNodes(ChatTree(profile, line, title), spec, spec.SearchBoxClass, null).Count > 0 && watch.ElapsedMilliseconds < SearchCloseWaitMs) {
-        Thread.Sleep(pollMs);
-      }
+      if (PanelNodes(ChatTree(profile, line, title), spec, spec.SearchBoxClass, null).Count == 0) return;
+      ClickPanelButtonUntil(profile, line, title, spec, window, spec.SearchCloseName,
+        delegate (WindowTree t) { return PanelNodes(t, spec, spec.SearchBoxClass, null).Count == 0; }, pollMs);
     } catch (UiaFailure) {
       // 畫面變了：留給呼叫者重新定位。
     } catch (ElementNotAvailableException) {
@@ -361,15 +377,17 @@ internal static partial class LineUia {
     // 點到空白會開出聊天室背景選單（沒有刪除、收回、檢舉），關掉後換下一個高度。點擊都在目標項目的 rect 內。
     System.Windows.Rect r = RectOf(t.Item);
     if (!UsableRect(r)) throw new UiaFailure("uia_delete_not_visible");
-    double x = own ? r.Right - OwnClickInsetX : r.Left + OtherClickInsetX;
-    double[] ys = DeleteClickHeights(r);
+    var points = new List<System.Windows.Point>();
+    foreach (int inset in own ? OwnClickInsetsX : OtherClickInsetsX) {
+      foreach (double y in DeleteClickHeights(r)) points.Add(new System.Windows.Point(own ? r.Right - inset : r.Left + inset, y));
+    }
     HashSet<IntPtr> dialogsBefore = new HashSet<IntPtr>(LineTopWindowsOfClass(line, spec.DialogClass));
     IntPtr menu = IntPtr.Zero;
     AutomationElement deleteItem = null;
     var itemNames = new List<string>();
-    for (int attempt = 0; attempt < ys.Length; attempt++) {
+    for (int attempt = 0; attempt < points.Count; attempt++) {
       POINT p;
-      if (!ToClient(t.Window, x, ys[attempt], out p)) throw new UiaFailure("uia_delete_click_failed");
+      if (!ToClient(t.Window, points[attempt].X, points[attempt].Y, out p)) throw new UiaFailure("uia_delete_click_failed");
       HashSet<IntPtr> menusBefore = new HashSet<IntPtr>(LineTopWindowsOfClass(line, spec.MenuClass));
       IntPtr lParam = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
       PostMessageW(t.Window, WmMouseMove, IntPtr.Zero, lParam);
@@ -392,7 +410,7 @@ internal static partial class LineUia {
       } catch (Exception) {
         deleteItem = null;
       }
-      if (IsMessageMenu(itemNames, spec) || attempt == ys.Length - 1) break;
+      if (IsMessageMenu(itemNames, spec) || attempt == points.Count - 1) break;
       CloseMenu(menu);
       Thread.Sleep(BackgroundClickMs);
     }

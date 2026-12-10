@@ -281,7 +281,7 @@ internal static partial class LineUia {
     } else {
       // 0.1.41：那一列不在可見範圍內或主視窗最小化時，先用搜尋框找同一列再背景點（搜尋結果跟著目前的篩選，
       // 0.1.40 測試電腦實測；目標在這個篩選的清單裡，搜尋一定也找得到）。搜尋不到剛好一列才退回 Invoke。
-      Dictionary<string, object> searched = TryOpenBySearch(profile, scene, line, title, LiveName(item), timeoutMs, pollMs);
+      Dictionary<string, object> searched = TryOpenBySearch(profile, scene, line, title, LiveName(item), timeoutMs, pollMs, kind);
       if (searched != null) return searched;
       openMode = "invoke";
       // Invoke 會把 LINE 拉到前景：使用者在別的程式打字也會被打斷，所以先等閒置。
@@ -294,11 +294,13 @@ internal static partial class LineUia {
         throw new UiaFailure("uia_invoke_failed");
       }
     }
-    return WaitOpened(profile, line, title, index, openMode, timeoutMs, pollMs);
+    return WaitOpened(profile, line, title, index, openMode, timeoutMs, pollMs, kind);
   }
 
   // 點開候選後輪詢標題，直到剛好一個已開聊天室和 title 相符（DecideOpened）。
-  static Dictionary<string, object> WaitOpened(Profile profile, LineProcess line, string title, int index, string openMode, int timeoutMs, int pollMs) {
+  static Dictionary<string, object> WaitOpened(Profile profile, LineProcess line, string title, int index, string openMode, int timeoutMs, int pollMs,
+      ChatTypeKind kind) {
+    bool noCallButton = kind != null && kind.TitleNoCallButton;
     Stopwatch watch = Stopwatch.StartNew();
     while (true) {
       Thread.Sleep(pollMs);
@@ -309,7 +311,7 @@ internal static partial class LineUia {
         List<OpenTitle> opened = ReadTitles(profile, Observe(line, profile), out panelSeen);
         List<string> matches = TitleMatches(opened, title, profile);
         var kinds = new List<string>();
-        foreach (OpenTitle t in opened) kinds.Add(t.Kind);
+        foreach (OpenTitle t in opened) kinds.Add(noCallButton && t.Kind == "unknown" ? "group" : t.Kind);
         int chosen = DecideOpened(matches, kinds);
         if (chosen >= 0) {
           Dictionary<string, object> r = Ok();
@@ -555,7 +557,7 @@ internal static partial class LineUia {
       RequireOpenableCandidate(LiveName(item), title, null, profile, kind, rows.Count);
       if (!BackgroundClickRow(item, window, true)) throw new UiaFailure("uia_search_click_failed");
       clicked = true;
-      opened = WaitOpened(profile, line, title, matched[0], "message_search", timeoutMs, pollMs);
+      opened = WaitOpened(profile, line, title, matched[0], "message_search", timeoutMs, pollMs, kind);
     } finally {
       bool cleared = ClearSearch(profile, line, window, query, pollMs, clicked);
       if (opened != null) opened["searchCleared"] = cleared;
@@ -608,7 +610,7 @@ internal static partial class LineUia {
       Node item = items[index];
       RequireOpenableCandidate(LiveName(item), title, itemName, profile, kind, items.Count);
       if (!BackgroundClickRow(item, window, true)) throw new UiaFailure("uia_search_click_failed");
-      opened = WaitOpened(profile, line, title, index, "search", timeoutMs, pollMs);
+      opened = WaitOpened(profile, line, title, index, "search", timeoutMs, pollMs, kind);
     } finally {
       bool cleared = ClearSearch(profile, line, window, title, pollMs);
       if (opened != null) opened["searchCleared"] = cleared;
@@ -619,7 +621,7 @@ internal static partial class LineUia {
   // open_chat 退回 Invoke 前：搜尋 title，聊天區裡 Name 和 itemName 完全相同的列剛好一個才背景點它。
   // 搜尋不能用（沒有 chatSearch、搜尋框有字、搜尋失敗）或沒有剛好一列 → null（呼叫者照舊 Invoke）。點下去之後的失敗照常丟出。
   static Dictionary<string, object> TryOpenBySearch(Profile profile, Scene scene, LineProcess line, string title, string itemName,
-      int timeoutMs, int pollMs) {
+      int timeoutMs, int pollMs, ChatTypeKind kind) {
     if (profile.ChatSearch == null) return null;
     IntPtr window;
     try { window = EnterSearch(profile, scene, line, title, pollMs); } catch (UiaFailure) { return null; }
@@ -629,7 +631,7 @@ internal static partial class LineUia {
       try { rows = SearchChatRows(profile, line, pollMs); } catch (UiaFailure) { return null; }
       List<Node> same = rows.FindAll(delegate (Node n) { return LiveName(n) == itemName; });
       if (same.Count != 1 || !BackgroundClickRow(same[0], window, true)) return null;
-      opened = WaitOpened(profile, line, title, rows.IndexOf(same[0]), "search", timeoutMs, pollMs);
+      opened = WaitOpened(profile, line, title, rows.IndexOf(same[0]), "search", timeoutMs, pollMs, kind);
     } finally {
       bool cleared = ClearSearch(profile, line, window, title, pollMs);
       if (opened != null) opened["searchCleared"] = cleared;
@@ -718,12 +720,13 @@ internal static partial class LineUia {
   // T5.2 read_messages：標題相符的已開聊天室（用 DecideOpened 的同一套規則：剛好一個相符、所有已開聊天室標題都讀得到、
   // group_suffix 要 chatKind 是 group）在它所在的視窗裡找訊息清單，回傳最後 count 項的 Name（舊到新）。
   // 一個視窗只有一個 ChatMessagePanel，所以訊息清單要剛好一個，否則不知道是哪個聊天室的。只讀 Name，不 Invoke、不捲動。
-  static Dictionary<string, object> ReadMessages(Profile profile, Scene scene, string title, int count, string version) {
+  static Dictionary<string, object> ReadMessages(Profile profile, Scene scene, string title, int count, string version, ChatTypeKind kind) {
     bool panelSeen;
     List<OpenTitle> opened = ReadTitles(profile, scene, out panelSeen);
     if (opened.Count == 0) throw new UiaFailure("uia_chat_not_open");
+    bool noCallButton = kind != null && kind.TitleNoCallButton;
     var kinds = new List<string>();
-    foreach (OpenTitle t in opened) kinds.Add(t.Kind);
+    foreach (OpenTitle t in opened) kinds.Add(noCallButton && t.Kind == "unknown" ? "group" : t.Kind);
     int chosen = DecideOpened(TitleMatches(opened, title, profile), kinds);
     if (chosen < 0) throw new UiaFailure("uia_message_chat_not_found");
     WindowTree tree = opened[chosen].Tree;

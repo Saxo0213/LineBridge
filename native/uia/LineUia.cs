@@ -19,7 +19,7 @@
 //   current_title                                目前開著的聊天室標題與 chatKind（主視窗與個別視窗 ChatWindow）
 //   call_state                                   T11.6：目前的通話（phase、kind、media、title、camera、locked）；1 對 1 來電者用 PrintWindow＋OCR
 //   call_action {action}                         T11.6：answer、decline、hang_up、set_camera（背景操作，見 LineUia.Call.cs）
-//   read_messages {title, count?}                T5.2：標題相符的已開聊天室（剛好一個）訊息清單最後 count 項的 Name
+//   read_messages {title, count?, chatType?}     T5.2：標題相符的已開聊天室（剛好一個）訊息清單最後 count 項的 Name
 //                                                （F3〈同名聊天室〉：呼叫者用 DB 組出預期 Name 比對；不切篩選、不 Invoke、不送鍵）
 //   T5.3（F3〈元件拆分〉，每個指令是一個元件的一步，彼此不互相呼叫；都先做同一個「定位」：標題相符的已開聊天室剛好一個
 //   （DecideOpened 的規則），在主視窗時要在「聊天」分頁，它所在的視窗裡標題列剛好一個、輸入框剛好一個而且有 ValuePattern）：
@@ -237,6 +237,7 @@ internal static partial class LineUia {
     public Regex ListMemberCount;    // 人數欄（第 1 組是數字）；這個種類沒有人數欄時為 null（解析時仍用 nameFormat 辨認其他聊天室的「N人」）
     public int ListTrailingFields;   // 日期欄之後多出的欄數（社群的說明）
     public bool ListMemberFirst;     // 人數欄只在名稱後面第一欄或未讀數後面（社群：人數和未讀數同格式，不往後找）
+    public bool TitleNoCallButton;   // 標題列沒有通話鈕（社群）：開啟後 chatKind 是 unknown 時當作 group
   }
 
   internal sealed class Profile {
@@ -429,6 +430,7 @@ internal static partial class LineUia {
     /// T9.2 chatTypes（DB chatType → 種類名稱）與 chatTypeKinds（種類名稱 → listMemberCount、listTrailingFields）。
     /// 兩個都不能是空的；chatTypes 對應到的種類都要在 chatTypeKinds 裡。listMemberCount 是 null 表示沒有人數欄。
     /// listMemberFirst（可省略，預設 false）：人數欄只在名稱或未讀數後面，要有 listMemberCount。
+    /// titleNoCallButton（可省略，預設 false）：聊天室標題列沒有通話鈕（社群），開啟後 chatKind 讀成 unknown 時當作 group。
     /// </summary>
     static Dictionary<string, ChatTypeKind> ChatTypeKinds(Dictionary<string, object> v) {
       Dictionary<string, object> types = Obj(v, "chatTypes");
@@ -449,6 +451,11 @@ internal static partial class LineUia {
           kind.ListMemberFirst = (bool)memberFirst;
         }
         if (kind.ListMemberFirst && kind.ListMemberCount == null) throw Invalid();
+        object noCall;
+        if (k.TryGetValue("titleNoCallButton", out noCall)) {
+          if (!(noCall is bool)) throw Invalid();
+          kind.TitleNoCallButton = (bool)noCall;
+        }
         parsed[entry.Key] = kind;
       }
       var result = new Dictionary<string, ChatTypeKind>(StringComparer.Ordinal);
@@ -943,6 +950,7 @@ internal static partial class LineUia {
     if (command == "read_messages") {
       title = RequireString(request, "title", MaxNameChars);
       count = OptionalInt(request, "count", 1, MaxMessageCount, 30);
+      chatType = OptionalText(request, "chatType");
     }
     string query = null;
     if (command == "open_chat_by_message") {
@@ -1028,7 +1036,7 @@ internal static partial class LineUia {
       }
       if (command == "open_chat_by_message") return OpenChatByMessage(profile, scene, line, title, query, chatKind, timeoutMs, pollMs);
       if (command == "delete_message") return DeleteMessage(profile, line, title, deleteNames, deleteOwn, deleteQuery, pollMs);
-      if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
+      if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version, ChatTypeOf(chatType, profile));
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
       if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs);
       if (command == "send_enter") return SendEnter(profile, scene, line, title, media == "image" ? profile.ImageDraftValue : text, inputTick);
@@ -1420,7 +1428,8 @@ internal static partial class LineUia {
     return LocateInput(profile, scene, title, false);
   }
 
-  // community：F3〈刪除訊息〉社群標題列是「名稱, N人」而且沒有通話鈕（chatKind 讀成 unknown），unknown 當作 group。
+  // community：F3〈刪除訊息〉社群標題列是「名稱, N人」而且沒有通話鈕（chatKind 讀成 unknown），unknown 當作 group；
+  // 刪除不用輸入框，主視窗左側停在別的分頁（好友等）時右側聊天室仍開著，不要求「聊天」分頁。
   static InputTarget LocateInput(Profile profile, Scene scene, string title, bool community) {
     bool panelSeen;
     List<OpenTitle> opened = ReadTitles(profile, scene, out panelSeen);
@@ -1430,7 +1439,7 @@ internal static partial class LineUia {
     if (chosen < 0) throw new UiaFailure("uia_state_chat_not_found");
     OpenTitle chat = opened[chosen];
     WindowTree tree = chat.Tree;
-    if (tree.Kind == "main" && !tree.Nodes.Exists(delegate (Node n) { return profile.ChatsTab.IsMatch(n.Chain); })) {
+    if (!community && tree.Kind == "main" && !tree.Nodes.Exists(delegate (Node n) { return profile.ChatsTab.IsMatch(n.Chain); })) {
       throw new UiaFailure("uia_state_not_chat_tab");
     }
     int titleBars = tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.ChatTitleBar, n); }).Count;

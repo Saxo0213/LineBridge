@@ -28,6 +28,14 @@ export const DELETE_ACTION_CODE_CASES: Array<[string, string]> = [
   ['uia_client_bad_response', 'delete_action_unknown'],
 ];
 
+/** isChatTabInactive：找聊天室窗的失敗 → 是否為「不在聊天分頁」。 */
+export const CHAT_TAB_INACTIVE_CASES: Array<[{ code: string; cause?: string }, boolean]> = [
+  [{ code: 'chat_window_find_failed', cause: 'uia_chat_tab_not_active' }, true],
+  [{ code: 'uia_chat_tab_not_active' }, true],
+  [{ code: 'chat_window_find_failed', cause: 'uia_chat_not_found' }, false],
+  [{ code: 'chat_window_content_mismatch' }, false],
+];
+
 /** deleteSearchQuery：[訊息原文, 最大長度, 預期搜尋字]。 */
 export const DELETE_SEARCH_QUERY_CASES: Array<[string, number, string | null]> = [
   ['fake one line', 100, 'fake one line'],

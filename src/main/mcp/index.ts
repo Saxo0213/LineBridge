@@ -14,7 +14,7 @@ export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, 
 export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendItem, SendLogState, SendMediaPorts, SendTextPorts, SendToTargetDeps,
   SendToTargetInput } from './tools/uia/index.js';
 export { createDeleteApprovalGate, createDeleteMessageTool, DELETE_MESSAGE_DEFINITION, DELETE_MESSAGE_ERROR_CODES, deleteLogText,
-  parseDeleteMessageArgs } from './tools/uia/index.js';
+  isChatTabInactive, parseDeleteMessageArgs } from './tools/uia/index.js';
 export type { DeleteApprovalDeps, DeleteLookupCode, DeleteMessageDeps, DeleteMessageErrorCode, DeleteMessageInput,
   DeleteTargetInfo } from './tools/uia/index.js';
 // 讀取工具（tools/read/）：T3.3（F4〈工具〉）。

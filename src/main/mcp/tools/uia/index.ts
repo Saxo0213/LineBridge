@@ -8,7 +8,7 @@ export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, 
   SEND_TO_TARGET_ERROR_CODES, logError, logTextOf, sendMedia, sendText } from './send-to-target.js';
 // F3〈刪除訊息〉delete_message：社群訊息從所有成員端刪除。
 export { createDeleteApprovalGate, createDeleteMessageTool, DELETE_MESSAGE_DEFINITION, DELETE_MESSAGE_ERROR_CODES, deleteLogText,
-  parseDeleteMessageArgs } from './delete-message.js';
+  isChatTabInactive, parseDeleteMessageArgs } from './delete-message.js';
 export type { DeleteApprovalDeps, DeleteLookupCode, DeleteMessageDeps, DeleteMessageErrorCode, DeleteMessageInput,
   DeleteTargetInfo } from './delete-message.js';
 export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendItem, SendLogState, SendMediaPorts, SendTextPorts, SendToTargetDeps,
