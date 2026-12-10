@@ -78,6 +78,8 @@ export function resolveAgentMentions(text: string, candidates: readonly MentionC
 export interface MentionPlan {
   /** 交給 LineUia set_text 的標註：text 裡的範圍與成員名稱（去頭尾空白）。 */
   mentions: { start: number; end: number; name: string }[];
+  /** 實際輸入的文字：「@名稱」前面不是開頭或空白時補一個空白（LINE 只在這兩種位置跳出標註名單）；mentions 的範圍以它為準。 */
+  text: string;
   /** 標註完成後輸入框的 Value：每個「@名稱」換成 U+FFFC（LineUia MentionInputValue 相同規則）。 */
   inputText: string;
   /** 送出後訊息清單上的文字：每個「@名稱」換成「@」加成員名稱（LINE 存的是成員名稱，不是 agent 寫的大小寫）。 */
@@ -91,15 +93,22 @@ const MENTION_CHAT_TYPES: ReadonlySet<string> = new Set(['group', 'room', 'commu
 export function planMentions(text: string, candidates: readonly MentionCandidate[], selfMid: string | null, chatType: string): MentionPlan {
   const resolved = MENTION_CHAT_TYPES.has(chatType) ? resolveAgentMentions(text, candidates, selfMid, chatType) : [];
   const names = new Map(candidates.map((candidate) => [candidate.mid, candidate.name.trim()]));
-  const mentions = resolved.map((mention) => ({ start: mention.start, end: mention.end, name: names.get(mention.userId) ?? '' }));
+  const mentions: MentionPlan['mentions'] = [];
+  let typed = '';
   let inputText = '';
   let messageText = '';
   let pos = 0;
-  for (const mention of mentions) {
-    const before = text.slice(pos, mention.start);
+  for (const mention of resolved) {
+    let before = text.slice(pos, mention.start);
+    const previous = mention.start > 0 ? text.charAt(mention.start - 1) : '';
+    if (previous !== '' && !/\s/.test(previous)) before += ' ';
+    typed += before;
+    mentions.push({ start: typed.length, end: typed.length + (mention.end - mention.start), name: names.get(mention.userId) ?? '' });
+    typed += text.slice(mention.start, mention.end);
     inputText += `${before}\uFFFC`;
-    messageText += `${before}@${mention.name}`;
+    messageText += `${before}@${names.get(mention.userId) ?? ''}`;
     pos = mention.end;
   }
-  return { mentions, inputText: inputText + text.slice(pos), messageText: messageText + text.slice(pos) };
+  const rest = text.slice(pos);
+  return { mentions, text: typed + rest, inputText: inputText + rest, messageText: messageText + rest };
 }
