@@ -8,6 +8,7 @@ import { useText } from '../../shared/i18n/useText.js';
 import { agentClient, DashboardIpcError } from '../api.js';
 import { configFromForm, EMPTY_AGENT_FORM, fieldValue, formFromConfig, toggleItem, type AgentForm } from './agent-settings-model.js';
 import { AgentRegistrations } from './AgentRegistrations.js';
+import { CaptureDevice } from './CaptureDevice.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 
 const FIELD_TEXT = {
@@ -102,6 +103,7 @@ export function AgentSettings() {
         <button type="button" className="primary" onClick={save} disabled={busy}>{text('agent.save')}</button>
       </div>
     </section>
+    <CaptureDevice client={client} />
     {preview && <ConfirmDialog title={text('agent.confirmTitle')} busy={busy} onConfirm={apply} onCancel={() => setPreview(null)}>
       {preview.changes.length === 0 ? <p>{text('agent.confirmEmpty')}</p> : <ul>{preview.changes.map((field) => <li key={field}>
         {text(FIELD_TEXT[field])}：{show(fieldValue(preview.from, field))} → {show(fieldValue(preview.to, field))}

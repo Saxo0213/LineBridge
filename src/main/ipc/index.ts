@@ -1,6 +1,7 @@
 // ipc 模組對外介面（ARCHITECTURE〈模組化介面〉）：main 與 renderer 之間的 handler。
 import type { AgentConfigField, AgentConfigPreview, AgentConfigView, AgentQuestionView, AgentRegisterPreview, AgentRegisterResult,
   AgentRegistrationList, AgentRegistrationView, AgentStatusView, AgentTestView, CallAnswerDefaultPreview, CallAnswerKey, CallAnswerList,
+  CaptureDeviceList, CaptureDeviceTest, CaptureDeviceView,
   CallAnswerPreview, DashboardChat, DashboardDefaultPermissionPreview, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
   DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
@@ -204,6 +205,11 @@ export interface AgentIpcDeps {
   setDefaultCallAnswer(on: boolean): void;
   /** 沒有個別接聽權限的聊天室數（預設值改變時一起改變）。 */
   countDefaultCallAnswer(): number;
+  /** F9 媒體裝置 A：系統播放裝置清單（讀不到回 null）、目前選的 id、寫入、錄 3 秒的峰值。 */
+  listCaptureDevices(): Promise<CaptureDeviceView[] | null>;
+  getCaptureDevice(): string | null;
+  setCaptureDevice(id: string): void;
+  testCaptureDevice(id: string): Promise<CaptureDeviceTest>;
 }
 
 export interface AgentIpcOptions {
@@ -214,6 +220,8 @@ export interface AgentIpcOptions {
   onCallAnswerChanged?: (change: { chatType: string | null; on: boolean | null }) => void;
   /** 登記或取消登記後通知組裝點記 log（只記帳號資料夾，不記名稱或 token）。 */
   onRegistrationChanged?: (change: { action: 'register' | 'revoke'; accountFolder: string }) => void;
+  /** 媒體裝置 A 改變後通知組裝點記 log（不記裝置 id 或名稱）。 */
+  onCaptureDeviceChanged?: () => void;
 }
 
 export interface AgentIpcHandlers {
@@ -233,6 +241,9 @@ export interface AgentIpcHandlers {
   applyCallAnswer(input: unknown): DashboardIpcResult<CallAnswerList>;
   previewDefaultCallAnswer(input: unknown): DashboardIpcResult<CallAnswerDefaultPreview>;
   applyDefaultCallAnswer(input: unknown): DashboardIpcResult<CallAnswerList>;
+  listCaptureDevices(): Promise<DashboardIpcResult<CaptureDeviceList>>;
+  applyCaptureDevice(input: unknown): Promise<DashboardIpcResult<CaptureDeviceList>>;
+  testCaptureDevice(input: unknown): Promise<DashboardIpcResult<CaptureDeviceTest>>;
 }
 
 export { createAgentIpcHandlers, diffAgentConfig, registerAgentIpc } from './agent-ipc.js';

@@ -22,6 +22,8 @@ export interface CallStreamServerOptions {
   /** 這通電話是不是 active（只有 active 才接受連線）。 */
   isActive(callId: string): boolean;
   onLog?(entry: CallStreamLog): void;
+  /** 這通電話的連線通過驗證（hello）或已關閉（null）：開始／停止擷取聲音與影像。 */
+  onSession?(callId: string, hello: StreamHello | null): void;
   helloTimeoutMs?: number;
 }
 
@@ -110,9 +112,11 @@ export class CallStreamServer {
   /** 通話結束：送 end、關閉連線、token 失效。 */
   endCall(callId: string): void {
     this.sendControl(callId, { type: 'end' });
-    this.sessions.get(callId)?.socket.close(1000, 'call_ended');
+    const session = this.sessions.get(callId);
+    session?.socket.close(1000, 'call_ended');
     this.sessions.delete(callId);
     this.tokens.revoke(callId);
+    if (session) this.options.onSession?.(callId, null);
   }
 
   async shutdown(): Promise<void> {
@@ -155,12 +159,14 @@ export class CallStreamServer {
       this.options.onLog?.({ callId, action: 'stream_connect', result: 'ok' });
       socket.send(encodeControl({ type: 'ready', audio: { sampleRate: hello.sampleRate },
         video: hello.videoFps === null ? null : { fps: hello.videoFps } }));
+      this.options.onSession?.(callId, hello);
     });
     socket.on('close', () => {
       clearTimeout(timer);
       if (session && this.sessions.get(session.callId) === session) {
         this.sessions.delete(session.callId);
         this.options.onLog?.({ callId: session.callId, action: 'stream_close', result: 'ok' });
+        this.options.onSession?.(session.callId, null);
       }
     });
     socket.on('error', () => socket.terminate());

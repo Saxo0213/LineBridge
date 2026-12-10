@@ -64,6 +64,9 @@ const api: LineBridgeApi = {
     applyCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callApplyAnswer, input),
     previewDefaultCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callPreviewDefaultAnswer, input),
     applyDefaultCallAnswer: (input) => ipcRenderer.invoke(IPC_CHANNELS.callApplyDefaultAnswer, input),
+    listCaptureDevices: () => ipcRenderer.invoke(IPC_CHANNELS.callListCaptureDevices),
+    applyCaptureDevice: (input) => ipcRenderer.invoke(IPC_CHANNELS.callApplyCaptureDevice, input),
+    testCaptureDevice: (input) => ipcRenderer.invoke(IPC_CHANNELS.callTestCaptureDevice, input),
   },
 };
 

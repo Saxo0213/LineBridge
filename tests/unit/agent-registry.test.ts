@@ -68,6 +68,10 @@ function ipc(folder: string, verified: boolean) {
     getDefaultCallAnswer: () => false,
     setDefaultCallAnswer: () => undefined,
     countDefaultCallAnswer: () => 0,
+    listCaptureDevices: () => Promise.resolve([]),
+    getCaptureDevice: () => null,
+    setCaptureDevice: () => undefined,
+    testCaptureDevice: () => Promise.resolve({ ok: false, code: 'media_failed' }),
   };
   return { handlers: createAgentIpcHandlers(deps), registered };
 }

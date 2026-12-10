@@ -53,6 +53,9 @@ export const IPC_CHANNELS = {
   callApplyAnswer: 'call:applyAnswer',
   callPreviewDefaultAnswer: 'call:previewDefaultAnswer',
   callApplyDefaultAnswer: 'call:applyDefaultAnswer',
+  callListCaptureDevices: 'call:listCaptureDevices',
+  callApplyCaptureDevice: 'call:applyCaptureDevice',
+  callTestCaptureDevice: 'call:testCaptureDevice',
 } as const;
 
 /** F9〈設定〉agent 欄位（和 src/main/agent/agent-config.ts 相同；shared 不能 import main）。 */
@@ -199,6 +202,27 @@ export interface CallAnswerDefaultChange {
   from: boolean;
   to: boolean;
 }
+
+/** F9〈媒體裝置〉裝置 A：系統的播放裝置。 */
+export interface CaptureDeviceView {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+/** 裝置清單與目前選的裝置 id（沒選過是 null；選的裝置可能已經不在清單裡）。 */
+export interface CaptureDeviceList {
+  selected: string | null;
+  devices: CaptureDeviceView[];
+}
+
+export interface CaptureDeviceChange {
+  from: string | null;
+  to: string;
+}
+
+/** 「測試」：從裝置錄 3 秒的峰值（0～1）。 */
+export type CaptureDeviceTest = { ok: true; peak: number } | { ok: false; code: string };
 
 /**
  * T8.3 新版提示（SPEC〈發佈方式〉）。沒有新版本、或檢查失敗時都是 none（畫面不顯示任何提示）。
@@ -685,5 +709,9 @@ export interface LineBridgeApi {
     applyCallAnswer(input: CallAnswerApply): Promise<DashboardIpcResult<CallAnswerList>>;
     previewDefaultCallAnswer(input: { on: boolean }): Promise<DashboardIpcResult<CallAnswerDefaultPreview>>;
     applyDefaultCallAnswer(input: CallAnswerDefaultChange): Promise<DashboardIpcResult<CallAnswerList>>;
+    /** 媒體裝置 A：清單、儲存（確認視窗由清單列出前後的名稱；執行時目前值不是 from 就不寫入）、測試。 */
+    listCaptureDevices(): Promise<DashboardIpcResult<CaptureDeviceList>>;
+    applyCaptureDevice(input: CaptureDeviceChange): Promise<DashboardIpcResult<CaptureDeviceList>>;
+    testCaptureDevice(input: { id: string }): Promise<DashboardIpcResult<CaptureDeviceTest>>;
   };
 }

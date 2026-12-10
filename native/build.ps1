@@ -101,7 +101,19 @@ if ($LASTEXITCODE -ne 0) { throw "csc failed for LineUia (exit $LASTEXITCODE)" }
 $uiaWhitelist = Join-Path $binRoot 'uia-whitelist.json'
 Copy-Item -LiteralPath (Join-Path $uiaRoot 'uia-whitelist.json') -Destination $uiaWhitelist -Force
 
-foreach ($file in @($bridgeOutput, (Join-Path $outputRoot 'sqlite3mc_x64.dll'), $brokerOutput, $uiaOutput, $uiaWhitelist)) {
+# T11.3: F9 media helper (LineMedia.exe): WASAPI loopback of device A and call window capture.
+$mediaOutput = Join-Path $binRoot 'LineMedia.exe'
+$mediaArguments = @(
+  '/nologo', '/target:exe', '/platform:x64', '/optimize+',
+  "/out:$mediaOutput",
+  "/reference:$(Join-Path $frameworkRoot 'System.Web.Extensions.dll')",
+  "/reference:$(Join-Path $frameworkRoot 'System.Drawing.dll')",
+  (Join-Path $nativeRoot 'media\LineMedia.cs')
+)
+& $compiler @mediaArguments
+if ($LASTEXITCODE -ne 0) { throw "csc failed for LineMedia (exit $LASTEXITCODE)" }
+
+foreach ($file in @($bridgeOutput, (Join-Path $outputRoot 'sqlite3mc_x64.dll'), $brokerOutput, $uiaOutput, $uiaWhitelist, $mediaOutput)) {
   $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
   Write-Output ("{0}  {1} bytes  sha256={2}" -f (Split-Path $file -Leaf), (Get-Item -LiteralPath $file).Length, $hash)
 }

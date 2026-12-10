@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { ChatTypeSchema } from '../../shared/contracts/account.js';
 import { AGENT_CONFIG_FIELDS, IPC_CHANNELS, type AgentConfigField, type AgentConfigView, type AgentRegistrationList, type CallAnswerList,
-  type DashboardIpcErrorCode, type DashboardIpcResult } from '../../shared/ipc-contract.js';
+  type CaptureDeviceList, type DashboardIpcErrorCode, type DashboardIpcResult } from '../../shared/ipc-contract.js';
 import type { AgentIpcDeps, AgentIpcHandlers, AgentIpcOptions, IpcHandleTarget } from './index.js';
 
 /** 純函式：兩份設定之間改變的欄位（順序固定）。from 是 null 時全部欄位都算改變。 */
@@ -26,6 +26,9 @@ const CallAnswerApplySchema = z.strictObject({ chatType: ChatTypeSchema, chatId:
   from: z.boolean().nullable(), to: z.boolean().nullable() }).refine((value) => value.from !== value.to);
 const DefaultAnswerSchema = z.strictObject({ on: z.boolean() });
 const DefaultAnswerApplySchema = z.strictObject({ from: z.boolean(), to: z.boolean() }).refine((value) => value.from !== value.to);
+const DeviceIdSchema = z.string().min(1).max(512).refine((value) => !hasControl(value));
+const CaptureDeviceApplySchema = z.strictObject({ from: DeviceIdSchema.nullable(), to: DeviceIdSchema }).refine((value) => value.from !== value.to);
+const CaptureDeviceTestSchema = z.strictObject({ id: DeviceIdSchema });
 
 function sameConfig(a: AgentConfigView | null, b: AgentConfigView | null): boolean {
   return a === null || b === null ? a === b : diffAgentConfig(a, b).length === 0;
@@ -44,6 +47,15 @@ export function createAgentIpcHandlers(deps: AgentIpcDeps, options: AgentIpcOpti
     () => ({ ok: true as const, value: { defaultOn: deps.getDefaultCallAnswer(), items: deps.listCallAnswer() } }));
   const registrations = (): DashboardIpcResult<AgentRegistrationList> => guard('dashboard_read_failed',
     () => ({ ok: true as const, value: { account: deps.currentAccount(), items: deps.listRegistrations() } }));
+  const deviceList = async (): Promise<DashboardIpcResult<CaptureDeviceList>> => {
+    try {
+      const devices = await deps.listCaptureDevices();
+      if (!devices) return fail('dashboard_read_failed', 'media_unavailable');
+      return { ok: true, value: { selected: deps.getCaptureDevice(), devices } };
+    } catch {
+      return fail('dashboard_read_failed');
+    }
+  };
   const validate = (input: unknown): { ok: true; config: AgentConfigView } | { ok: false; result: DashboardIpcResult<never> } => {
     const checked = deps.validateConfig(input);
     return checked.ok ? checked : { ok: false, result: fail('dashboard_agent_config_invalid', checked.code) };
@@ -184,6 +196,29 @@ export function createAgentIpcHandlers(deps: AgentIpcDeps, options: AgentIpcOpti
       options.onCallAnswerChanged?.({ chatType: null, on: to });
       return answerList();
     },
+    listCaptureDevices: () => deviceList(),
+    applyCaptureDevice: async (input) => {
+      const parsed = CaptureDeviceApplySchema.safeParse(input);
+      if (!parsed.success) return fail('dashboard_invalid_input');
+      const { from, to } = parsed.data;
+      const list = await deviceList();
+      if (!list.ok) return list;
+      if (!list.value.devices.some((device) => device.id === to)) return fail('dashboard_invalid_input');
+      if (list.value.selected !== from) return fail('dashboard_config_changed');
+      const written = guard('dashboard_write_failed', () => { deps.setCaptureDevice(to); return { ok: true as const, value: null }; });
+      if (!written.ok) return written;
+      options.onCaptureDeviceChanged?.();
+      return { ok: true, value: { ...list.value, selected: to } };
+    },
+    testCaptureDevice: async (input) => {
+      const parsed = CaptureDeviceTestSchema.safeParse(input);
+      if (!parsed.success) return fail('dashboard_invalid_input');
+      try {
+        return { ok: true, value: await deps.testCaptureDevice(parsed.data.id) };
+      } catch {
+        return { ok: true, value: { ok: false, code: 'media_failed' } };
+      }
+    },
   };
 }
 
@@ -204,4 +239,7 @@ export function registerAgentIpc(target: IpcHandleTarget, handlers: AgentIpcHand
   target.handle(IPC_CHANNELS.callApplyAnswer, (_event, input) => handlers.applyCallAnswer(input));
   target.handle(IPC_CHANNELS.callPreviewDefaultAnswer, (_event, input) => handlers.previewDefaultCallAnswer(input));
   target.handle(IPC_CHANNELS.callApplyDefaultAnswer, (_event, input) => handlers.applyDefaultCallAnswer(input));
+  target.handle(IPC_CHANNELS.callListCaptureDevices, () => handlers.listCaptureDevices());
+  target.handle(IPC_CHANNELS.callApplyCaptureDevice, (_event, input) => handlers.applyCaptureDevice(input));
+  target.handle(IPC_CHANNELS.callTestCaptureDevice, (_event, input) => handlers.testCaptureDevice(input));
 }

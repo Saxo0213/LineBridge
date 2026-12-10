@@ -18,7 +18,7 @@ import { AgentEventRepository, AgentRegistrationRepository, AttachmentRepository
   type DatabaseSync } from './db/index.js';
 import { AgentConfigSchema, agentWantsEvent, AgentRunner, bearerToken, checkAcpBotPaths, hashAgentToken, identifyAgent, issueAgentToken,
   LAUNCHED_AGENT_ID, MessageTrigger, parseAgentConfigText, PermissionQuestions, RegistrationRequests, testAgent } from './agent/index.js';
-import { CallStreamServer, CallWatcher, pickCallChat, type CallState, type CallStatePort } from './call/index.js';
+import { CallStreamServer, CallWatcher, createMediaClient, pickCallChat, type CallState, type CallStatePort, type MediaClient, type MediaStream } from './call/index.js';
 import { ATTACHMENT_SCHEME_PRIVILEGES, createAttachmentProtocolHandler, createDashboardIpcHandlers, createDataIpcHandlers,
   createUpdateIpcHandlers, createViewerIpcHandlers, forwardDashboardEvents, registerDashboardIpc, registerDataIpc, registerUpdateIpc,
   createAgentIpcHandlers, registerAgentIpc, type AgentIpcDeps,
@@ -106,6 +106,12 @@ const CALL_CONFIG = {
   actionTimeoutMs: 30_000,
   // 同名聊天室用通話事件分辨時，事件要在這段時間內。
   callEventWindowMs: 10 * 60_000,
+  // F9〈媒體裝置〉：LineMedia.exe 錄裝置 A、擷取 LINE 通話視窗（F9〈LINE 通話視窗〉的通話中視窗）。
+  mediaExeName: 'LineMedia.exe',
+  mediaProcessName: 'LineCall',
+  mediaWindowClasses: ['VoiceCallWindow', 'GroupCallWindow', 'VideoCallWindow_QMLTYPE_75'],
+  // 設定頁「測試」：錄 3 秒。
+  mediaLevelMs: 3_000,
 } as const;
 
 /**
@@ -942,6 +948,12 @@ function createAgentTrigger(db: DatabaseSync): void {
 }
 
 /** F9 儀表板 IPC 的讀寫：agent 設定、測試、工具詢問、「可接聽」開關。DB 沒有開啟時設定與開關都讀不到。 */
+/** F9 LineMedia.exe（resources\bin）。 */
+function mediaClient(): MediaClient {
+  const binDir = app.isPackaged ? join(process.resourcesPath, 'bin') : join(app.getAppPath(), 'resources', 'bin');
+  return createMediaClient(join(binDir, CALL_CONFIG.mediaExeName));
+}
+
 function createAgentIpcDeps(db: DatabaseSync | null): AgentIpcDeps {
   const settingsStore = db ? new SettingsRepository(db) : null;
   const calls = db ? new CallRepository(db) : null;
@@ -995,6 +1007,10 @@ function createAgentIpcDeps(db: DatabaseSync | null): AgentIpcDeps {
     getDefaultCallAnswer: () => settingsStore?.getDefaultCallAnswer() ?? false,
     setDefaultCallAnswer: (on) => need(settingsStore).setDefaultCallAnswer(on),
     countDefaultCallAnswer: () => need(chats).listChats().filter((chat) => need(calls).getCallAnswer(chat.chatType, chat.chatId) === null).length,
+    listCaptureDevices: () => mediaClient().listDevices(),
+    getCaptureDevice: () => settingsStore?.getText(SETTINGS_KEYS.callCaptureDevice) || null,
+    setCaptureDevice: (id) => need(settingsStore).setText(SETTINGS_KEYS.callCaptureDevice, id),
+    testCaptureDevice: (id) => mediaClient().level(id, CALL_CONFIG.mediaLevelMs),
   };
 }
 
@@ -1023,9 +1039,32 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     ? { level: permissionStore.getLevel(state.chatType, state.chatId),
       callAnswer: calls.isCallAnswer(state.chatType, state.chatId, settingsStore.getDefaultCallAnswer()) }
     : null;
+  const media = mediaClient();
+  // 一次只有一通電話、一條連線：一個擷取子程序。聲音、影像只轉送，不存、不記錄。
+  let capture: { callId: string; handle: MediaStream } | null = null;
+  const stopCapture = (callId: string | null): void => {
+    if (!capture || (callId !== null && capture.callId !== callId)) return;
+    capture.handle.stop();
+    capture = null;
+  };
   const stream = new CallStreamServer({
     port: CALL_CONFIG.streamPort,
     isActive: (callId) => callWatcher?.current.callId === callId && callWatcher.current.phase === 'active',
+    onSession: (callId, hello) => {
+      stopCapture(null);
+      if (!hello) return;
+      const deviceId = settingsStore.getText(SETTINGS_KEYS.callCaptureDevice);
+      if (!deviceId) logger.info('call', 'media', { code: 'media_device_not_set' });
+      capture = { callId, handle: media.startStream({
+        deviceId: deviceId || null, fps: hello.videoFps ?? 0, processName: CALL_CONFIG.mediaProcessName,
+        windowClasses: CALL_CONFIG.mediaWindowClasses,
+        onFrame: (frame) => {
+          if (frame.kind === 'audio') stream.pushAudio(callId, frame.pcm, frame.sampleRate);
+          else if (frame.kind === 'video') stream.pushVideo(callId, frame.jpeg);
+          else logger.info('call', 'media', { code: frame.code });
+        },
+      }) };
+    },
     onLog: (entry) => {
       const state = callWatcher?.current;
       try {
@@ -1339,6 +1378,7 @@ async function startMcpServer(): Promise<void> {
       onConfigChanged: (fields) => logger.info('agent', 'config written', { fields: fields.join(',') }),
       onQuestionDecided: (decision) => logger.info('agent', 'question decided', { decision }),
       onCallAnswerChanged: ({ chatType, on }) => logger.info('call', 'answer switch', { chatType, on }),
+      onCaptureDeviceChanged: () => logger.info('call', 'capture device written'),
       onRegistrationChanged: ({ action, accountFolder }) => {
         logger.info('agent', 'registration', { action, folder: accountFolder });
         // token 只在登記完成的視窗顯示一次：視窗被隱藏時（0.1.27 測試電腦實測）帶到前面，畫面才會更新。
