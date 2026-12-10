@@ -280,6 +280,8 @@ export const JA = {
   'media.none': '（未選択）',
   'media.missing': '（システムにありません）',
   'media.isDefault': '（システム既定）',
+  'media.systemDefault': 'システム既定のスピーカー（設定不要）',
+  'media.systemDefaultEffect': 'LINE 通話だけでなく、このパソコンのすべての音（音楽、通知音など）を録音します。録音は通話中に agent がストリームに接続している間だけです。',
   'media.confirmTitle': 'メディアデバイス A を変更',
   'media.confirmBody': '{arg0} → {arg1}',
   'media.test': '3 秒録音テスト',

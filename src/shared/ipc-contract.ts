@@ -210,6 +210,9 @@ export interface CaptureDeviceView {
   isDefault: boolean;
 }
 
+/** 裝置 A 選「系統預設喇叭」時存的 id（錄開始錄音時的預設播放裝置；會錄到電腦上所有聲音）。 */
+export const SYSTEM_DEFAULT_CAPTURE_DEVICE = 'default';
+
 /** 裝置清單與目前選的裝置 id（沒選過是 null；選的裝置可能已經不在清單裡）。 */
 export interface CaptureDeviceList {
   selected: string | null;

@@ -1,7 +1,7 @@
 // F9〈設定〉媒體裝置 A：從系統播放裝置清單選一個，確認視窗列出前後的名稱，按「確認」才寫入；「測試」錄 3 秒顯示峰值。
 // 錄到的聲音只在 LineMedia.exe 的記憶體裡算峰值，不傳到畫面、不存。
 import { useCallback, useEffect, useState } from 'react';
-import type { CaptureDeviceList } from '../../shared/ipc-contract.js';
+import { SYSTEM_DEFAULT_CAPTURE_DEVICE, type CaptureDeviceList } from '../../shared/ipc-contract.js';
 import { useText } from '../../shared/i18n/useText.js';
 import { DashboardIpcError, type AgentClient } from '../api.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
@@ -21,6 +21,7 @@ export function CaptureDevice({ client }: { client: AgentClient }) {
 
   const nameOf = (id: string | null): string => {
     if (id === null) return text('media.none');
+    if (id === SYSTEM_DEFAULT_CAPTURE_DEVICE) return text('media.systemDefault');
     const device = list?.devices.find((item) => item.id === id);
     return device ? device.name : text('media.missing');
   };
@@ -44,7 +45,8 @@ export function CaptureDevice({ client }: { client: AgentClient }) {
       .finally(() => setBusy(false));
   };
 
-  const selectedMissing = list?.selected && !list.devices.some((device) => device.id === list.selected);
+  const selectedMissing = list?.selected && list.selected !== SYSTEM_DEFAULT_CAPTURE_DEVICE
+    && !list.devices.some((device) => device.id === list.selected);
   return <section className="panel">
     <h2>{text('media.title')}</h2>
     <p className="dashboard-empty">{text('media.hint')}</p>
@@ -55,6 +57,7 @@ export function CaptureDevice({ client }: { client: AgentClient }) {
           if (event.target.value !== '' && event.target.value !== list?.selected) setPending(event.target.value);
         }}>
           {(!list?.selected || selectedMissing) && <option value={list?.selected ?? ''}>{nameOf(list?.selected ?? null)}</option>}
+          {list && <option value={SYSTEM_DEFAULT_CAPTURE_DEVICE}>{text('media.systemDefault')}</option>}
           {list?.devices.map((device) => <option key={device.id} value={device.id}>
             {device.name}{device.isDefault ? ` ${text('media.isDefault')}` : ''}</option>)}
         </select>
@@ -65,6 +68,7 @@ export function CaptureDevice({ client }: { client: AgentClient }) {
     </div>
     {pending !== null && list && <ConfirmDialog title={text('media.confirmTitle')} busy={busy} onConfirm={apply} onCancel={() => setPending(null)}>
       <p>{text('media.confirmBody', { arg0: nameOf(list.selected), arg1: nameOf(pending) })}</p>
+      {pending === SYSTEM_DEFAULT_CAPTURE_DEVICE && <p className="dashboard-permission-effect">{text('media.systemDefaultEffect')}</p>}
     </ConfirmDialog>}
   </section>;
 }

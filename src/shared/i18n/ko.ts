@@ -280,6 +280,8 @@ export const KO = {
   'media.none': '(선택 안 함)',
   'media.missing': '(시스템에 없음)',
   'media.isDefault': '(시스템 기본값)',
+  'media.systemDefault': '시스템 기본 스피커(별도 설정 불필요)',
+  'media.systemDefaultEffect': 'LINE 통화뿐 아니라 이 컴퓨터의 모든 소리(음악, 알림음 등)를 녹음합니다. 녹음은 통화 중 agent가 스트림에 연결된 동안에만 합니다.',
   'media.confirmTitle': '미디어 장치 A 변경',
   'media.confirmBody': '{arg0} → {arg1}',
   'media.test': '3초 녹음 테스트',

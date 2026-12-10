@@ -280,6 +280,8 @@ export const EN = {
   'media.none': '(not set)',
   'media.missing': '(no longer present)',
   'media.isDefault': '(system default)',
+  'media.systemDefault': 'System default speaker (no setup needed)',
+  'media.systemDefaultEffect': 'Records all sound on this computer (music, notification sounds, …), not only the LINE call. Recording runs only during a call while an agent is connected to the stream.',
   'media.confirmTitle': 'Change media device A',
   'media.confirmBody': '{arg0} → {arg1}',
   'media.test': 'Record 3 s test',

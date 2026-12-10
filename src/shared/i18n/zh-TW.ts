@@ -281,6 +281,8 @@ export const ZH_TW = {
   'media.none': '（未選）',
   'media.missing': '（已不在系統裡）',
   'media.isDefault': '（系統預設）',
+  'media.systemDefault': '系統預設喇叭（不用另外設定）',
+  'media.systemDefaultEffect': '會錄到電腦上所有的聲音（音樂、通知音等），不只是 LINE 通話；只在通話中、agent 連上串流時錄音。',
   'media.confirmTitle': '將變更媒體裝置 A',
   'media.confirmBody': '{arg0} → {arg1}',
   'media.test': '錄 3 秒測試',

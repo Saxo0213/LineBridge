@@ -4,7 +4,7 @@
 // - 工具詢問的按鈕本身就是決定（同 T4.5 待確認送出）。
 import { z } from 'zod';
 import { ChatTypeSchema } from '../../shared/contracts/account.js';
-import { AGENT_CONFIG_FIELDS, IPC_CHANNELS, type AgentConfigField, type AgentConfigView, type AgentRegistrationList, type CallAnswerList,
+import { AGENT_CONFIG_FIELDS, IPC_CHANNELS, SYSTEM_DEFAULT_CAPTURE_DEVICE, type AgentConfigField, type AgentConfigView, type AgentRegistrationList, type CallAnswerList,
   type CaptureDeviceList, type DashboardIpcErrorCode, type DashboardIpcResult } from '../../shared/ipc-contract.js';
 import type { AgentIpcDeps, AgentIpcHandlers, AgentIpcOptions, IpcHandleTarget } from './index.js';
 
@@ -203,7 +203,7 @@ export function createAgentIpcHandlers(deps: AgentIpcDeps, options: AgentIpcOpti
       const { from, to } = parsed.data;
       const list = await deviceList();
       if (!list.ok) return list;
-      if (!list.value.devices.some((device) => device.id === to)) return fail('dashboard_invalid_input');
+      if (to !== SYSTEM_DEFAULT_CAPTURE_DEVICE && !list.value.devices.some((device) => device.id === to)) return fail('dashboard_invalid_input');
       if (list.value.selected !== from) return fail('dashboard_config_changed');
       const written = guard('dashboard_write_failed', () => { deps.setCaptureDevice(to); return { ok: true as const, value: null }; });
       if (!written.ok) return written;

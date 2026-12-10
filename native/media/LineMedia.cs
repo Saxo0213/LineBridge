@@ -1,8 +1,8 @@
 // F9〈媒體裝置〉〈通話串流接口〉：LineMedia.exe（LineBridge 新寫）。
 // 指令：
 //   devices                         → stdout 一行 JSON：播放裝置清單（id、name、isDefault）
-//   level <deviceId> <ms>           → stdout 一行 JSON：從裝置 loopback 錄 ms 毫秒的峰值（0～1）
-//   stream <deviceId|-> <fps> <process> <class,class,…>
+//   level <deviceId|default> <ms>   → stdout 一行 JSON：從裝置 loopback 錄 ms 毫秒的峰值（0～1）
+//   stream <deviceId|default|-> <fps> <process> <class,class,…>
 //                                   → stdout 連續送 frame，stdin 關閉時結束
 // stream 的 frame：種類 1 byte＋長度 4 byte（LE）＋資料。
 //   0x01 聲音：取樣率 4 byte（LE）＋PCM16LE 單聲道（裝置混音的原始取樣率，轉換由 LineBridge 做）
@@ -117,7 +117,9 @@ static class LineMedia {
   static Loopback OpenLoopback(string deviceId) {
     IMMDeviceEnumerator enumerator = NewEnumerator();
     IMMDevice device;
-    enumerator.GetDevice(deviceId, out device);
+    // "default"：系統預設播放裝置（開始錄音時的那一個）。
+    if (deviceId == "default") enumerator.GetDefaultAudioEndpoint(0, 0, out device);
+    else enumerator.GetDevice(deviceId, out device);
     Guid iidClient = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
     object clientObject;
     device.Activate(ref iidClient, 1 /* CLSCTX_INPROC_SERVER */, IntPtr.Zero, out clientObject);
