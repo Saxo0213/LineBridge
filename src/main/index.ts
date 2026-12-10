@@ -82,9 +82,10 @@ const MCP_CONFIG = {
   /** initialize 回傳的 protocol 版本（LINEJS 外部路徑的值）。 */
   protocolVersion: '2024-11-05',
   serverName: 'linebridge',
-  /** 使用送出 timeout（605 秒）的工具；其他 request 5 秒（F4〈Transport〉）。 */
-  // F9：request_agent_registration 等使用者確認（60 秒），超過一般 request 的 5 秒。
-  sendToolNames: ['send_to_target', 'delete_message', 'request_agent_registration'],
+  /** 使用長 timeout（605 秒）的工具；其他 request 5 秒（F4〈Transport〉）。和 stdio bridge 的 LONG_TOOL_NAMES 相同。 */
+  // F9：request_agent_registration 等使用者確認（60 秒）；find_chat_window 與通話工具操作 LINE 介面，常超過 5 秒。
+  sendToolNames: ['send_to_target', 'delete_message', 'request_agent_registration', 'find_chat_window',
+    'get_call_state', 'answer_call', 'decline_call', 'hang_up', 'set_camera'],
 } as const;
 
 /** T3.2 權限判斷的設定（F5、F4〈送出規則〉）。工具 → 動作；沒列出的工具一律拒絕。 */

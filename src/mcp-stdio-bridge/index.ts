@@ -25,8 +25,10 @@ const REQUEST_TIMEOUT_MS = 10_000;
  */
 export const SEND_REQUEST_TIMEOUT_MS = 610_000;
 /** send_to_target gets the long timeout and does not block other requests. */
-// 〔補強〕（F9 agent 登記）：request_agent_registration 等使用者確認（60 秒），也用長的期限。
-const LONG_TOOL_NAMES: readonly string[] = ['send_to_target', 'request_agent_registration'];
+// 〔補強〕和 HTTP server 的 sendToolNames（src/main/index.ts MCP_CONFIG）相同：request_agent_registration 等使用者確認（60 秒）；
+// delete_message 走送出佇列；find_chat_window 與通話工具操作 LINE 介面，常超過 10 秒。
+export const LONG_TOOL_NAMES: readonly string[] = ['send_to_target', 'delete_message', 'request_agent_registration', 'find_chat_window',
+  'get_call_state', 'answer_call', 'decline_call', 'hang_up', 'set_camera'];
 type JsonRpcId = string | number | null;
 type JsonRpcRequest = { jsonrpc?: unknown; id?: JsonRpcId; method?: unknown; params?: unknown };
 

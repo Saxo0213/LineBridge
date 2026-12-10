@@ -8,7 +8,7 @@ import { SlidingWindowRateLimiter } from '../../src/main/system/index.ts';
 import { FAKE_ECHO_TOOL, FAKE_MCP_CONFIG, RPC_PING, rpcToolsCall } from '../fixtures/mcp.ts';
 import {
   EXPECTED_DEFAULT_TIMEOUT_MS, EXPECTED_ERROR_LINE, EXPECTED_FORWARD_OUTPUT, EXPECTED_HTTP_ERROR_OUTPUT, EXPECTED_OVERSIZE_OUTPUT,
-  EXPECTED_SEND_TIMEOUT_MS, EXPECTED_URL_REJECTED_ERROR, EXPECTED_URL_REQUIRED_ERROR, FAKE_BRIDGE_RATE_LIMIT, FAKE_DEFAULT_TIMEOUT_TOOLS,
+  EXPECTED_SEND_TIMEOUT_MS, EXPECTED_URL_REJECTED_ERROR, EXPECTED_URL_REQUIRED_ERROR, FAKE_BRIDGE_RATE_LIMIT, FAKE_DEFAULT_TIMEOUT_TOOLS, FAKE_LONG_UI_TOOLS,
   FAKE_ENV_WITH_OLD_NAME, FAKE_ERROR_LINE_ID, FAKE_ERROR_LINE_MESSAGE, FAKE_FORWARD_LINES, FAKE_ID_PREFIX_CASES, FAKE_MCP_PATH,
   FAKE_OVERSIZE_LINE, FAKE_PING_NAMED_SEND, FAKE_REJECTED_URLS, FAKE_SEND_TOOL_CALL, FAKE_WRONG_PATH, FAKE_EMPTY_ENV, FAKE_EMPTY_TOOL_ARGS,
   FAKE_RANDOM_PORT_OPTIONS,
@@ -50,6 +50,11 @@ describe('pure functions', () => {
 
   it('gives request_agent_registration the long timeout (it waits for the user)', () => {
     expect(requestTimeoutMs(rpcToolsCall('request_agent_registration', { name: 'Fake bot' }))).toBe(EXPECTED_SEND_TIMEOUT_MS);
+  });
+
+  it('gives delete, find-window and call tools the long timeout (they drive the LINE window)', () => {
+    expect(FAKE_LONG_UI_TOOLS.map((name) => requestTimeoutMs(rpcToolsCall(name, FAKE_EMPTY_TOOL_ARGS))))
+      .toEqual(FAKE_LONG_UI_TOOLS.map(() => EXPECTED_SEND_TIMEOUT_MS));
   });
 
   it('reads the id from the start of a broken line', () => {

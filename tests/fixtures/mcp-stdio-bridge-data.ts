@@ -17,6 +17,8 @@ export const EXPECTED_DEFAULT_TIMEOUT_MS = 10_000;
 export const FAKE_SEND_TOOL_CALL = rpcToolsCall('send_to_target', {});
 /** 用預設 timeout 的工具名稱。 */
 export const FAKE_DEFAULT_TIMEOUT_TOOLS = ['list_targets', 'wait_for_admin_reply', 'codex_assist'];
+/** 操作 LINE 介面、用長 timeout 的工具名稱。 */
+export const FAKE_LONG_UI_TOOLS = ['delete_message', 'find_chat_window', 'get_call_state', 'answer_call', 'decline_call', 'hang_up', 'set_camera'];
 /** 不是 tools/call、但 params 帶 send_to_target 名稱的請求。 */
 export const FAKE_PING_NAMED_SEND = { ...RPC_PING, params: { name: 'send_to_target' } };
 
