@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { addCodexManagedBlock, LocalMcpConfigError, updateClaudeManagedEntry } from '../../src/main/mcp/client-config.ts';
-import { CLIENT_CONFIG_BACKUP_SUFFIX, McpLocalClients, resolveStdioBridgePath, type ClientConfigPlan } from '../../src/main/mcp/index.ts';
+import { CLIENT_CONFIG_BACKUP_SUFFIX, clientSetupCommands, McpLocalClients, resolveStdioBridgePath, type ClientConfigPlan } from '../../src/main/mcp/index.ts';
 import { FAKE_BRIDGE_PATH, FAKE_CLAUDE_CONFIG, FAKE_CLAUDE_INVALID, FAKE_CODEX_CONFIG, FAKE_CODEX_CONFIG_UNMANAGED, FAKE_NODE_COMMAND,
   FAKE_PORT } from '../fixtures/client-config.ts';
 import {
@@ -16,7 +16,7 @@ import {
   FAKE_ABSENT_CODEX_FILE_NAME, FAKE_ABSENT_DIR_NAME, FAKE_ALTERED_SERVER_NAME, FAKE_BRIDGE_PATH_CASES, FAKE_CHANGED_PORT, FAKE_CLAUDE_ENTRY,
   FAKE_CLAUDE_FILE_NAME, FAKE_CLAUDE_THEME_AFTER, FAKE_CLAUDE_THEME_BEFORE, FAKE_CODEX_DIR_NAME, FAKE_CODEX_FILE_NAME, FAKE_ELSEWHERE_FILE_NAME,
   FAKE_EMPTY_ENTRY, FAKE_OLD_PORT, FAKE_TEMP_DIR_PREFIX, INVALID_CODE, EXPECTED_EMPTY_DIR_SNAPSHOT, FAKE_STOPPED_PORT,
-  EXPECTED_BACKUP_FILE_EXISTS,
+  EXPECTED_BACKUP_FILE_EXISTS, EXPECTED_SETUP_COMMANDS,
 } from '../fixtures/mcp-client-config-data.ts';
 
 const dirs: string[] = [];
@@ -171,6 +171,12 @@ describe('applyConnect', () => {
     s.port.value = FAKE_CHANGED_PORT;
     expect(await s.clients.applyConnect(plan)).toEqual(EXPECTED_PORT_CHANGED_RESULT);
     expect(await snapshot(s.root)).toEqual(before);
+  });
+});
+
+describe('clientSetupCommands', () => {
+  it('gives the MCP URL and the HTTP and stdio mcpServers JSON for other agents', () => {
+    expect(clientSetupCommands(FAKE_PORT, FAKE_NODE_COMMAND, FAKE_BRIDGE_PATH)).toEqual(EXPECTED_SETUP_COMMANDS);
   });
 });
 

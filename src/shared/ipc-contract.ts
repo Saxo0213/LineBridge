@@ -34,6 +34,7 @@ export const IPC_CHANNELS = {
   dataApplyClear: 'data:applyClear',
   mcpClientPreview: 'mcpClient:preview',
   mcpClientApply: 'mcpClient:apply',
+  mcpClientCommands: 'mcpClient:commands',
   settingsSetLocale: 'settings:setLocale',
   updateGetStatus: 'update:getStatus',
   updateOpenDownload: 'update:openDownload',
@@ -272,6 +273,13 @@ export interface McpClientConfigPlan {
   backupPath: string | null;
   port: number;
   contentSha256: string;
+}
+
+/** 其他 agent 的設定（和 client-config.ts 的 ClientSetupCommands 相同）：MCP 網址、HTTP 與 stdio 的 mcpServers JSON。 */
+export interface McpClientSetupCommands {
+  url: string;
+  httpJson: string;
+  stdioJson: string;
 }
 
 export interface McpClientConfigResult {
@@ -679,6 +687,8 @@ export interface LineBridgeApi {
     preview(client: McpClientKind): Promise<DashboardIpcResult<McpClientConfigPlan>>;
     /** 寫入設定（使用者確認後才呼叫；先備份原本的設定檔）。 */
     apply(plan: McpClientConfigPlan): Promise<DashboardIpcResult<McpClientConfigResult>>;
+    /** 其他 agent 的設定（只讀，不改變任何東西）。 */
+    commands(): Promise<DashboardIpcResult<McpClientSetupCommands>>;
   };
   /** T8.1 介面語言（F7）。 */
   settings: {

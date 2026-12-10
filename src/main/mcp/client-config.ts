@@ -117,6 +117,22 @@ async function probeConfiguredEndpoint(endpointUrl: string): Promise<boolean> {
   } catch { return false; }
 }
 
+/**
+ * LineBridge 新增：儀表板「其他 agent 的設定」（F6）。給 Claude、Codex 以外的 MCP client 手動貼上：
+ * MCP 網址、HTTP 設定（`mcpServers` JSON）、stdio 設定（只支援 stdio 的 client；同 Claude 寫入的項目，`node` 執行 stdio bridge）。
+ */
+export interface ClientSetupCommands { url: string; httpJson: string; stdioJson: string }
+
+export function clientSetupCommands(port: number, nodeCommand: string, bridgePath: string): ClientSetupCommands {
+  const url = mcpEndpointUrl(port);
+  const json = (entry: Record<string, unknown>): string => JSON.stringify({ mcpServers: { [MCP_CLIENT_SERVER_NAME]: entry } }, null, 2);
+  return {
+    url,
+    httpJson: json({ type: 'http', url }),
+    stdioJson: json({ command: nodeCommand, args: [bridgePath], env: { LINEBRIDGE_MCP_URL: url } }),
+  };
+}
+
 function block(port: number): string {
   return `${CODEX_BLOCK_START}\n[mcp_servers.${MCP_CLIENT_SERVER_NAME}]\nurl = "${mcpEndpointUrl(port)}"\n${CODEX_BLOCK_END}`;
 }
@@ -290,6 +306,12 @@ export class McpLocalClients {
       const connected = Boolean(endpoint && endpointMatches && await probeConfiguredEndpoint(endpoint));
       return { client, installed, connected };
     }));
+  }
+  /** 其他 agent 的設定（不讀寫任何檔案）；MCP server 沒有執行時回 client_config_server_not_running。 */
+  setupCommands(): { ok: true; commands: ClientSetupCommands } | ClientConfigFailure {
+    const port = this.options.getPort();
+    if (!port || !Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, code: 'client_config_server_not_running' };
+    return { ok: true, commands: clientSetupCommands(port, this.options.nodeCommand, this.options.bridgePath) };
   }
   /** 第 1 步（F6〈變更確認〉）：回傳要寫入什麼；不寫、不建立、不備份任何檔案。 */
   async previewConnect(client: LocalClientKind): Promise<ClientConfigPreviewResult> {

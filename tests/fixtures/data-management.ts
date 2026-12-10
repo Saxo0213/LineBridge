@@ -118,8 +118,15 @@ export function fakeMcpClients(disk: FakeDataDisk): DataIpcMcpClients {
       disk.mcpConfigFiles[plan.filePath] = plan.contentSha256;
       return Promise.resolve({ ok: true, client: plan.client, filePath: plan.filePath, backupPath: plan.backupPath });
     },
+    commands: () => ({ ok: true, commands: FAKE_SETUP_COMMANDS }),
   };
 }
+
+/** 假的其他 agent 設定；server 沒有執行時的失敗結果。 */
+export const FAKE_SETUP_COMMANDS = { url: 'http://127.0.0.1:1/mcp', httpJson: '{}', stdioJson: '{}' };
+export const EXPECTED_SETUP_COMMANDS_RESULT = { ok: true, value: FAKE_SETUP_COMMANDS };
+export const FAKE_COMMANDS_NOT_RUNNING = { commands: () => ({ ok: false as const, code: 'client_config_server_not_running' }) };
+export const EXPECTED_COMMANDS_NOT_RUNNING = { ok: false, code: 'dashboard_mcp_config_failed', cause: 'client_config_server_not_running' };
 
 /** 一般結果。 */
 export const EXPECTED_OK_NULL = { ok: true, value: null };

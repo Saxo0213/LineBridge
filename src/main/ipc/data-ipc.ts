@@ -75,6 +75,11 @@ export function createDataIpcHandlers(deps: DataIpcDeps, options: DataIpcOptions
       options.onMcpConfigWritten?.(value.client);
       return { ok: true, value };
     },
+    mcpCommands: () => {
+      if (!deps.mcpClients) return fail('dashboard_unavailable', null);
+      const result = deps.mcpClients.commands();
+      return result.ok ? { ok: true, value: result.commands } : fail('dashboard_mcp_config_failed', clientConfigCause(result));
+    },
     setLocale: (input) => {
       const parsed = LocaleInputSchema.safeParse(input);
       if (!parsed.success) return fail('dashboard_invalid_input', null);
@@ -100,5 +105,6 @@ export function registerDataIpc(target: IpcHandleTarget, handlers: DataIpcHandle
   target.handle(IPC_CHANNELS.dataApplyClear, (_event, input) => handlers.applyClear(input));
   target.handle(IPC_CHANNELS.mcpClientPreview, (_event, input) => handlers.mcpPreview(input));
   target.handle(IPC_CHANNELS.mcpClientApply, (_event, input) => handlers.mcpApply(input));
+  target.handle(IPC_CHANNELS.mcpClientCommands, () => handlers.mcpCommands());
   target.handle(IPC_CHANNELS.settingsSetLocale, (_event, input) => handlers.setLocale(input));
 }

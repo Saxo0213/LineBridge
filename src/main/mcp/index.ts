@@ -31,6 +31,6 @@ export { createRegistrationTool, REGISTRATION_TOOL_DEFINITION } from './tools/ag
 export type { RegistrationAnswer, RegistrationToolDeps } from './tools/agent/registration-tool.js';
 // T3.4 寫入 Claude（stdio）、Codex（HTTP）的 MCP 設定。F6〈變更確認〉：previewConnect 只回傳計畫，使用者確認後才呼叫 applyConnect。
 export { CLIENT_CONFIG_BACKUP_SUFFIX, CLIENT_CONFIG_ERROR_CODES, LOCAL_CLIENT_KINDS, MCP_CLIENT_SERVER_NAME, McpLocalClients,
-  mcpEndpointUrl, resolveStdioBridgePath } from './client-config.js';
-export type { ClientConfigApplyResult, ClientConfigEntry, ClientConfigErrorCode, ClientConfigPlan, ClientConfigPreviewResult,
+  clientSetupCommands, mcpEndpointUrl, resolveStdioBridgePath } from './client-config.js';
+export type { ClientConfigApplyResult, ClientConfigEntry, ClientSetupCommands, ClientConfigErrorCode, ClientConfigPlan, ClientConfigPreviewResult,
   LocalClientKind, LocalClientStatus, McpLocalClientsOptions } from './client-config.js';

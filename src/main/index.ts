@@ -1459,6 +1459,7 @@ async function startMcpServer(): Promise<void> {
       mcpClients: {
         preview: (client) => mcpLocalClients.previewConnect(client),
         apply: (plan) => mcpLocalClients.applyConnect(plan),
+        commands: () => mcpLocalClients.setupCommands(),
       },
       setLocale: applyLocale,
     }, {

@@ -39,6 +39,7 @@ const api: LineBridgeApi = {
   mcpClient: {
     preview: (client) => ipcRenderer.invoke(IPC_CHANNELS.mcpClientPreview, client),
     apply: (plan) => ipcRenderer.invoke(IPC_CHANNELS.mcpClientApply, plan),
+    commands: () => ipcRenderer.invoke(IPC_CHANNELS.mcpClientCommands),
   },
   settings: {
     setLocale: (input) => ipcRenderer.invoke(IPC_CHANNELS.settingsSetLocale, input),

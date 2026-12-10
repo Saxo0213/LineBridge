@@ -5,7 +5,7 @@ import type { AgentConfigField, AgentConfigPreview, AgentConfigView, AgentQuesti
   CallAnswerPreview, DashboardChat, DashboardDefaultPermissionPreview, DashboardEvent, DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend,
   DashboardPermissionLevel,
   DashboardPermissionPreview, DashboardSendLogEntry, DashboardSyncSnapshot, DataClearPreview, McpClientConfigPlan, McpClientConfigResult,
-  McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult,
+  McpClientKind, McpClientSetupCommands, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult, ViewerMessagePage, ViewerRetryResult,
   ViewerSearchResult } from '../../shared/ipc-contract.js';
 import type { DashboardChatRecord, DashboardSendLogRecord, PermissionLevel, SendLogFilter } from '../db/index.js';
 import type { ApprovalDecideResult } from '../permissions/index.js';
@@ -123,6 +123,8 @@ export interface DataIpcMcpClients {
   preview(client: McpClientKind): Promise<{ ok: true; plan: McpClientConfigPlan } | { ok: false; code: string; cause?: string }>;
   apply(plan: McpClientConfigPlan): Promise<{ ok: true; client: McpClientKind; filePath: string; backupPath: string | null }
     | { ok: false; code: string; cause?: string }>;
+  /** 其他 agent 的設定；MCP server 沒有執行時回失敗代碼。 */
+  commands(): { ok: true; commands: McpClientSetupCommands } | { ok: false; code: string; cause?: string };
 }
 
 export interface DataIpcDeps {
@@ -152,6 +154,7 @@ export interface DataIpcHandlers {
   applyClear(input: unknown): DashboardIpcResult<null>;
   mcpPreview(input: unknown): Promise<DashboardIpcResult<McpClientConfigPlan>>;
   mcpApply(input: unknown): Promise<DashboardIpcResult<McpClientConfigResult>>;
+  mcpCommands(): DashboardIpcResult<McpClientSetupCommands>;
   setLocale(input: unknown): DashboardIpcResult<null>;
 }
 

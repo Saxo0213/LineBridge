@@ -21,7 +21,8 @@ import { FAKE_INITIAL_SETTINGS, EXPECTED_LOCALE_INVALID, EXPECTED_LOCALE_OK, EXP
   FAKE_OLD_RELAUNCH_ARGS, FAKE_OPEN_FOLDER_ERROR, FAKE_OPEN_FOLDER_OK, FAKE_OTHER_DIR_CLEAR_INPUT, FAKE_OTHER_TOKEN_ARGV,
   fakeInitialDisk, fakeMcpClients, type FakeDataDisk, EXPECTED_ELECTRON_DIR_AFTER_CLEAR, FAKE_CLEAR_REQUESTED, FAKE_NO_DEP_OVERRIDES,
   FAKE_NO_MCP_CLIENTS_OVERRIDES, FAKE_TEMP_DIR_PREFIX, MCP_PREVIEW_KIND, EXPECTED_CLEAR_REQUEST_FILE_EXISTS,
-  EXPECTED_DB_FILE_KEPT } from '../fixtures/data-management.ts';
+  EXPECTED_DB_FILE_KEPT, EXPECTED_COMMANDS_NOT_RUNNING, EXPECTED_SETUP_COMMANDS_RESULT,
+  FAKE_COMMANDS_NOT_RUNNING } from '../fixtures/data-management.ts';
 import { fakeCodedError } from '../fixtures/errors.ts';
 
 let root: string | null = null;
@@ -158,6 +159,12 @@ describe('data IPC', () => {
     const handlers = createDataIpcHandlers(fakeDeps(FAKE_NO_MCP_CLIENTS_OVERRIDES).deps);
     expect(await handlers.mcpPreview(FAKE_CLAUDE_CLIENT_INPUT)).toEqual(EXPECTED_UNAVAILABLE);
     expect(await handlers.mcpApply(FAKE_CLAUDE_PLAN)).toEqual(EXPECTED_UNAVAILABLE);
+  });
+
+  it('returns the settings for other agents, or the code when the server is not running', () => {
+    expect(createDataIpcHandlers(fakeDeps().deps).mcpCommands()).toEqual(EXPECTED_SETUP_COMMANDS_RESULT);
+    expect(createDataIpcHandlers(fakeDeps(FAKE_NO_DEP_OVERRIDES, FAKE_COMMANDS_NOT_RUNNING).deps).mcpCommands()).toEqual(EXPECTED_COMMANDS_NOT_RUNNING);
+    expect(createDataIpcHandlers(fakeDeps(FAKE_NO_MCP_CLIENTS_OVERRIDES).deps).mcpCommands()).toEqual(EXPECTED_UNAVAILABLE);
   });
 
   it('sets the interface language', () => {

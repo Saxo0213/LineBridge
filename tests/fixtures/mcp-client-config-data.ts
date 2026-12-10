@@ -1,7 +1,6 @@
 // mcp-client-config 測試的假資料：管理區塊、合併後的設定、預覽計畫、錯誤結果與路徑。不含任何真實使用者資料。
 import { join } from 'node:path';
 import { FAKE_BRIDGE_PATH, FAKE_CODEX_CONFIG, FAKE_NODE_COMMAND, FAKE_PORT } from './client-config.ts';
-
 export const FAKE_TEMP_DIR_PREFIX = 'linebridge-client-config-';
 /** 暫存資料夾內的設定檔相對位置。 */
 export const FAKE_CLAUDE_FILE_NAME = '.claude.json';
@@ -73,6 +72,14 @@ export const EXPECTED_READ_FAILED_RESULT = { ok: false, code: 'client_config_rea
 export const EXPECTED_CHANGED_SINCE_PREVIEW_RESULT = { ok: false, code: 'client_config_changed_since_preview' };
 export const EXPECTED_PLAN_MISMATCH_RESULT = { ok: false, code: 'client_config_plan_mismatch' };
 export const EXPECTED_PORT_CHANGED_RESULT = { ok: false, code: 'client_config_port_changed' };
+
+/** clientSetupCommands 的預期：MCP 網址、HTTP 與 stdio 的 mcpServers JSON。 */
+export const EXPECTED_SETUP_COMMANDS = {
+  url: FAKE_MCP_URL,
+  httpJson: JSON.stringify({ mcpServers: { linebridge: { type: 'http', url: FAKE_MCP_URL } } }, null, 2),
+  stdioJson: JSON.stringify({ mcpServers: { linebridge: { command: FAKE_NODE_COMMAND, args: [FAKE_BRIDGE_PATH],
+    env: { LINEBRIDGE_MCP_URL: FAKE_MCP_URL } } } }, null, 2),
+};
 
 /** resolveStdioBridgePath 的輸入與預期：[appPath, isPackaged, 預期路徑]。 */
 export const FAKE_BRIDGE_PATH_CASES: [string, boolean, string][] = [

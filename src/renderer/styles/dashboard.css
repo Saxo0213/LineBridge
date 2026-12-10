@@ -60,6 +60,12 @@
 .dashboard-data h2, .dashboard-mcp h2 { margin: 0 0 12px; font-size: 16px; }
 .dashboard-mcp-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .dashboard-mcp-list li { display: grid; grid-template-columns: 80px max-content; align-items: center; gap: 12px; }
+.dashboard-mcp h3 { margin: 16px 0 4px; font-size: 14px; }
+.dashboard-mcp-hint { margin: 0 0 8px; color: var(--secondary); font-size: 13px; }
+.dashboard-mcp-commands { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.dashboard-mcp-commands dt { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.dashboard-mcp-commands dd { margin: 4px 0 0; }
+.dashboard-mcp-commands pre { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--surface-muted, rgba(127, 127, 127, 0.12)); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .dashboard-confirm-list { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 .dashboard-confirm-list code { font-size: 12px; }
 /* T4.5 待確認送出卡片 */

@@ -3,7 +3,7 @@ import type { AgentApplyConfigInput, AgentConfigPreview, AgentConfigView, AgentQ
   AgentRegistrationList, AgentRegistrationView, AgentStatusView, AgentTestView, CallAnswerApply, CallAnswerChange,
   CallAnswerDefaultChange, CallAnswerDefaultPreview, CallAnswerList, CallAnswerPreview, CaptureDeviceChange, CaptureDeviceList, CaptureDeviceTest,DashboardApplyDefaultPermissionInput, DashboardApplyPermissionInput, DashboardChat, DashboardDefaultPermissionPreview,
   DashboardIpcErrorCode, DashboardIpcResult, DashboardPendingSend, DashboardPermissionChange, DashboardPermissionLevel, DashboardPermissionPreview, DashboardSendLogEntry, DashboardSendLogFilter, DashboardSyncSnapshot, DataClearInput, DataClearPreview,
-  LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
+  LineBridgeApi, McpClientConfigPlan, McpClientConfigResult, McpClientKind, McpClientSetupCommands, UpdateStatus, ViewerConversation, ViewerIpcErrorCode, ViewerIpcResult,
   ViewerListMessagesInput, ViewerMessagePage, ViewerRetryResult, ViewerSearchInput, ViewerSearchResult } from '../shared/ipc-contract.js';
 import type { Locale } from '../shared/i18n/index.js';
 
@@ -96,6 +96,7 @@ export interface DataClient {
   applyClear(input: DataClearInput): Promise<null>;
   mcpPreview(client: McpClientKind): Promise<McpClientConfigPlan>;
   mcpApply(plan: McpClientConfigPlan): Promise<McpClientConfigResult>;
+  mcpCommands(): Promise<McpClientSetupCommands>;
 }
 
 export function dataClient(): DataClient {
@@ -106,6 +107,7 @@ export function dataClient(): DataClient {
     applyClear: (input) => unwrapDashboard(data.applyClear(input)),
     mcpPreview: (client) => unwrapDashboard(mcpClient.preview(client)),
     mcpApply: (plan) => unwrapDashboard(mcpClient.apply(plan)),
+    mcpCommands: () => unwrapDashboard(mcpClient.commands()),
   };
 }
 

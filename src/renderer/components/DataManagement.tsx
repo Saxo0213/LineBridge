@@ -2,8 +2,10 @@
 // - 開啟資料資料夾：直接開啟（不改變任何東西）。
 // - 清除所有資料：先預覽，確認視窗列出要刪除的資料夾與項目、會重新啟動並重新做初次匯入；確認才執行。
 // - 設定 Claude／Codex MCP：先預覽，確認視窗列出設定檔、加入或取代的項目、備份位置；確認才寫入。
+// - 其他 agent 的設定：顯示 MCP 網址、HTTP 與 stdio 的 mcpServers JSON，各附「複製」（只寫剪貼簿，不改變狀態）。
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { MCP_CLIENT_KINDS, type DataClearPreview, type McpClientConfigPlan, type McpClientKind } from '../../shared/ipc-contract.js';
+import { MCP_CLIENT_KINDS, type DataClearPreview, type McpClientConfigPlan, type McpClientKind,
+  type McpClientSetupCommands } from '../../shared/ipc-contract.js';
 import { useText } from '../../shared/i18n/useText.js';
 import { DashboardIpcError, dataClient } from '../api.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
@@ -34,6 +36,11 @@ export function DataManagement() {
     returnFocus.current = null;
   }, [dialogOpen, busy]);
   const remember = (event: MouseEvent<HTMLElement>): void => { returnFocus.current = event.currentTarget; };
+  // 其他 agent 的設定：只讀；複製不改變任何東西，不需確認。
+  const [commands, setCommands] = useState<McpClientSetupCommands | null>(null);
+  useEffect(() => { client.mcpCommands().then(setCommands, () => setCommands(null)); }, [client]);
+  const copy = (value: string): Promise<void> => navigator.clipboard.writeText(value)
+    .then(() => setNotice({ kind: 'info', text: text('mcp.copied') }), () => setNotice({ kind: 'error', text: text('mcp.copyFailed') }));
 
   const run = async (task: () => Promise<void>): Promise<void> => {
     if (busy) return;
@@ -104,6 +111,14 @@ export function DataManagement() {
           {text('mcp.configure', { arg0: text(CLIENT_TEXT[kind]) })}
         </button>
       </li>)}</ul>
+      <h3>{text('mcp.otherTitle')}</h3>
+      <p className="dashboard-mcp-hint">{text('mcp.otherHint')}</p>
+      {commands ? <dl className="dashboard-mcp-commands">
+        {([['mcp.otherUrl', commands.url], ['mcp.otherHttp', commands.httpJson], ['mcp.otherStdio', commands.stdioJson]] as const).map(([key, value]) => <div key={key}>
+          <dt>{text(key)}<button type="button" onClick={() => { void copy(value); }}>{text('mcp.copy')}</button></dt>
+          <dd><pre>{value}</pre></dd>
+        </div>)}
+      </dl> : <p className="dashboard-mcp-hint">{text('mcp.otherUnavailable')}</p>}
     </section>
     {clearPreview && !clearing && <ConfirmDialog title={text('data.clearConfirmTitle')} confirmLabel={text('data.clearConfirm')} busy={busy}
       onConfirm={() => { void applyClear(); }} onCancel={() => setClearPreview(null)}>

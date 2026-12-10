@@ -44,6 +44,8 @@ LineBridge runs an MCP server on `127.0.0.1` (default port `38571`, local connec
 2. Click "Set up Claude MCP" or "Set up Codex MCP". A dialog shows the file and the entry it writes, and the backup file. Click Confirm.
 3. Restart Claude Code or Codex.
 
+Other agents: under "Other agents" on the same page, copy the MCP URL, the HTTP settings or the stdio settings (`mcpServers` JSON; stdio needs Node.js) into the agent's MCP settings.
+
 Main tools:
 
 | Tool | Use |
@@ -127,6 +129,8 @@ LineBridge 在 `127.0.0.1` 開 MCP server（預設 port `38571`，只接受本�
 1. 在儀表板打開「MCP client 設定」。
 2. 按「設定 Claude MCP」或「設定 Codex MCP」。確認視窗會列出要寫入的設定檔、項目與備份檔，按「確認」才寫入。
 3. 重新啟動 Claude Code 或 Codex。
+
+其他 agent：在同一頁的「其他 agent」複製 MCP 網址、HTTP 設定或 stdio 設定（`mcpServers` JSON；stdio 需要 Node.js），貼到 agent 的 MCP 設定。
 
 主要工具：
 
