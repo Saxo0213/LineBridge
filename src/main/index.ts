@@ -1042,6 +1042,7 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   const media = mediaClient();
   // 一次只有一通電話、一條連線：一個擷取子程序。聲音、影像只轉送，不存、不記錄。
   let capture: { callId: string; handle: MediaStream } | null = null;
+  let lastCall: CallState | null = null;
   const stopCapture = (callId: string | null): void => {
     if (!capture || (callId !== null && capture.callId !== callId)) return;
     capture.handle.stop();
@@ -1068,10 +1069,12 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       }) };
     },
     onLog: (entry) => {
-      const state = callWatcher?.current;
+      // 掛斷時的 stream_close 在狀態已變成 none 之後才記：用最近一通的聊天室。
+      const state = callWatcher?.current.callId === entry.callId ? callWatcher.current : lastCall;
+      const known = state?.callId === entry.callId;
       try {
-        calls.appendLog({ callId: entry.callId, chatType: state?.callId === entry.callId ? state.chatType : null,
-          chatId: state?.callId === entry.callId ? state.chatId : null, action: entry.action, result: entry.result });
+        calls.appendLog({ callId: entry.callId, chatType: known ? state.chatType : null,
+          chatId: known ? state.chatId : null, action: entry.action, result: entry.result });
       } catch { logger.warn('call', 'log failed', { code: 'call_log_write_failed' }); }
     },
   });
@@ -1089,6 +1092,7 @@ function createCallWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     },
     onChange: (next: CallState, prev: CallState) => {
       logger.info('call', 'state', { phase: next.phase, media: next.media, camera: next.camera });
+      if (prev.callId) lastCall = prev;
       if (prev.callId && prev.callId !== next.callId) stream.endCall(prev.callId);
       if (next.callId && prev.callId === next.callId && prev.camera !== next.camera && next.camera !== null) {
         stream.sendControl(next.callId, { type: 'camera', state: next.camera ? 'on' : 'off' });
