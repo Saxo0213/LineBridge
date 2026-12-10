@@ -291,6 +291,10 @@ export const TITLE_CASES: { current: string; expected: string; match: string }[]
   { current: 'Fake Group B, 3 people', expected: 'Fake Group B', match: 'group_suffix' },
   { current: 'Fake Group B, 3명', expected: 'Fake Group B', match: 'group_suffix' },
   { current: 'Fake Group B, 3 persons', expected: 'Fake Group B', match: 'none' },
+  // 標題列 Name 是 HTML 編碼過的：先解碼再比對。
+  { current: 'Fake &amp; Community, 2145人', expected: 'Fake & Community', match: 'group_suffix' },
+  { current: 'Fake &lt;Q&gt; &quot;A&quot; &#39;B&#39;', expected: 'Fake <Q> "A" \'B\'', match: 'exact' },
+  { current: 'Fake &amp;amp; Name', expected: 'Fake &amp; Name', match: 'exact' },
 ];
 
 /**
@@ -363,6 +367,13 @@ export const CHAT_TYPE_ITEM_CASES: { label: string; chatType: string; title: str
     title: 'Fake Community C',
     name: 'Fake Community C, 84, fake preview, 2026年12月8日, fake community description',
     expected: { candidate: true, ...NO_INFO, chatName: 'Fake Community C', isGroup: true, memberCount: 84, dateLabel: '2026年12月8日' },
+  },
+  {
+    label: 'community: a member count with a thousands separator',
+    chatType: 'community',
+    title: 'Fake & Community D',
+    name: 'Fake & Community D, 2,145, fake preview, 2026年12月8日, fake community description',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake & Community D', isGroup: true, memberCount: 2145, dateLabel: '2026年12月8日' },
   },
   {
     label: 'community: two leading numbers (unread and member, or member and a numeric preview) leave both counts unknown',

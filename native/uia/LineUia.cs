@@ -873,7 +873,8 @@ internal static partial class LineUia {
       string expected = RequireString(request, "expected", MaxNameChars);
       Profile p = RequireProfile(whitelist, version);
       Dictionary<string, object> r = Ok();
-      r["match"] = MatchTitle(current, expected, p.Format);
+      // current 是標題列讀到的原始 Name（同 ReadTitles，先解碼）。
+      r["match"] = MatchTitle(TitleBarName(current), expected, p.Format);
       return r;
     }
     RequireProfile(whitelist, version);

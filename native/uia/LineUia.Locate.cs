@@ -74,6 +74,14 @@ internal static partial class LineUia {
     return info;
   }
 
+  /// <summary>
+  /// 標題列 LcButton 的 Name 是 HTML 編碼過的（名稱的「&amp;」讀成「&amp;amp;」），聊天清單的 Name 不是。
+  /// 讀到標題時先解碼，之後的比對和回傳都用原本的名稱。
+  /// </summary>
+  internal static string TitleBarName(string raw) {
+    return raw == null ? null : System.Net.WebUtility.HtmlDecode(raw);
+  }
+
   /// <summary>目前聊天室標題和預期名稱的比對：exact（相同）、group_suffix（預期名稱後面只多一欄「N人」）、none。</summary>
   internal static string MatchTitle(string current, string expected, NameFormat f) {
     if (current == null || expected == null) return "none";
@@ -128,7 +136,8 @@ internal static partial class LineUia {
   static int? CountOf(Regex pattern, string field) {
     Match m = pattern.Match(field);
     int value;
-    if (!m.Success || !Int32.TryParse(m.Groups[1].Value, out value)) return null;
+    // 社群清單的人數有千分位（「2,145」）：去掉逗號再轉數字。
+    if (!m.Success || !Int32.TryParse(m.Groups[1].Value.Replace(",", ""), out value)) return null;
     return value;
   }
 
@@ -678,7 +687,7 @@ internal static partial class LineUia {
         bool callSeen = false;
         foreach (Node child in bar.Children) {
           if (title == null && child.ClassName == profile.ChatTitleButtonClass) {
-            string name = LiveName(child);
+            string name = TitleBarName(LiveName(child));
             if (name.Length > 0) title = name;
           } else if (!callSeen && child.ClassName == profile.ChatKindClass) {
             callName = LiveName(child);
