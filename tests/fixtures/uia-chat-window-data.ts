@@ -69,6 +69,18 @@ export const FINDER_SEARCH_CASES: { name: string; table: WindowTable }[] = [
     open_chat: (p) => (p.search === undefined && p.currentFilter === undefined ? OPENED : { ok: false, code: 'uia_test_wrong_mode' }),
   } },
 ];
+/**
+ * searchFirst（delete_message）：目前篩選的清單也找得到，但只有搜尋框開得起來。
+ * searchFirst 時用搜尋開啟；沒有 searchFirst 時走目前篩選，開啟失敗。
+ */
+export const FINDER_SEARCH_FIRST_TABLE: WindowTable = {
+  find_chat: (p) => (p.search === true || p.currentFilter === true ? found([RAW_CANDIDATE]) : { ok: false, code: 'uia_filter_switch_failed' }),
+  open_chat: (p) => (p.search === true ? OPENED : { ok: false, code: 'uia_test_wrong_mode' }),
+};
+export const FINDER_SEARCH_FIRST_CASES: { searchFirst: boolean; expected: unknown }[] = [
+  { searchFirst: true, expected: FINDER_OPEN_EXPECTED },
+  { searchFirst: false, expected: { ok: false, code: 'chat_window_open_failed', cause: 'uia_test_wrong_mode' } },
+];
 export const FINDER_PREEXISTING_TABLE: WindowTable = {
   find_chat: found([RAW_CANDIDATE]),
   open_chat: { ok: false, code: 'uia_open_title_preexisting', version: MEASURED_VERSION, window: 'separate' },

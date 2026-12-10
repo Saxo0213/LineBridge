@@ -58,7 +58,7 @@ import {
   EXPECTED_LINE_UIA_EXE_EXISTS,
   type ContentFinderCase,
   type WindowTable,
-  FINDER_SEARCH_CASES,
+  FINDER_SEARCH_CASES, FINDER_SEARCH_FIRST_CASES, FINDER_SEARCH_FIRST_TABLE, WINDOW_EXPECTATION,
   MESSAGE_OPEN_CASES,
 } from '../fixtures/uia-chat-window-data.ts';
 
@@ -125,6 +125,11 @@ describe('createChatWindowFinder', () => {
 
   it.each(FINDER_SEARCH_CASES)('uses the chat-list search box, or the filter switch when search fails: $name', async ({ table }) => {
     expect(await find(table)).toEqual(FINDER_OPEN_EXPECTED);
+  });
+
+  it.each(FINDER_SEARCH_FIRST_CASES)('goes straight to the search box when searchFirst is $searchFirst', async ({ searchFirst, expected }) => {
+    const finder = createChatWindowFinder(tableClient(FINDER_SEARCH_FIRST_TABLE), FINDER_CONFIG);
+    expect(await finder.find(WINDOW_NAME, signal, { ...WINDOW_EXPECTATION, others: [] }, { searchFirst })).toEqual(expected);
   });
 
   it('treats a preexisting matching window as already open', async () => {

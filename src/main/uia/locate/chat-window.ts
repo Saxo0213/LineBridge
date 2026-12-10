@@ -78,8 +78,11 @@ export type ChatWindowResult =
   };
 
 export interface ChatWindowFinder {
-  /** `expectation` 有傳時，同名聊天室照 F3〈同名聊天室〉用訊息內容確認。 */
-  find(title: string, signal: AbortSignal, expectation?: ChatContentExpectation): Promise<ChatWindowResult>;
+  /**
+   * `expectation` 有傳時，同名聊天室照 F3〈同名聊天室〉用訊息內容確認。
+   * `searchFirst`：不讀目前篩選的清單，直接用聊天清單搜尋框找（delete_message 用；F3〈刪除訊息〉）。
+   */
+  find(title: string, signal: AbortSignal, expectation?: ChatContentExpectation, options?: { searchFirst?: boolean }): Promise<ChatWindowResult>;
 }
 
 export interface ChatWindowConfig {
@@ -211,7 +214,7 @@ export function currentFilterEligible(expectation: ChatContentExpectation | unde
 
 export function createChatWindowFinder(client: UiaClient, config: ChatWindowConfig): ChatWindowFinder {
   return {
-    async find(title, signal, expectation) {
+    async find(title, signal, expectation, options) {
       // T9.2：有目標的 chatType 時傳給 LineUia，清單 Name 依白名單的聊天室種類解析（F3〈元件拆分〉）。
       const kind = expectation?.chatType !== undefined ? { chatType: expectation.chatType } : {};
       // 不切前景的捷徑（0.1.12，2026-12-09 測試電腦實測：find_chat 切「全部」篩選要 SetFocus，會把 LINE 主視窗拉到前景）：
@@ -231,7 +234,8 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       // 0.1.21 不切前景（開發電腦實測 2026-12-09）：切「全部」篩選要 SetFocus，會把 LINE 拉到前景。DB 沒有其他同名聊天室時，
       // 先用目前的篩選找（currentFilter）；清單剛好一個候選才用，open_chat 也沿用目前篩選，那一列在可見範圍內就背景點擊開啟。
       // 找不到或不只一個候選（篩選藏了目標、清單有同名），改走原本切「全部」的流程。DB 有同名時一律走原本流程（同名要完整候選）。
-      const quick = currentFilterEligible(expectation)
+      // searchFirst 時跳過這一步，直接用搜尋框（搜尋結果的名稱完整，不受清單捲動與預覽影響）。
+      const quick = currentFilterEligible(expectation) && options?.searchFirst !== true
         ? await client.request('find_chat', { title, pollMs: config.pollMs, currentFilter: true, ...kind }, signal) : null;
       const quickCandidates = quick?.ok ? parseCandidates(quick.candidates) : null;
       const currentFilter = quick !== null && quickCandidates !== null && quickCandidates.length === 1;

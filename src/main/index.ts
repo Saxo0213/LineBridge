@@ -952,7 +952,7 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   const deleteTool = createDeleteMessageTool<ChatContentExpectation>({
     lookup,
     findWindow: async (title, signal, expectation) => {
-      const found = await finder.find(title, signal, expectation);
+      const found = await finder.find(title, signal, expectation, { searchFirst: true });
       logger.info('send', 'chat_window', found.ok ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, action: 'delete' }
         : { ok: false, code: found.code, cause: found.cause ?? null, action: 'delete' });
       return found;
