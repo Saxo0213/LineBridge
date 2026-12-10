@@ -43,6 +43,7 @@
         "joinName": ["加入"], "startName": ["開始"], "endName": ["結束通話", "退出"],
         "groupCountSuffix": " \\(\\d+\\)$"
       },
+      "mention": { "list": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/UserMentionSuggester/LcListView$" }, "item": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/UserMentionSuggester/LcListView/_$", "controlType": "Button" } },
       "fileDialog": { "class": "#32770", "title": "開啟", "openId": 1, "cancelId": 2, "fileNameId": 1148, "openText": "開啟(&O)", "cancelText": "取消" },
       "chatSearch": { "box": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcWidget/LcTextField$", "controlType": "Edit" }, "chatsSection": ["聊天"], "messagesSection": ["訊息"], "sectionSuffix": [", 關閉清單"] },
       "checkpoints": [

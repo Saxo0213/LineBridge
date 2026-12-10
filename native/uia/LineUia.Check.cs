@@ -92,12 +92,13 @@ internal static partial class LineUia {
   /// - failed：時限到了，輸入框還是 text。這只是「可能沒送出」：CheckResult 還要清空並觀察一段時間，確認清單沒有變化才回 failed。
   /// - unknown：時限到了，其他情況（輸入框空了但看不出新增的是這則、輸入框是別的文字、讀不到）。不重試。
   /// </summary>
-  internal static string DecideSendResult(string value, string text, int beforeCount, string beforeLast, int? afterCount, string afterPrev2,
-      string afterPrev, string afterLast, bool timedOut, NameFormat format) {
+  /// inputText＝送鍵前輸入框的 Value（F3〈標註〉：標註換成 U+FFFC；沒有標註時等於 text）。
+  internal static string DecideSendResult(string value, string text, string inputText, int beforeCount, string beforeLast, int? afterCount,
+      string afterPrev2, string afterPrev, string afterLast, bool timedOut, NameFormat format) {
     if (value != null && afterCount.HasValue && value.Length == 0
         && Appended(beforeCount, beforeLast, afterCount.Value, afterPrev2, afterPrev, afterLast, format) && IsOwnMessage(afterLast, text, format)) return "sent";
     if (!timedOut) return null;
-    return value != null && String.Equals(value, text, StringComparison.Ordinal) ? "failed" : "unknown";
+    return value != null && String.Equals(value, inputText, StringComparison.Ordinal) ? "failed" : "unknown";
   }
 
   // 狀態檢查：定位、輸入框是空的。不改變畫面；草稿不讀出、不清除。
@@ -116,8 +117,8 @@ internal static partial class LineUia {
   // DecideSendResult 回 failed（時限到了輸入框還是 text）時：只在內容還是 text 時清空（不讓這段文字留在輸入框被之後的 Enter 送出），
   // 再等 settleMs，輸入框是空的、訊息清單和送鍵前完全相同，才回 failed；否則是 unknown（Enter 可能在讀取和清空之間生效，
   // 而清單還沒更新，第 1 輪審查 P1-4）。不論 failed 或 unknown，呼叫者都不重送（F4〈送出規則〉）。
-  static Dictionary<string, object> CheckResult(Profile profile, LineProcess line, string title, string text, int beforeCount, string beforeLast,
-      int timeoutMs, int pollMs, int settleMs) {
+  static Dictionary<string, object> CheckResult(Profile profile, LineProcess line, string title, string text, string inputText, int beforeCount,
+      string beforeLast, int timeoutMs, int pollMs, int settleMs) {
     Stopwatch watch = Stopwatch.StartNew();
     string result;
     InputTarget last = null;
@@ -136,14 +137,14 @@ internal static partial class LineUia {
       } catch (ElementNotAvailableException) {
         value = null;
       }
-      result = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterPrev2, afterPrev, afterLast, timedOut, profile.Format);
+      result = DecideSendResult(value, text, inputText, beforeCount, beforeLast, afterCount, afterPrev2, afterPrev, afterLast, timedOut, profile.Format);
       if (result != null) break;
       Thread.Sleep(pollMs);
     }
     bool cleared = false;
     if (result == "failed") {
       result = "unknown";
-      cleared = last != null && ClearOwnText(last, text);
+      cleared = last != null && ClearOwnText(last, inputText);
       if (cleared) {
         Thread.Sleep(settleMs);
         try {

@@ -69,6 +69,9 @@ export const FILL_FAILURE_CASES: SendCase[] = [
     expected: { ok: false, code: 'send_action_user_busy', cause: 'uia_user_active', lineVersion: MEASURED_VERSION } },
   { response: uiaFail('uia_user_input', { cleared: true }),
     expected: { ok: false, code: 'send_action_user_busy', cause: 'uia_user_input', cleared: true, lineVersion: MEASURED_VERSION } },
+  // F3〈標註〉：選不到標註。
+  { response: uiaFail('uia_mention_not_found', { cleared: true }),
+    expected: { ok: false, code: 'send_action_mention_failed', cause: 'uia_mention_not_found', cleared: true, lineVersion: MEASURED_VERSION } },
   // 舊版 LineUia 沒有 inputTick：gate 為 null（不比對、不還原前景）。
   { response: { ok: true, window: 'separate' }, expected: { ok: true, window: 'separate', lineVersion: null, gate: null, inputMode: null } },
   // 0.1.11 背景模式：LINE 不在前景時不等閒置，inputTick 為 null。

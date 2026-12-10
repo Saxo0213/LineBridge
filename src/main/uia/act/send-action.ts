@@ -13,13 +13,15 @@ import { uiaCauseOf, type UiaClient, type UiaResponse } from '../uia-client.js';
  * - `send_action_text_mismatch`：fillText 填入後輸入框不是這段文字；已嘗試清空（`cleared`）（cause：uia_text_mismatch、uia_text_set_failed）。
  * - `send_action_input_mismatch`：pressEnter 時輸入框不是這段文字，沒有送鍵（cause：uia_send_input_mismatch）。
  * - `send_action_focus_failed`：pressEnter 時鍵盤焦點移不到輸入框，沒有送鍵（cause：uia_send_focus_failed）。
+ * - `send_action_mention_failed`：fillText 選不到標註（F3〈標註〉）；已嘗試清空（cause：uia_mention_unavailable、uia_mention_not_found、
+ *   uia_mention_select_failed）。
  * - `send_action_failed`：其他失敗（cause：例如 uia_state_chat_not_found、uia_send_window_invalid、uia_client_timeout）。
  * - `send_action_bad_response`：LineUia 的成功回應缺少必要欄位。
  * pressEnter 失敗時另外回傳 `mayHaveSent`：LineUia 回了自己的失敗代碼（送鍵前就檢查失敗）為 false；呼叫 LineUia 逾時、被取消、
  * 回應格式不對、成功但欄位不對時，Enter 可能已經送出，為 true（呼叫者要當成結果不明，不可重試）。
  */
 export const SEND_ACTION_ERROR_CODES = ['send_action_draft_present', 'send_action_text_mismatch', 'send_action_input_mismatch',
-  'send_action_focus_failed', 'send_action_user_busy', 'send_action_failed', 'send_action_bad_response'] as const;
+  'send_action_focus_failed', 'send_action_user_busy', 'send_action_mention_failed', 'send_action_failed', 'send_action_bad_response'] as const;
 export type SendActionErrorCode = typeof SEND_ACTION_ERROR_CODES[number];
 
 export interface SendActionConfig {
@@ -93,7 +95,8 @@ export type PressEnterResult =
   | { ok: false; code: SendActionErrorCode; cause?: string; mayHaveSent: boolean; lineVersion?: string };
 
 export interface SendAction {
-  fillText(title: string, text: string, signal: AbortSignal): Promise<FillTextResult>;
+  /** mentions：F3〈標註〉，有時 LineUia 把這些「@名稱」選成標註（只走背景）。 */
+  fillText(title: string, text: string, signal: AbortSignal, mentions?: readonly TextMention[]): Promise<FillTextResult>;
   /** gate：fillText 回傳的基準；途中使用者有輸入就不送鍵（uia_user_input）。 */
   pressEnter(title: string, text: string, signal: AbortSignal, gate?: InputGate): Promise<PressEnterResult>;
   /** T6.3：同 pressEnter，但輸入框要是圖片草稿（clipboard.ts 貼上的圖片；LineUia send_enter media:"image"）。 */
@@ -117,7 +120,15 @@ export function fillTextCode(cause: string): SendActionErrorCode {
   if (cause === 'uia_state_draft_present') return 'send_action_draft_present';
   if (cause === 'uia_text_mismatch' || cause === 'uia_text_set_failed') return 'send_action_text_mismatch';
   if (cause === 'uia_user_active' || cause === 'uia_user_input') return 'send_action_user_busy';
+  if (cause.startsWith('uia_mention_')) return 'send_action_mention_failed';
   return 'send_action_failed';
+}
+
+/** F3〈標註〉：text 裡要選成 LINE 標註的「@名稱」（[start, end) 是 UTF-16 位置，name 是成員名稱）。 */
+export interface TextMention {
+  start: number;
+  end: number;
+  name: string;
 }
 
 /** 純函式：send_enter 的失敗代碼 → 這個元件的代碼。 */
@@ -155,9 +166,9 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
     return { ok: true, window, before: { count, last, tail }, lineVersion: lineVersion ?? null };
   };
   return {
-    async fillText(title, text, signal) {
+    async fillText(title, text, signal, mentions) {
       const response = await client.request('set_text', { title, text, timeoutMs: config.fillTimeoutMs, pollMs: config.fillPollMs,
-        idleMs: config.idleMs, idleWaitMs: config.idleWaitMs }, signal);
+        idleMs: config.idleMs, idleWaitMs: config.idleWaitMs, ...(mentions && mentions.length > 0 ? { mentions } : {}) }, signal);
       const lineVersion = versionOf(response);
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) {

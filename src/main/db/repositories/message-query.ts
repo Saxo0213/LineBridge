@@ -21,7 +21,8 @@
 //   （PostgreSQL lower() 的語意；SQLite 內建 lower() 只轉 ASCII）。`~` 正規式改在 JS 判斷後以參數傳入。
 // - jsonb ->>、?、jsonb_agg → json_extract、json_type、json_group_array；時間欄位是 ms 整數，回傳時轉成 ISO 字串。
 // - 訊息的附件改用相關子查詢彙整（LINEJS 是 LEFT JOIN + GROUP BY），排序相同。
-// LineBridge 新增：listConversationTargets、listActiveChats 的 offset（讀取工具過濾 hidden 聊天室後補足筆數用）；replyToMessageId。
+// LineBridge 新增：listConversationTargets、listActiveChats 的 offset（讀取工具過濾 hidden 聊天室後補足筆數用）；replyToMessageId；
+// listMentionCandidates（F3〈標註〉，來源見該方法）。
 import type { DatabaseSync, SQLInputValue } from '../sqlite.js';
 import type { ChatType } from '../../../shared/contracts/account.js';
 import type { McpActiveChat, McpMessageRecord, McpTargetSummary } from '../../../shared/mcp-schemas.js';
@@ -338,6 +339,24 @@ export class MessageQueryRepository {
   }
 
   /** LineBridge 新增（delete_message 組回覆訊息的預期 Name）：訊息回覆的對象 messageId；不是回覆或找不到回 null。 */
+  /**
+   * F3〈標註〉的成員名單。來源：D:\LINEJS\packages\database\src\agent-repository.ts mentionRows（MEMBER_DISPLAY_NAME_SQL），
+   * 改寫成 SQLite；line_accounts 換成 $ownMid（同檔頭），community_own_members LineBridge 沒有，社群的自己固定為 NULL；
+   * thread 不合併上層社群的成員（LineBridge 沒有 resolveThreadParentChatId）。
+   */
+  listMentionCandidates(chatType: ChatType, chatId: string): { members: { mid: string; name: string }[]; selfMid: string | null } {
+    const rows = this.all(`SELECT cm.member_id AS mid,
+         COALESCE(NULLIF(lc.nickname, ''), NULLIF(lc.display_name, ''), NULLIF(cm.display_name, '')) AS name
+       FROM conversation_members cm
+       LEFT JOIN line_contacts lc ON lc.mid = cm.member_id
+       WHERE cm.chat_type = $chatType AND cm.chat_id = $chatId`, { chatType, chatId });
+    const ownMid = this.ownMid();
+    return {
+      members: rows.flatMap((row) => typeof row.mid === 'string' && typeof row.name === 'string' && row.name ? [{ mid: row.mid, name: row.name }] : []),
+      selfMid: chatType === 'community' || chatType === 'thread' ? null : ownMid,
+    };
+  }
+
   replyToMessageId(chatType: ChatType, chatId: string, messageId: string): string | null {
     const row = this.db.prepare('SELECT reply_to_message_id FROM messages WHERE chat_type = ? AND chat_id = ? AND message_id = ?')
       .get(chatType, chatId, messageId) as Row | undefined;

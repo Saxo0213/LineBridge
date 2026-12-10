@@ -20,11 +20,25 @@ internal static partial class LineUia {
   // idleBaseline：RunLine 只有在 LINE 已在前景時才等閒置；前景模式沒有基準時在這裡補等。有基準時 Value 等於 text 後再比一次，
   // 期間有新輸入就清掉自己的字、回 uia_user_input。回傳 mode、inputTick（沒有基準時 null）、prevForeground。
   static Dictionary<string, object> SetText(Profile profile, Scene scene, LineProcess line, string title, string text, int timeoutMs, int pollMs,
-      uint? idleBaseline, IntPtr foreground, int idleMs, int idleWaitMs) {
+      uint? idleBaseline, IntPtr foreground, int idleMs, int idleWaitMs, List<Mention> mentions) {
     InputTarget t = LocateInput(profile, scene, title);
     if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
     IntPtr window = TopWindowHandle(t, line);
     string mode = null;
+    // F3〈標註〉：只走背景，沒有前景退路（SetValue 不會跳出名單）。
+    if (mentions != null) {
+      if (!BackgroundClick(t, window)) throw new UiaFailure("uia_mention_unavailable").With("cleared", false);
+      TypeWithMentions(profile, line, title, t, window, text, mentions, timeoutMs, pollMs);
+      if (idleBaseline.HasValue) AbortIfInput(t, window, MentionInputValue(text, mentions), idleBaseline.Value);
+      Dictionary<string, object> m = Ok();
+      m["version"] = line.Version;
+      m["window"] = t.Chat.Window;
+      m["mode"] = "background";
+      m["inputTick"] = idleBaseline.HasValue ? (object)(long)idleBaseline.Value : null;
+      AddInputCursor(m, idleBaseline.HasValue);
+      m["prevForeground"] = foreground.ToInt64();
+      return m;
+    }
     if (BackgroundClick(t, window)) {
       mode = "background";
       // 0.1.15：0.1.14 實測一則 66 字掉了中間 6 字（PostMessage 的 WM_CHAR 沒進輸入框），殘字留在輸入框。

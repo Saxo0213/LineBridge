@@ -91,6 +91,7 @@ import {
   whitelistArgs,
 } from '../fixtures/uia-line-uia-data.ts';
 import { DELETE_PURE_EXPECTED, DELETE_PURE_REQUESTS } from '../fixtures/delete-message-data.ts';
+import { MENTION_PURE_EXPECTED, MENTION_PURE_REQUESTS } from '../fixtures/mention-data.ts';
 
 type Response = Record<string, unknown>;
 
@@ -407,6 +408,12 @@ describe('request and response contract', () => {
 describe('pure delete decisions (F3〈刪除訊息〉)', () => {
   it('matches the target ignoring the read label and checks the menu', () => {
     expect(pure(DELETE_PURE_REQUESTS)).toEqual(DELETE_PURE_EXPECTED);
+  });
+});
+
+describe('pure mention input (F3〈標註〉)', () => {
+  it('replaces each @name with U+FFFC and checks the result against the input value', () => {
+    expect(pure(MENTION_PURE_REQUESTS)).toEqual(MENTION_PURE_EXPECTED);
   });
 });
 

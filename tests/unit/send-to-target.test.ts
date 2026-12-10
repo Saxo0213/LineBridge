@@ -86,6 +86,7 @@ function setup(options: SendSetupOptions) {
     findWindow: () => Promise.resolve(options.window ?? FAKE_WINDOW_FOUND),
     checkState: () => Promise.resolve(FAKE_UIA_OK),
     recheck: createSendRecheck(store, SEND_GUARD_CONFIG),
+    mentionCandidates: () => ({ members: [], selfMid: null }),
     queue: createSendQueue(FAKE_SEND_QUEUE_CONFIG, { delay: () => Promise.resolve() }),
     log,
   });

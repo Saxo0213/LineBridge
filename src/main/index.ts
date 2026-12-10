@@ -43,6 +43,7 @@ import { collectPlainTexts, createCallControl, createChatWindowFinder, createDel
   createLineWindowReader, createStateChecker, createUiaClient,
   previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type ListedMessage, type StoredMessage } from './uia/index.js';
 import type { McpMessageRecord } from '../shared/mcp-schemas.js';
+import type { ChatType } from '../shared/contracts/account.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -885,10 +886,10 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       return found;
     },
     checkState: (title, signal) => stateChecker.check(title, signal),
-    fillText: async (title, text, signal) => {
+    fillText: async (title, text, signal, mentions) => {
       // 填字到 Enter 是關鍵時段：光暈改紅色；填字失敗或 Enter 結束後回到橘色。
       sendGlow.setAlert(true);
-      const filled = await sendAction.fillText(title, text, signal);
+      const filled = await sendAction.fillText(title, text, signal, mentions);
       if (!filled.ok) sendGlow.setAlert(false);
       // 只記輸入方式（background／foreground），不記內容。
       if (filled.ok) logger.info('send', 'input_mode', { mode: filled.inputMode });
@@ -913,7 +914,15 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       lastInputMode = null;
       logger.info('send', 'foreground', { decision, restored: restored.restored, method: restored.method });
     },
-    checkResult: (title, text, before, signal) => resultChecker.check(title, text, before, signal),
+    checkResult: (title, text, before, signal, inputText) => resultChecker.check(title, text, before, signal, inputText),
+    // F3〈標註〉：DB 讀不到時不標註（@ 維持純文字）。
+    mentionCandidates: (target) => {
+      try {
+        return queries.listMentionCandidates(target.chatType as ChatType, target.chatId);
+      } catch {
+        return { members: [], selfMid: null };
+      }
+    },
     inspectFile: (path) => checkSendFile(path),
     pasteImage: async (title, path, signal) => {
       sendGlow.setAlert(true);

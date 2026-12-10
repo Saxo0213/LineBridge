@@ -32,8 +32,12 @@ export type ResultCheckResult =
   | { ok: false; code: ResultCheckErrorCode; cause?: string; lineVersion?: string };
 
 export interface ResultChecker {
-  /** `before` 是送出動作回傳的送鍵前訊息清單。 */
-  check(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal): Promise<ResultCheckResult>;
+  /**
+   * `before` 是送出動作回傳的送鍵前訊息清單。`text` 是訊息清單上預期的文字；`inputText` 是送鍵前輸入框的 Value
+   * （F3〈標註〉：標註是 U+FFFC），沒有給時等於 text。
+   */
+  check(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal, inputText?: string):
+    Promise<ResultCheckResult>;
   /**
    * T6.3：圖片、檔案的結果檢查（LineUia check_result media）。sent＝輸入框是空的、訊息清單剛好插入一項（可以插在尾端固定的
    * 送失敗項目前面，比對 `before.tail`），而且觀察滿 alertWatchMs 都沒有 LINE 提示視窗；出現提示視窗（超過上限、格式不支援）
@@ -79,9 +83,10 @@ export function createResultChecker(client: UiaClient, config: ResultCheckConfig
       return { ok: true, result: response.result, cleared: response.cleared, alert: response.alert, alertOpen: response.alertOpen,
         lineVersion: lineVersion ?? null };
     },
-    async check(title, text, before, signal) {
+    async check(title, text, before, signal, inputText) {
       const response = await client.request('check_result', { title, text, beforeCount: before.count, beforeLast: before.last,
-        timeoutMs: config.timeoutMs, pollMs: config.pollMs, settleMs: config.settleMs }, signal);
+        timeoutMs: config.timeoutMs, pollMs: config.pollMs, settleMs: config.settleMs,
+        ...(inputText !== undefined && inputText !== text ? { inputText } : {}) }, signal);
       const lineVersion = typeof response.version === 'string' ? response.version : undefined;
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) return { ok: false, code: 'result_check_failed', cause: uiaCauseOf(response), ...version };

@@ -49,7 +49,8 @@
 //   這三個指令會改剪貼簿（paste_image，事後還原）、送 Ctrl+V（SendInput，送前確認前景）、按選檔視窗的「開啟」（會送出）。
 //   delete_message {title, chatType?, names, own, query?, prevNames?, nextNames?}  F3〈刪除訊息〉：社群訊息從所有成員端刪除（LineUia.Delete.cs）；
 //                                                畫面上沒有目標時用聊天室搜尋 query 跳過去（不捲動）
-// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、is_subsequence、decide_delete_match、decide_delete_menu、decide_delete_neighbors、error_codes
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、is_subsequence、decide_delete_match、decide_delete_menu、decide_delete_neighbors、mention_input_value、error_codes
+// set_text 的 mentions [{start, end, name}]：F3〈標註〉，把 text 裡的「@名稱」選成 LINE 標註（LineUia.Mention.cs）；check_result 的 inputText：送鍵前輸入框的 Value
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
 // T5.1 限制（find_chat、open_chat、current_title、read_messages）：不送出、不碰輸入框、不開選單、不切分頁。
@@ -174,6 +175,9 @@ internal static partial class LineUia {
     "uia_delete_result_unknown",    // delete_message：按「確定」失敗（是否刪除不確定）
     "uia_delete_search_busy",       // delete_message：聊天室搜尋列原本開著，背景點關閉 3 次都沒關掉
     "uia_delete_search_failed",     // delete_message：聊天室搜尋的按鈕、搜尋框找不到，或點了沒打開
+    "uia_mention_unavailable",      // set_text（mentions）：白名單沒有 mention，或拿不到輸入框位置不能背景輸入；沒有打字
+    "uia_mention_not_found",        // set_text（mentions）：時限內名單沒有出現，或 Name 符合的項目不是剛好一個；已清掉自己打的字（回應帶 cleared）
+    "uia_mention_select_failed",    // set_text（mentions）：選了之後輸入框沒有出現標註，或刪自動空白失敗；已清掉自己打的字（回應帶 cleared）
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
   };
@@ -269,6 +273,7 @@ internal static partial class LineUia {
     public FileDialogSpec FileDialog; // T6.3：選檔視窗（Win32）
     public ChatSearchSpec ChatSearch; // 0.1.40：聊天清單搜尋框（白名單沒有時為 null，find_chat/open_chat 的 search 回 uia_search_unsupported）
     public DeleteSpec MessageDelete;  // F3〈刪除訊息〉：社群從所有成員端刪除；白名單沒有時為 null，delete_message 回 uia_delete_unsupported
+    public MentionSpec Mention;       // F3〈標註〉：輸入框上方的標註名單；白名單沒有時為 null，set_text 的 mentions 回 uia_mention_unavailable
     public List<Checkpoint> Checkpoints = new List<Checkpoint>();
   }
 
@@ -383,6 +388,10 @@ internal static partial class LineUia {
         }
         if (v.ContainsKey("call")) p.Call = ParseCallSpec(Obj(v, "call"));
         if (v.ContainsKey("messageDelete")) p.MessageDelete = ParseDeleteSpec(Obj(v, "messageDelete"));
+        if (v.ContainsKey("mention")) {
+          Dictionary<string, object> mention = Obj(v, "mention");
+          p.Mention = new MentionSpec { List = Sel(Obj(mention, "list")), Item = Sel(Obj(mention, "item")) };
+        }
         object[] checkpoints = Arr(v, "checkpoints");
         if (checkpoints.Length == 0) throw Invalid();
         foreach (object item in checkpoints) {
@@ -749,6 +758,14 @@ internal static partial class LineUia {
       ocr["name"] = NormalizeOcrName(RequireString(request, "text", MaxRequestChars));
       return ocr;
     }
+    if (command == "mention_input_value") {
+      // F3〈標註〉：text 與 mentions → 標註完成後輸入框的 Value（不需要白名單）。
+      string mentionText = RequireText(request);
+      List<Mention> mentions = OptionalMentions(request, mentionText);
+      Dictionary<string, object> mv = Ok();
+      mv["value"] = mentions == null ? mentionText : MentionInputValue(mentionText, mentions);
+      return mv;
+    }
     if (command == "counts_as_user_input") {
       // 0.1.38：基準 tick 之後有輸入（tickChanged）時，游標位置（baseline、now，各為 [x, y] 或 null）相同才算使用者的操作。
       bool tickChanged = RequireBool(request, "tickChanged");
@@ -813,6 +830,7 @@ internal static partial class LineUia {
     if (command == "decide_send_result") {
       // 一輪結果檢查的輸入：value（輸入框 Value，讀不到為 null）、afterCount／afterLast（訊息清單，讀不到 afterCount 為 null）。
       string text = RequireText(request);
+      string inputText = request.ContainsKey("inputText") ? RequireInputText(request) : text;
       int beforeCount = RequireInt(request, "beforeCount", 0, MaxListIndex);
       string beforeLast = OptionalText(request, "beforeLast");
       string value = OptionalText(request, "value");
@@ -826,7 +844,7 @@ internal static partial class LineUia {
       if (!request.TryGetValue("timedOut", out rawTimedOut) || !(rawTimedOut is bool)) throw new UiaFailure("uia_argument_invalid").With("argument", "timedOut");
       Profile p = RequireProfile(whitelist, version);
       Dictionary<string, object> r = Ok();
-      r["result"] = DecideSendResult(value, text, beforeCount, beforeLast, afterCount, afterPrev2, afterPrev, afterLast, (bool)rawTimedOut, p.Format);
+      r["result"] = DecideSendResult(value, text, inputText, beforeCount, beforeLast, afterCount, afterPrev2, afterPrev, afterLast, (bool)rawTimedOut, p.Format);
       return r;
     }
     if (command == "chat_kind") {
@@ -910,6 +928,10 @@ internal static partial class LineUia {
     }
     if (command == "send_enter" || command == "check_result") media = OptionalMedia(request, command == "check_result");
     if (command == "set_text" || ((command == "send_enter" || command == "check_result") && media == null)) text = RequireText(request);
+    // F3〈標註〉：set_text 的 mentions；send_enter 的 text 是標註後的 Value（含 U+FFFC），check_result 用 inputText 比對輸入框。
+    List<Mention> mentions = command == "set_text" ? OptionalMentions(request, text) : null;
+    string inputText = text;
+    if (command == "check_result" && media == null && request.ContainsKey("inputText")) inputText = RequireInputText(request);
     if (command == "paste_image") {
       timeoutMs = OptionalInt(request, "timeoutMs", 500, 10000, 3000);
       pollMs = OptionalInt(request, "pollMs", 25, 1000, 100);
@@ -1043,12 +1065,12 @@ internal static partial class LineUia {
       if (command == "delete_message") return DeleteMessage(profile, line, title, deleteNames, deleteOwn, deleteQuery, pollMs);
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version, ChatTypeOf(chatType, profile));
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
-      if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs);
+      if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs, mentions);
       if (command == "send_enter") return SendEnter(profile, scene, line, title, media == "image" ? profile.ImageDraftValue : text, inputTick);
       if (command == "check_result" && media != null) {
         return CheckMediaResult(profile, line, title, media, beforeCount, beforeTail, Math.Max(timeoutMs, alertWatchMs + 2 * pollMs), pollMs, settleMs, alertWatchMs);
       }
-      if (command == "check_result") return CheckResult(profile, line, title, text, beforeCount, beforeLast, timeoutMs, pollMs, settleMs);
+      if (command == "check_result") return CheckResult(profile, line, title, text, inputText, beforeCount, beforeLast, timeoutMs, pollMs, settleMs);
       if (command == "paste_image") return PasteImage(profile, scene, line, title, filePath, timeoutMs, pollMs, idleBaseline.Value, foreground);
       if (command == "send_file") return SendFile(profile, scene, line, title, filePath, timeoutMs, pollMs);
       return CurrentTitle(profile, scene, line.Version);
@@ -1106,8 +1128,16 @@ internal static partial class LineUia {
 
   // 要送出的文字：1～MaxTextChars 字、不是只有空白、不含控制字元（換行、Tab 沒有實測：Enter 在輸入框裡就是送出）。
   static string RequireText(Dictionary<string, object> request) {
-    string s = RequireString(request, "text", MaxTextChars);
-    foreach (char c in s) if (Char.IsControl(c)) throw new UiaFailure("uia_argument_invalid").With("argument", "text");
+    return RequireTextKey(request, "text");
+  }
+
+  static string RequireInputText(Dictionary<string, object> request) {
+    return RequireTextKey(request, "inputText");
+  }
+
+  static string RequireTextKey(Dictionary<string, object> request, string key) {
+    string s = RequireString(request, key, MaxTextChars);
+    foreach (char c in s) if (Char.IsControl(c)) throw new UiaFailure("uia_argument_invalid").With("argument", key);
     return s;
   }
 

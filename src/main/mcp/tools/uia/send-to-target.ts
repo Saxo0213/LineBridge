@@ -11,6 +11,7 @@
 import { z } from 'zod';
 import { ChatTypeSchema } from '../../../../shared/contracts/account.js';
 import { McpDomainError, type McpTool } from '../../contracts.js';
+import { planMentions, type MentionCandidate, type MentionPlan } from './agent-mentions.js';
 
 /**
  * send_to_target 的錯誤代碼（ARCHITECTURE〈錯誤代碼〉）：
@@ -80,7 +81,7 @@ export function parseSendToTargetArgs(args: Record<string, unknown>): ParsedSend
 export const SEND_TO_TARGET_DEFINITION = {
   name: 'send_to_target',
   description:
-    'Sends text messages, images and files from the official LINE app on this computer to one chat, as the user. Give `title` (the exact chat name, `conversationTitle` from `list_targets`), and that row\'s `chatType` and `chatId`, and 1 to 10 `items`: `{ "type": "text", "text": "..." }` (one line each, no line breaks) or `{ "type": "file", "path": "C:\\\\full\\\\path\\\\name.ext" }` (a local absolute path; .jpg, .jpeg, .png and .gif go as images up to 20 MB, other files up to 100 MB; program files such as .exe, .bat, .js are refused). A file item that fails these checks is `failed` with code `send_file_invalid`, `send_file_too_large` or `send_file_blocked`. The app checks the chat permission first: `read` chats are refused, `confirm` chats wait until the user approves on the LineBridge dashboard (up to 600 seconds), `auto` chats send at once. Items go out in order with a 1 to 5 second gap; the app opens the chat itself (as `find_chat_window` does) before each item. Each result is `sent`, `failed`, `unknown` or `skipped`; after a `failed` or `unknown` item the rest are `skipped`. When other chats have the same name, only one item goes out per call: the rest are `skipped` with code `send_same_name_single_item`; call again for them. Never resend an `unknown` item without asking the user: it may have gone out. LINE comes to the front while this runs.',
+    'Sends text messages, images and files from the official LINE app on this computer to one chat, as the user. Give `title` (the exact chat name, `conversationTitle` from `list_targets`), and that row\'s `chatType` and `chatId`, and 1 to 10 `items`: `{ "type": "text", "text": "..." }` (one line each, no line breaks) or `{ "type": "file", "path": "C:\\\\full\\\\path\\\\name.ext" }` (a local absolute path; .jpg, .jpeg, .png and .gif go as images up to 20 MB, other files up to 100 MB; program files such as .exe, .bat, .js are refused). A file item that fails these checks is `failed` with code `send_file_invalid`, `send_file_too_large` or `send_file_blocked`. The app checks the chat permission first: `read` chats are refused, `confirm` chats wait until the user approves on the LineBridge dashboard (up to 600 seconds), `auto` chats send at once. Items go out in order with a 1 to 5 second gap; the app opens the chat itself (as `find_chat_window` does) before each item. Each result is `sent`, `failed`, `unknown` or `skipped`; after a `failed` or `unknown` item the rest are `skipped`. When other chats have the same name, only one item goes out per call: the rest are `skipped` with code `send_same_name_single_item`; call again for them. Never resend an `unknown` item without asking the user: it may have gone out. In a group or community chat, `@name` in a text item (the member name as the chat history shows it, case-insensitive) becomes a LINE mention when exactly one member has that name; other `@` text stays plain. Mentioning everyone (`@All`) is not supported. When LINE does not offer the member, the item is `failed` with code `send_action_mention_failed` and nothing is sent. LINE comes to the front while this runs.',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -117,10 +118,13 @@ type Gate = InputGate | null;
 
 /** 各元件的介面（和 uia、system 的實作同形；mcp 不 import 它們）。 */
 export interface SendTextPorts {
-  fillText(title: string, text: string, signal: AbortSignal): Promise<{ ok: true; gate?: Gate } | Failure>;
+  /** mentions：F3〈標註〉，有標註時才傳。 */
+  fillText(title: string, text: string, signal: AbortSignal, mentions?: MentionPlan['mentions']): Promise<{ ok: true; gate?: Gate } | Failure>;
+  /** text：送鍵前輸入框應有的 Value（標註是 U+FFFC）。 */
   pressEnter(title: string, text: string, signal: AbortSignal, gate?: InputGate):
     Promise<{ ok: true; before: { count: number; last: string | null } } | (Failure & { mayHaveSent: boolean })>;
-  checkResult(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal):
+  /** text：訊息清單上預期的文字；inputText：送鍵前輸入框的 Value（沒有標註時不傳）。 */
+  checkResult(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal, inputText?: string):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
 }
 
@@ -166,12 +170,14 @@ function failureOf(state: 'failed' | 'unknown', result: Failure): ItemResult {
  * 發送工具（F3〈元件拆分〉：文字輸入 ＋ 送出動作 ＋ 結果檢查）。假設聊天室已經由找聊天室窗開啟、狀態檢查已通過。
  * 送鍵前就失敗是 failed（沒有送出）；送鍵時 Enter 可能已送出（mayHaveSent）或結果檢查失敗是 unknown。
  */
-export async function sendText(ports: SendTextPorts, title: string, text: string, signal: AbortSignal): Promise<ItemResult> {
-  const filled = await ports.fillText(title, text, signal);
+export async function sendText(ports: SendTextPorts, title: string, text: string, signal: AbortSignal, plan?: MentionPlan): Promise<ItemResult> {
+  const mentioned = plan !== undefined && plan.mentions.length > 0;
+  const filled = mentioned ? await ports.fillText(title, text, signal, plan.mentions) : await ports.fillText(title, text, signal);
   if (!filled.ok) return failureOf('failed', filled);
-  const entered = await ports.pressEnter(title, text, signal, filled.gate ?? undefined);
+  const entered = await ports.pressEnter(title, mentioned ? plan.inputText : text, signal, filled.gate ?? undefined);
   if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
-  const checked = await ports.checkResult(title, text, entered.before, signal);
+  const checked = mentioned ? await ports.checkResult(title, plan.messageText, entered.before, signal, plan.inputText)
+    : await ports.checkResult(title, text, entered.before, signal);
   if (!checked.ok) return failureOf('unknown', checked);
   if (checked.result === 'sent') return { state: 'sent' };
   return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
@@ -219,6 +225,8 @@ export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts, 
    * approved＝這一批在 dispatcher 經過核准；沒有核准過的批次遇到 confirm 不送。
    */
   recheck(target: { chatType: string; chatId: string }, approved: boolean): string | null;
+  /** F3〈標註〉：聊天室成員（名稱同聊天紀錄）與自己的 MID；讀不到時回空清單（不標註）。 */
+  mentionCandidates(target: { chatType: string; chatId: string }): { members: readonly MentionCandidate[]; selfMid: string | null };
   queue: {
     run<T>(items: readonly T[], send: (item: T, index: number) => Promise<'sent' | 'failed' | 'unknown'>, signal?: AbortSignal):
       Promise<('sent' | 'failed' | 'unknown' | 'skipped')[]>;
@@ -385,6 +393,13 @@ export function createSendApprovalGate(deps: SendApprovalDeps): {
   };
 }
 
+/** F3〈標註〉：文字裡沒有「@」就不讀成員。 */
+function textPlan<Expectation>(deps: SendToTargetDeps<Expectation>, target: { chatType: string; chatId: string }, text: string): MentionPlan | undefined {
+  if (!text.includes('@')) return undefined;
+  const { members, selfMid } = deps.mentionCandidates(target);
+  return planMentions(text, members, selfMid, target.chatType);
+}
+
 /**
  * 一項：權限再確認 →（檔案）檔案檢查 → 找聊天室窗 → 狀態檢查 → 發送工具。發送工具之前失敗都是 failed（還沒有碰輸入框）。
  * 檔案檢查不通過不碰 LINE（F3〈已決定〉T6.3）。
@@ -407,7 +422,7 @@ async function sendOne<Expectation>(deps: SendToTargetDeps<Expectation>, title: 
     const sameName = opened.contentVerified === true;
     const state = await deps.checkState(title, signal);
     if (!state.ok) return { ...failureOf('failed', state), sameName };
-    const result = item.type === 'text' ? await sendText(deps, title, item.text, signal)
+    const result = item.type === 'text' ? await sendText(deps, title, item.text, signal, textPlan(deps, target, item.text))
       : file ? await sendMedia(deps, title, file.media, file.path, signal) : { state: 'failed' as const, code: 'send_file_invalid' };
     return { ...result, sameName };
   } finally {
