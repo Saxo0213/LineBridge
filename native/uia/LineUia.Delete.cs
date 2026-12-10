@@ -29,7 +29,8 @@ internal static partial class LineUia {
   const uint WmMouseWheel = 0x020A;
   const int ScrollSettleMs = 150;
   const int VisibleMarginPx = 10;
-  const int OwnClickInsetX = 40, OtherClickInsetX = 110;
+  // 自己的泡泡右緣離項目右緣約 58 px（開發電腦實測），75 px 落在最短的泡泡內。
+  const int OwnClickInsetX = 75, OtherClickInsetX = 110;
   const int DeleteDialogWaitMs = 2000, DeleteResultWaitMs = 3000, DeletePollMs = 50;
 
   // 純函式：訊息項目 Name 去掉結尾的已讀欄（「, 已讀」「, 已讀 3」）。沒有已讀欄時原樣回傳。
@@ -60,6 +61,24 @@ internal static partial class LineUia {
       if (spec.ReportName.Contains(name)) report = true;
     }
     return delete == 1 && (own ? unsend && !report : report && !unsend);
+  }
+
+  // 純函式：是不是訊息的右鍵選單（有刪除、收回或檢舉任一項）；聊天室背景選單（全選、背景設定）不是。
+  internal static bool IsMessageMenu(IList<string> items, DeleteSpec spec) {
+    foreach (string name in items) {
+      if (spec.DeleteName.Contains(name) || spec.UnsendName.Contains(name) || spec.ReportName.Contains(name)) return true;
+    }
+    return false;
+  }
+
+  // 右鍵的高度（螢幕座標），依序試：上緣往下 12、30 px（自己的單行泡泡只佔項目最上面約 22 px，開發電腦實測），
+  // 再來中線、下緣往上 20 px。超出項目的高度不用。
+  static double[] DeleteClickHeights(System.Windows.Rect r) {
+    var ys = new List<double>();
+    foreach (double y in new double[] { r.Y + 12, r.Y + 30, r.Y + r.Height / 2, r.Bottom - 20 }) {
+      if (y > r.Y && y < r.Bottom && !ys.Exists(delegate (double v) { return Math.Abs(v - y) < 6; })) ys.Add(y);
+    }
+    return ys.ToArray();
   }
 
   static List<string> RequireDeleteNames(Dictionary<string, object> request) {
@@ -113,7 +132,7 @@ internal static partial class LineUia {
 
   // 訊息定位：已開聊天室（T5.3 定位）訊息清單中符合的項目。沒有回 Item = null；超過一個丟 ambiguous。
   static DeleteTarget LocateDeleteTarget(Profile profile, Scene scene, LineProcess line, string title, HashSet<string> names) {
-    InputTarget chat = LocateInput(profile, scene, title);
+    InputTarget chat = LocateInput(profile, scene, title, true);  // 只刪社群訊息（呼叫者已拒絕其他 chatType）
     List<Node> lists = chat.Chat.Tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.MessageList, n); });
     if (lists.Count != 1) throw new UiaFailure("uia_message_list_not_found").With("matched", lists.Count);
     var items = new List<Node>();
@@ -250,39 +269,50 @@ internal static partial class LineUia {
     var names = new HashSet<string>(nameList, StringComparer.Ordinal);
     // 1～2 訊息定位與捲動。
     DeleteTarget t = ScrollToTarget(profile, line, title, names, maxScroll);
-    // 3 右鍵：點擊前一刻重讀 rect。
+    // 3 右鍵：點擊前一刻重讀 rect。項目比泡泡高（自己的單行訊息上方有空白），依序試項目內的幾個高度；
+    // 點到空白會開出聊天室背景選單（沒有刪除、收回、檢舉），關掉後換下一個高度。點擊都在目標項目的 rect 內。
     System.Windows.Rect r = RectOf(t.Item);
     if (!UsableRect(r)) throw new UiaFailure("uia_delete_not_visible");
     double x = own ? r.Right - OwnClickInsetX : r.Left + OtherClickInsetX;
-    POINT p;
-    if (!ToClient(t.Window, x, r.Y + r.Height / 2, out p)) throw new UiaFailure("uia_delete_click_failed");
-    HashSet<IntPtr> menusBefore = new HashSet<IntPtr>(LineTopWindowsOfClass(line, spec.MenuClass));
+    double[] ys = DeleteClickHeights(r);
     HashSet<IntPtr> dialogsBefore = new HashSet<IntPtr>(LineTopWindowsOfClass(line, spec.DialogClass));
-    IntPtr lParam = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
-    PostMessageW(t.Window, WmMouseMove, IntPtr.Zero, lParam);
-    if (!PostMessageW(t.Window, WmRButtonDown, (IntPtr)MkRButton, lParam)) throw new UiaFailure("uia_delete_click_failed");
-    Thread.Sleep(BackgroundClickMs);
-    PostMessageW(t.Window, WmRButtonUp, IntPtr.Zero, lParam);
-    IntPtr menu = WaitNewTopWindow(line, spec.MenuClass, menusBefore, MenuWaitMs);
-    if (menu == IntPtr.Zero) throw new UiaFailure("uia_delete_menu_not_shown");
-    // 4 選單判斷 → Invoke「刪除」。
+    IntPtr menu = IntPtr.Zero;
     AutomationElement deleteItem = null;
-    try {
-      AutomationElement root = AutomationElement.FromHandle(menu);
-      var itemNames = new List<string>();
-      foreach (AutomationElement item in root.FindAll(TreeScope.Descendants,
-          new PropertyCondition(AutomationElement.ClassNameProperty, spec.MenuItemClass))) {
-        string name = SafeName(item);
-        itemNames.Add(name);
-        if (spec.DeleteName.Contains(name)) deleteItem = item;
-      }
-      if (!DecideDeleteMenu(itemNames, own, spec)) deleteItem = null;
-    } catch (Exception) {
+    var itemNames = new List<string>();
+    for (int attempt = 0; attempt < ys.Length; attempt++) {
+      POINT p;
+      if (!ToClient(t.Window, x, ys[attempt], out p)) throw new UiaFailure("uia_delete_click_failed");
+      HashSet<IntPtr> menusBefore = new HashSet<IntPtr>(LineTopWindowsOfClass(line, spec.MenuClass));
+      IntPtr lParam = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
+      PostMessageW(t.Window, WmMouseMove, IntPtr.Zero, lParam);
+      if (!PostMessageW(t.Window, WmRButtonDown, (IntPtr)MkRButton, lParam)) throw new UiaFailure("uia_delete_click_failed");
+      Thread.Sleep(BackgroundClickMs);
+      PostMessageW(t.Window, WmRButtonUp, IntPtr.Zero, lParam);
+      menu = WaitNewTopWindow(line, spec.MenuClass, menusBefore, MenuWaitMs);
+      if (menu == IntPtr.Zero) throw new UiaFailure("uia_delete_menu_not_shown");
+      // 4 選單判斷 → Invoke「刪除」。
       deleteItem = null;
+      itemNames = new List<string>();
+      try {
+        AutomationElement root = AutomationElement.FromHandle(menu);
+        foreach (AutomationElement item in root.FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ClassNameProperty, spec.MenuItemClass))) {
+          string name = SafeName(item);
+          itemNames.Add(name);
+          if (spec.DeleteName.Contains(name)) deleteItem = item;
+        }
+      } catch (Exception) {
+        deleteItem = null;
+      }
+      if (IsMessageMenu(itemNames, spec) || attempt == ys.Length - 1) break;
+      CloseMenu(menu);
+      Thread.Sleep(BackgroundClickMs);
     }
+    if (!DecideDeleteMenu(itemNames, own, spec)) deleteItem = null;
     if (deleteItem == null || !TryInvoke(deleteItem)) {
       CloseMenu(menu);
-      throw new UiaFailure("uia_delete_menu_mismatch");
+      // 選單項目是 LINE 介面固定文字（不含訊息內容），回給呼叫者方便對照白名單。
+      throw new UiaFailure("uia_delete_menu_mismatch").With("menuItems", itemNames.ToArray());
     }
     // 5 刪除範圍對話框 → Invoke「全員的訊息記錄」。
     IntPtr dialog = WaitNewTopWindow(line, spec.DialogClass, dialogsBefore, DeleteDialogWaitMs);

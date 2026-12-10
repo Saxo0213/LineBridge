@@ -1406,10 +1406,15 @@ internal static partial class LineUia {
   // group_suffix 要 chatKind 是 group）；在主視窗時要在「聊天」分頁；它所在的視窗裡標題列剛好一個、輸入框（白名單 inputBox）
   // 剛好一個而且有 ValuePattern。一個視窗只有一個 ChatMessagePanel，所以輸入框屬於這個聊天室。
   static InputTarget LocateInput(Profile profile, Scene scene, string title) {
+    return LocateInput(profile, scene, title, false);
+  }
+
+  // community：F3〈刪除訊息〉社群標題列是「名稱, N人」而且沒有通話鈕（chatKind 讀成 unknown），unknown 當作 group。
+  static InputTarget LocateInput(Profile profile, Scene scene, string title, bool community) {
     bool panelSeen;
     List<OpenTitle> opened = ReadTitles(profile, scene, out panelSeen);
     var kinds = new List<string>();
-    foreach (OpenTitle t in opened) kinds.Add(t.Kind);
+    foreach (OpenTitle t in opened) kinds.Add(community && t.Kind == "unknown" ? "group" : t.Kind);
     int chosen = opened.Count == 0 ? -1 : DecideOpened(TitleMatches(opened, title, profile), kinds);
     if (chosen < 0) throw new UiaFailure("uia_state_chat_not_found");
     OpenTitle chat = opened[chosen];
