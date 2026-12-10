@@ -40,6 +40,7 @@ internal static partial class LineUia {
   // 單字泡泡（「好」）右緣約在 100 px，110 px 點不到（開發電腦實測）。
   static readonly int[] OwnClickInsetsX = { 75 }, OtherClickInsetsX = { 70, 110 };
   const int DeleteDialogWaitMs = 2000, DeletePollMs = 50;
+  const int ChatLostWaitMs = 3000, ChatLostPollMs = 200;
 
   // 純函式：訊息項目 Name 去掉結尾的已讀欄（「, 已讀」「, 已讀 3」）。沒有已讀欄時原樣回傳。
   internal static string StripReadLabel(string name, NameFormat f) {
@@ -184,9 +185,9 @@ internal static partial class LineUia {
 
   // 訊息定位：已開聊天室（T5.3 定位）訊息清單中符合的項目，上下相鄰訊息也要對上。沒有回 Item = null；
   // 超過一個丟 ambiguous；相鄰訊息對不上丟 uia_delete_neighbor_mismatch。
-  static DeleteTarget LocateDeleteTarget(Profile profile, Scene scene, LineProcess line, string title, DeleteNames expected) {
+  // chat：已定位的聊天室（只刪社群訊息，呼叫者已拒絕其他 chatType）。
+  static DeleteTarget LocateDeleteTarget(Profile profile, InputTarget chat, LineProcess line, DeleteNames expected) {
     HashSet<string> names = expected.Target;
-    InputTarget chat = LocateInput(profile, scene, title, true);  // 只刪社群訊息（呼叫者已拒絕其他 chatType）
     List<Node> lists = chat.Chat.Tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.MessageList, n); });
     if (lists.Count != 1) throw new UiaFailure("uia_message_list_not_found").With("matched", lists.Count);
     var items = new List<Node>();
@@ -223,7 +224,7 @@ internal static partial class LineUia {
 
   // 1～2 訊息定位：畫面上有（整則可見）就直接用；沒有時用聊天室搜尋 query 跳過去（不捲動）。
   static DeleteTarget FindDeleteTarget(Profile profile, LineProcess line, string title, DeleteNames names, string query, int pollMs) {
-    DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
+    DeleteTarget t = LocateDeleteTarget(profile, LocateInput(profile, Observe(line, profile), title, true), line, names);
     if (FullyVisible(t)) return t;
     if (query == null) throw new UiaFailure(t.Item == null ? "uia_delete_message_not_found" : "uia_delete_not_visible");
     return SearchToTarget(profile, line, title, names, query, pollMs);
@@ -238,7 +239,24 @@ internal static partial class LineUia {
   }
 
   static WindowTree ChatTree(Profile profile, LineProcess line, string title) {
-    return LocateInput(profile, Observe(line, profile), title, true).Chat.Tree;
+    return RelocateChat(profile, line, title).Chat.Tree;
+  }
+
+  // 搜尋途中重新定位：LINE 跳到搜尋結果重繪時，標題列可能一瞬間讀不到；ChatLostWaitMs 內重讀。
+  // 等不到回 uia_delete_chat_lost（聊天室已不在畫面上，或標題一直讀不到）。每次都重新比對標題，不會在別的聊天室動作。
+  static InputTarget RelocateChat(Profile profile, LineProcess line, string title) {
+    Stopwatch watch = Stopwatch.StartNew();
+    while (true) {
+      try {
+        return LocateInput(profile, Observe(line, profile), title, true);
+      } catch (UiaFailure f) {
+        if (f.Code != "uia_state_chat_not_found") throw;
+        if (watch.ElapsedMilliseconds >= ChatLostWaitMs) throw new UiaFailure("uia_delete_chat_lost");
+      } catch (ElementNotAvailableException) {
+        if (watch.ElapsedMilliseconds >= ChatLostWaitMs) throw new UiaFailure("uia_delete_chat_lost");
+      }
+      Thread.Sleep(ChatLostPollMs);
+    }
   }
 
   // 「第幾筆/共幾筆」：面板裡剛好一個符合格式的文字才算；沒有回 null。
@@ -286,7 +304,7 @@ internal static partial class LineUia {
   // 每一筆都重新定位，目標整則可見就停，否則背景點「下一筆」，最多 MaxSearchHits 筆。搜尋列不關（切換聊天室時 LINE 自己收掉）。
   static DeleteTarget SearchToTarget(Profile profile, LineProcess line, string title, DeleteNames names, string query, int pollMs) {
     DeleteSpec spec = profile.MessageDelete;
-    InputTarget chat = LocateInput(profile, Observe(line, profile), title, true);
+    InputTarget chat = RelocateChat(profile, line, title);
     IntPtr window = TopWindowHandle(chat, line);
     WindowTree tree = chat.Chat.Tree;
     // 搜尋列已經開著（上一次刪除留下的、或使用者開的）：先關掉再開，搜尋框才會是空的。
@@ -305,7 +323,7 @@ internal static partial class LineUia {
       int[] counter = WaitSearchCounter(profile, line, title, spec, null, SearchCounterWaitMs, pollMs);
       if (counter == null) throw new UiaFailure("uia_delete_message_not_found");
       for (int hit = 0; hit < MaxSearchHits; hit++) {
-        DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
+        DeleteTarget t = LocateDeleteTarget(profile, RelocateChat(profile, line, title), line, names);
         if (FullyVisible(t)) return t;
         if (counter[0] >= counter[1]) break;
         List<Node> next = PanelNodes(ChatTree(profile, line, title), spec, spec.ButtonClass, spec.SearchNextName);
@@ -419,7 +437,7 @@ internal static partial class LineUia {
     if (spec == null) throw new UiaFailure("uia_delete_unsupported");
     // 1～2 訊息定位（畫面上沒有時聊天室搜尋）。右鍵前重新定位一次，要還是整則可見。
     FindDeleteTarget(profile, line, title, names, query, pollMs);
-    DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
+    DeleteTarget t = LocateDeleteTarget(profile, RelocateChat(profile, line, title), line, names);
     if (!FullyVisible(t)) throw new UiaFailure(t.Item == null ? "uia_delete_message_not_found" : "uia_delete_not_visible");
     // 3 右鍵：點擊前一刻重讀 rect。項目比泡泡高（自己的單行訊息上方有空白），依序試項目內的幾個高度；
     // 點到空白會開出聊天室背景選單（沒有刪除、收回、檢舉），關掉後換下一個高度。點擊都在目標項目的 rect 內。

@@ -124,6 +124,7 @@ export const UIA_ERROR_CODES = [
   'uia_delete_result_unknown',
   'uia_delete_search_busy',
   'uia_delete_search_failed',
+  'uia_delete_chat_lost',
   'uia_mention_unavailable',
   'uia_mention_not_found',
   'uia_mention_select_failed',

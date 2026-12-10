@@ -175,6 +175,7 @@ internal static partial class LineUia {
     "uia_delete_result_unknown",    // delete_message：按「確定」失敗（是否刪除不確定）
     "uia_delete_search_busy",       // delete_message：聊天室搜尋列原本開著，背景點關閉 3 次都沒關掉
     "uia_delete_search_failed",     // delete_message：聊天室搜尋的按鈕、搜尋框找不到，或點了沒打開
+    "uia_delete_chat_lost",         // delete_message：重新定位時，時限內找不到標題相符的聊天室（被換掉，或標題一直讀不到）
     "uia_mention_unavailable",      // set_text（mentions）：白名單沒有 mention，或拿不到輸入框位置不能背景輸入；沒有打字
     "uia_mention_not_found",        // set_text（mentions）：時限內名單沒有出現，或 Name 符合的項目不是剛好一個；已清掉自己打的字（回應帶 cleared）
     "uia_mention_select_failed",    // set_text（mentions）：選了之後輸入框沒有出現標註，或刪自動空白失敗；已清掉自己打的字（回應帶 cleared）
