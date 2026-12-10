@@ -46,9 +46,14 @@ export interface AgentRunnerDeps {
   /** 工具詢問交給使用者；signal 在這一輪結束時中止。回 'cancelled' 代表沒有回答（60 秒到期或取消）。 */
   askUser(question: AgentPermissionQuestion, signal: AbortSignal): Promise<'allow' | 'reject' | 'cancelled'>;
   onTurn?(result: AgentTurnResult): void;
+  /** 程序結束後通知（給 log；只在真的有程序時）。 */
+  onStopped?(reason: AgentStopReason): void;
   onError?(error: unknown): void;
   createClient?(): AgentClient;
 }
+
+/** 程序結束的原因：閒置、設定改變、停用、LineBridge 結束、一輪沒完成、程序自己結束。 */
+export type AgentStopReason = 'idle' | 'config_changed' | 'disabled' | 'halt' | 'turn_failed' | 'exited';
 
 export type AgentRunnerState = 'stopped' | 'idle' | 'running' | 'error';
 
@@ -109,7 +114,7 @@ export class AgentRunner {
   async invalidate(): Promise<void> {
     if (this.current || this.draining) { this.stale = true; return; }
     this.stale = false;
-    if (this.client) await this.closeProcess();
+    if (this.client) await this.closeProcess('config_changed');
   }
 
   /** LineBridge 結束：中止這一輪、清空佇列、結束程序。 */
@@ -121,7 +126,7 @@ export class AgentRunner {
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([this.drainPromise, new Promise<void>((resolve) => { timer = setTimeout(resolve, HALT_WAIT_MS); })]);
     if (timer) clearTimeout(timer);
-    await this.closeProcess();
+    await this.closeProcess('halt');
   }
 
   private interrupt(turn: CurrentTurn): void {
@@ -141,7 +146,7 @@ export class AgentRunner {
         const config = this.deps.getConfig();
         if (!config || !config.enabled) {
           this.queue = [];
-          await this.closeProcess();
+          await this.closeProcess('disabled');
           break;
         }
         this.idleMs = config.idleMinutes * 60_000;
@@ -149,14 +154,14 @@ export class AgentRunner {
         this.queue = rest;
         if (!next) break;
         // 設定在兩輪之間改變：換程序。
-        if (this.stale && this.client) { this.stale = false; await this.closeProcess(); }
+        if (this.stale && this.client) { this.stale = false; await this.closeProcess('config_changed'); }
         await this.runTurn(config, next);
       }
     } catch (error) {
       this.deps.onError?.(error);
     } finally {
       this.draining = false;
-      if (this.stale && this.client) { this.stale = false; await this.closeProcess().catch((error: unknown) => this.deps.onError?.(error)); }
+      if (this.stale && this.client) { this.stale = false; await this.closeProcess('config_changed').catch((error: unknown) => this.deps.onError?.(error)); }
       // 處理最後一輪期間又排進來的事件。
       if (!this.closing && this.queue.length > 0) this.drainPromise = this.drain();
       else this.armIdle();
@@ -170,7 +175,7 @@ export class AgentRunner {
   private armIdle(): void {
     this.clearIdle();
     if (!this.client || this.closing) return;
-    this.idleTimer = setTimeout(() => { this.idleTimer = undefined; if (!this.draining) void this.closeProcess(); }, this.idleMs);
+    this.idleTimer = setTimeout(() => { this.idleTimer = undefined; if (!this.draining) void this.closeProcess('idle'); }, this.idleMs);
     this.idleTimer.unref();
   }
 
@@ -203,7 +208,7 @@ export class AgentRunner {
       this.current = undefined;
     }
     // 沒完成的一輪讓程序狀態不明：結束它，下一輪重開。
-    if (result.status !== 'completed') await this.closeProcess();
+    if (result.status !== 'completed') await this.closeProcess('turn_failed');
     try { this.deps.onTurn?.(result); } catch (error) { this.deps.onError?.(error); }
   }
 
@@ -229,7 +234,7 @@ export class AgentRunner {
   // ---- 程序 ----
 
   private async ensureProcess(config: AgentConfig): Promise<AgentClient> {
-    if (this.client?.hasExited) await this.closeProcess();
+    if (this.client?.hasExited) await this.closeProcess('exited');
     if (this.client) return this.client;
     const problem = await this.deps.checkPaths(config);
     if (problem === 'COMMAND_NOT_FOUND') throw new AcpError('ACP_SPAWN_FAILED', 'agent_command_not_found');
@@ -259,13 +264,15 @@ export class AgentRunner {
 
   private handleClientExit(client: AgentClient): void {
     if (this.client !== client) return;
-    if (!this.current) void this.closeProcess().catch((error: unknown) => this.deps.onError?.(error));
+    if (!this.current) void this.closeProcess('exited').catch((error: unknown) => this.deps.onError?.(error));
   }
 
-  private async closeProcess(): Promise<void> {
+  private async closeProcess(reason: AgentStopReason): Promise<void> {
     this.clearIdle();
     const client = this.client;
     this.client = undefined;
-    if (client) await client.close().catch(() => undefined);
+    if (!client) return;
+    await client.close().catch(() => undefined);
+    try { this.deps.onStopped?.(reason); } catch (error) { this.deps.onError?.(error); }
   }
 }

@@ -925,6 +925,7 @@ function createAgentTrigger(db: DatabaseSync): void {
     checkPaths: checkAcpBotPaths,
     askUser: (question, signal) => permissionQuestions.ask(question, signal),
     onTurn: (result) => logger.info('agent', 'turn', { event: result.event, status: result.status, stopReason: result.stopReason, code: result.code }),
+    onStopped: (reason) => logger.info('agent', 'stopped', { reason }),
     onError: () => logger.warn('agent', 'failed', { code: 'agent_runner_failed' }),
   });
   agentRunner = runner;
