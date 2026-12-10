@@ -194,7 +194,7 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
         diagnosticPhase = 'first_poll_callback_ack';
         const signal = callbackSignal ?? input.signal;
         if (signal.aborted) throw new Error('Direct LINE monitoring cancelled.');
-        if (page.rows.length > 100 || page.tailRows.length > 50 || (page.rows.length > 0 && !page.lastCursor)) {
+        if (page.rows.length > 100 || page.tailRows.length > 100 || (page.rows.length > 0 && !page.lastCursor)) {
           throw new Error('Direct LINE source page is malformed.');
         }
         const fence = await repository(() => externalMonitor.readBatchFence({ sourceId: input.sourceId,
@@ -203,6 +203,11 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
           throw new Error('Direct LINE source checkpoint or authority changed.');
         }
         if (signal.aborted) throw new Error('Direct LINE monitoring cancelled.');
+        // Count-only diagnostic, sent by the bridge once per state change (reason code only, never ids or content).
+        // LineBridge：LINEJS 寫 options.audit（切除），改寫 logger。
+        if (page.fingerprintStatus !== undefined && page.fingerprintStatus !== 'ok') {
+          options.logger?.warn('native-reader', 'fingerprint unsupported', { detail: `fingerprint_${page.fingerprintStatus}` });
+        }
         const poll = directPollInput({ sourceId: input.sourceId, generation: input.generation,
           expectedCheckpoint: fence.expectedCheckpoint, checkpoint, batchId: `direct-${randomUUID()}`, page, signal });
         const dispatchEligible = firstMonitorRoundComplete;
@@ -334,7 +339,7 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
 
 /**
  * LINEJS runDirectMonitor onPage 內建立 `poll: ExternalDirectPollInput` 的那一段（照搬；只抽成函式供資料測試）。
- * forward／tail rows 轉成 observation，tailWindow／unreadCounts 原樣複製，沒有新資料時 cursor 沿用目前 checkpoint。
+ * forward／tail rows 轉成 observation，tailWindow／presenceWindows／unreadCounts 原樣複製，沒有新資料時 cursor 沿用目前 checkpoint。
  */
 export function directPollInput(input: { sourceId: string; generation: number; expectedCheckpoint: Record<string, unknown> | null;
   checkpoint: Record<string, unknown>; batchId: string; page: DirectMonitorPage; signal?: AbortSignal }): ExternalDirectPollInput {
@@ -347,6 +352,8 @@ export function directPollInput(input: { sourceId: string; generation: number; e
     tailObservations: page.tailRows.map(toExternalObservation),
     ...(page.tailWindow === undefined ? {} : { tailWindow: { upper: page.tailWindow.upper, lower: page.tailWindow.lower,
       ids: [...page.tailWindow.ids] } }),
+    ...(page.presenceWindows === undefined ? {} : { presenceWindows: page.presenceWindows.map((window) => ({ chatId: window.chatId,
+      upper: window.upper, lowerTime: window.lowerTime, ids: [...window.ids] })) }),
     ...(page.unreadCounts === undefined ? {} : { unreadCounts: { entries: page.unreadCounts.entries.map(([id, n]): [string, number] => [id, n]) } }),
     ...(page.readCounts === undefined ? {} : { readCounts: { entries: page.readCounts.entries.map(([id, n]): [string, number] => [id, n]) } }),
     ...(input.signal === undefined ? {} : { signal: input.signal }) };

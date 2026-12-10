@@ -1,5 +1,5 @@
 // external-monitor 測試的假資料：observation、batch id、cursor、種子值、預期結果與錯誤訊息。不含任何真實使用者資料。
-import type { ExternalObservation, ExternalTailWindow } from '../../src/main/db/repositories/external-monitor.ts';
+import type { ExternalObservation, ExternalPresenceWindow, ExternalTailWindow } from '../../src/main/db/repositories/external-monitor.ts';
 import {
   FAKE_BASE_TIME, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_GROUP_CHAT, FAKE_OTHER_SENDER, FAKE_SOURCE_ID,
   dpapiEnvelope, fakeMessageId, legacyObservation, nativeObservation,
@@ -245,7 +245,33 @@ export const sourceDeleteCase = {
   messageCount: 2,
 };
 
+/** 指紋比對的 presence window：tailWindow 兩則都在，只有 presence window 缺第 1 則。 */
+const PRESENCE_LOWER = String(FAKE_BASE_TIME);
+export const presenceDeleteCase = {
+  a: tailA,
+  b: tailB,
+  batchIds: ['poll-1', 'poll-2', 'poll-3'] as const,
+  cursor: EM_CURSOR_2,
+  tailWindow: { upper: EM_CURSOR_2, lower: null, ids: [EM_MESSAGE_1, EM_MESSAGE_2] } satisfies ExternalTailWindow,
+  deleteWindows: [{ chatId: FAKE_GROUP_CHAT, upper: EM_CURSOR_2, lowerTime: PRESENCE_LOWER, ids: [EM_MESSAGE_2] }] satisfies ExternalPresenceWindow[],
+  restoreWindows: [{ chatId: FAKE_GROUP_CHAT, upper: EM_CURSOR_2, lowerTime: PRESENCE_LOWER, ids: [EM_MESSAGE_1, EM_MESSAGE_2] }] satisfies ExternalPresenceWindow[],
+  changedMessages: [GROUP_CHANGE_1],
+  /** 別的聊天室的 window 不影響這個群組。 */
+  otherChatWindows: [{ chatId: FAKE_DIRECT_CHAT, upper: EM_CURSOR_2, lowerTime: PRESENCE_LOWER, ids: [] }] satisfies ExternalPresenceWindow[],
+  noChanges: [],
+};
+
 const DELETE_LIMIT_TOTAL = 60;
+/** 一個 presence window 缺超過 20 則：不標記，只回報數量。 */
+export const presenceGuardCase = {
+  observations: Array.from({ length: DELETE_LIMIT_TOTAL }, (_, index) => nativeObservation({ n: index + 1, text: `fake text ${index + 1}` })),
+  batchIds: ['poll-1', 'poll-2'] as const,
+  cursor: fakeCursor(DELETE_LIMIT_TOTAL),
+  tailWindow: { upper: fakeCursor(DELETE_LIMIT_TOTAL), lower: fakeCursor(DELETE_LIMIT_TOTAL - 1),
+    ids: [fakeMessageId(DELETE_LIMIT_TOTAL - 1), fakeMessageId(DELETE_LIMIT_TOTAL)] } satisfies ExternalTailWindow,
+  presenceWindows: [{ chatId: FAKE_GROUP_CHAT, upper: fakeCursor(DELETE_LIMIT_TOTAL), lowerTime: String(FAKE_BASE_TIME), ids: [] }] satisfies ExternalPresenceWindow[],
+  expected: { changedMessages: [], presenceGuardedMissing: DELETE_LIMIT_TOTAL, marked: [] },
+};
 export const sourceDeleteLimitCase = {
   observations: Array.from({ length: DELETE_LIMIT_TOTAL }, (_, index) => nativeObservation({ n: index + 1, text: `fake text ${index + 1}` })),
   batchIds: ['poll-1', 'poll-2'] as const,

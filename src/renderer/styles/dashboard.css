@@ -11,6 +11,8 @@
 .panel label.permissions-default-label select { width: auto; min-width: 140px; }
 /* 權限頁名稱篩選（2026-12-09）：和預設權限同一個固定區塊。 */
 .permissions-default-row { flex-wrap: wrap; }
+/* 訊息權限、接聽權限兩列之間留間距。 */
+.permissions-default-row + .permissions-default-row { margin-top: 10px; }
 .panel label.permissions-filter { flex: 1 1 260px; justify-content: flex-end; }
 .panel label.permissions-filter input { flex: 1 1 auto; max-width: 320px; margin: 0; }
 /* 紀錄頁篩選欄（2026-12-09）：欄位橫排，窄視窗自動換行。 */

@@ -9,7 +9,7 @@ import {
   attachmentCase, checkpointMismatchCase, communityMemberCase, conflictCase, contentChangeCase, conversationMetadataCase,
   directPollTailCase, dpapiReplaceCase, editCase, editSeed, insertCase, localRowCase, mentionCase, nullTextEditCase,
   pollEditCase, pollForwardCase, recallCase, replayCase, reprojectCase, revisionDedupCase, sourceDeleteCase,
-  sourceDeleteLimitCase, tailNoCheckpointCase, tailProvenanceMismatchCase, tailSeed, tailTamperCase, unchangedResendCase,
+  sourceDeleteLimitCase, presenceDeleteCase, presenceGuardCase, tailNoCheckpointCase, tailProvenanceMismatchCase, tailSeed, tailTamperCase, unchangedResendCase,
   unreadCase, EXPECTED_TIMESTAMP_PARSEABLE,
 } from '../fixtures/external-monitor-data.ts';
 
@@ -332,6 +332,29 @@ describe('commitDirectPoll', () => {
     const marked = (db.prepare(`SELECT message_id FROM messages WHERE json_type(raw, '$.sourceDeleted') IS NOT NULL ORDER BY occurred_at`)
       .all() as Row[]).map((row) => row.message_id);
     expect(marked).toEqual(c.markedIds);
+  });
+
+  it('presence window：缺少的訊息標記 raw.sourceDeleted，重新出現時移除；別的聊天室的 window 不影響', () => {
+    const { db, repo } = setup();
+    const c = presenceDeleteCase;
+    poll(repo, c.batchIds[0], EM_NO_CHECKPOINT, c.cursor, [c.a, c.b]);
+    const other = poll(repo, c.batchIds[1], c.cursor, c.cursor, EM_NO_OBSERVATIONS, { tailWindow: c.tailWindow, presenceWindows: c.otherChatWindows });
+    expect(other.changedMessages).toEqual(c.noChanges);
+    const deleted = poll(repo, c.batchIds[2], c.cursor, c.cursor, EM_NO_OBSERVATIONS, { tailWindow: c.tailWindow, presenceWindows: c.deleteWindows });
+    expect(deleted.changedMessages).toEqual(c.changedMessages);
+    expect(rawOf(message(db, EM_MESSAGE_2)).sourceDeleted).toBeUndefined();
+    const restored = poll(repo, 'poll-4', c.cursor, c.cursor, EM_NO_OBSERVATIONS, { tailWindow: c.tailWindow, presenceWindows: c.restoreWindows });
+    expect(restored.changedMessages).toEqual(c.changedMessages);
+    expect(rawOf(message(db, EM_MESSAGE_1)).sourceDeleted).toBeUndefined();
+  });
+
+  it('presence window 缺超過 20 則：不標記，只回報 presenceGuardedMissing', () => {
+    const { db, repo } = setup();
+    const c = presenceGuardCase;
+    poll(repo, c.batchIds[0], EM_NO_CHECKPOINT, c.cursor, c.observations);
+    const result = poll(repo, c.batchIds[1], c.cursor, c.cursor, EM_NO_OBSERVATIONS, { tailWindow: c.tailWindow, presenceWindows: c.presenceWindows });
+    const marked = (db.prepare(`SELECT message_id FROM messages WHERE json_type(raw, '$.sourceDeleted') IS NOT NULL`).all() as Row[]).map((row) => row.message_id);
+    expect({ changedMessages: result.changedMessages, presenceGuardedMissing: result.presenceGuardedMissing, marked }).toEqual(c.expected);
   });
 
   it('unreadCounts：列出的聊天室覆蓋未讀數，其他聊天室設為 0', () => {
