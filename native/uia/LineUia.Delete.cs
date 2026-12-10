@@ -39,7 +39,7 @@ internal static partial class LineUia {
   // 右鍵的水平位置，依序試。自己的泡泡右緣離項目右緣約 58 px；別人的泡泡左緣離項目左緣約 56 px，
   // 單字泡泡（「好」）右緣約在 100 px，110 px 點不到（開發電腦實測）。
   static readonly int[] OwnClickInsetsX = { 75 }, OtherClickInsetsX = { 70, 110 };
-  const int DeleteDialogWaitMs = 2000, DeleteResultWaitMs = 3000, DeletePollMs = 50;
+  const int DeleteDialogWaitMs = 2000, DeletePollMs = 50;
 
   // 純函式：訊息項目 Name 去掉結尾的已讀欄（「, 已讀」「, 已讀 3」）。沒有已讀欄時原樣回傳。
   internal static string StripReadLabel(string name, NameFormat f) {
@@ -494,22 +494,11 @@ internal static partial class LineUia {
       throw new UiaFailure("uia_delete_confirm_mismatch");
     }
     if (!TryInvoke(confirm[0])) throw new UiaFailure("uia_delete_result_unknown");
-    // 7 結果檢查：目標項目從清單消失。
-    watch = Stopwatch.StartNew();
-    while (watch.ElapsedMilliseconds < DeleteResultWaitMs) {
-      Thread.Sleep(DeletePollMs * 4);
-      DeleteTarget now;
-      try { now = LocateDeleteTarget(profile, Observe(line, profile), line, title, names); }
-      catch (UiaFailure) { continue; }
-      catch (ElementNotAvailableException) { continue; }
-      if (now.Item == null) {
-        Dictionary<string, object> ok = Ok();
-        ok["version"] = line.Version;
-        ok["window"] = t.Chat.Chat.Window;
-        ok["result"] = "deleted";
-        return ok;
-      }
-    }
-    throw new UiaFailure("uia_delete_result_unknown");
+    // 一次性動作：按下確定就結束，不檢查結果、不重試。
+    Dictionary<string, object> ok = Ok();
+    ok["version"] = line.Version;
+    ok["window"] = t.Chat.Chat.Window;
+    ok["result"] = "deleted";
+    return ok;
   }
 }

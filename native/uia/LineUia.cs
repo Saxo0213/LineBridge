@@ -171,7 +171,7 @@ internal static partial class LineUia {
     "uia_delete_menu_mismatch",     // delete_message：選單項目和自己／別人的訊息不符，或「刪除」不是剛好一個、Invoke 失敗（已關選單）
     "uia_delete_dialog_mismatch",   // delete_message：刪除範圍對話框沒有出現，或「全員的訊息記錄」不是剛好一個（已關閉；沒有刪除）
     "uia_delete_confirm_mismatch",  // delete_message：確認框沒有出現，或「確定」不是剛好一個（已關閉；沒有刪除）
-    "uia_delete_result_unknown",    // delete_message：按「確定」失敗，或時限內目標沒有從清單消失（是否刪除不確定）
+    "uia_delete_result_unknown",    // delete_message：按「確定」失敗（是否刪除不確定）
     "uia_delete_search_busy",       // delete_message：聊天室搜尋列原本開著，背景點關閉 3 次都沒關掉
     "uia_delete_search_failed",     // delete_message：聊天室搜尋的按鈕、搜尋框找不到，或點了沒打開
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）

@@ -1,4 +1,4 @@
-// F3〈刪除訊息〉「刪除工具」元件：呼叫 LineUia delete_message（訊息定位 → 畫面上沒有時聊天室搜尋 → 右鍵選單 → 選單判斷 → 對話框 → 確認框 → 結果檢查）。
+// F3〈刪除訊息〉「刪除工具」元件：呼叫 LineUia delete_message（訊息定位 → 畫面上沒有時聊天室搜尋 → 右鍵選單 → 選單判斷 → 對話框 → 確認框）。一次性動作：按下確定就回 deleted，不檢查結果、不重試。
 // LineBridge 新寫。只依賴 uia-client 的介面，不碰 db。預期 Name 與搜尋字是聊天內容：只傳給 LineUia，不回傳給 agent、不寫 log。
 import { uiaCauseOf, type UiaClient } from '../uia-client.js';
 
