@@ -52,7 +52,7 @@ export function ChatList({ chats, filtered = false, client, onChanged, onFailed,
           {kind === 'all' && <td className="dashboard-chat-type">{chatTypeLabel(text, chat.chatType)}</td>}
           <td className="dashboard-chat-title">{title}</td>
           <td className="dashboard-number">{chat.unreadCount > 0 ? <span className="dashboard-unread">{chat.unreadCount}</span> : 0}</td>
-          <td>{latest ? <time dateTime={chat.latestMessageAt ?? undefined}>{latest}</time> : '—'}</td>
+          <td className="dashboard-chat-time">{latest ? <time dateTime={chat.latestMessageAt ?? undefined}>{latest}</time> : '—'}</td>
           <td><PermissionSelect chat={chat} title={title} client={client} onChanged={onChanged} onFailed={onFailed} /></td>
           {callAnswer && <td><CallAnswerSwitch chatType={chat.chatType} chatId={chat.chatId} title={title} setting={callAnswer.settings.get(chatKey(chat)) ?? null} defaultOn={callAnswer.defaultOn}
             client={callAnswer.client} onChanged={callAnswer.onChanged} onFailed={callAnswer.onFailed} /></td>}
