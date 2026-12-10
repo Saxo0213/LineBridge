@@ -2,13 +2,16 @@
 import { describe, expect, it } from 'vitest';
 import { deleteLogText, isChatTabInactive, parseDeleteMessageArgs } from '../../src/main/mcp/index.ts';
 import { decidePermission } from '../../src/main/permissions/index.ts';
-import { deleteActionCode, deleteSearchQuery } from '../../src/main/uia/index.ts';
+import { deleteActionCode, deleteNeighborNames, deleteSearchQuery, listedMessageNames } from '../../src/main/uia/index.ts';
 import { pendingItemsView } from '../../src/renderer/components/dashboard-model.ts';
 import {
   CHAT_TAB_INACTIVE_CASES,
   DELETE_ACTION_CODE_CASES,
   DELETE_LOG_TEXT_CASE,
+  DELETE_NAME_FORMAT,
   DELETE_NO_CONFIG_CASE,
+  LISTED_NAME_CASES,
+  NEIGHBOR_CASES,
   DELETE_PERMISSION_CASES,
   DELETE_POLICY,
   DELETE_SEARCH_QUERY_CASES,
@@ -35,6 +38,14 @@ describe('delete_message', () => {
 
   it.each(DELETE_SEARCH_QUERY_CASES)('search query for %j (max %d)', (text, maxChars, expected) => {
     expect(deleteSearchQuery(text, maxChars)).toEqual(expected);
+  });
+
+  it.each(LISTED_NAME_CASES)('expected names for %j', (message, expected) => {
+    expect(listedMessageNames(message, DELETE_NAME_FORMAT)).toEqual(expected);
+  });
+
+  it.each(NEIGHBOR_CASES)('neighbor names %#', (messages, index, expected) => {
+    expect(deleteNeighborNames(messages, index, DELETE_NAME_FORMAT)).toEqual(expected);
   });
 
   it.each(DELETE_PERMISSION_CASES)('decides %s %s stopped=%s', (level, chatType, sendStopped, expected) => {

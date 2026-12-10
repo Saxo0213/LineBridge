@@ -59,6 +59,24 @@ internal static partial class LineUia {
     return found;
   }
 
+  // 純函式：上下相鄰訊息比對。從 index 往上（往下）找第一個像訊息的項目（Name 含分隔字串；日期列、系統提示沒有），
+  // 去掉已讀欄後要在 prevNames（nextNames）裡。prevNames、nextNames 是 null 表示 DB 那一側沒有可比對的訊息，不比對。
+  // 往上找不到（更舊的還沒載入）不算不符；往下找不到算不符（DB 有更新的訊息，畫面一定有）。
+  internal static bool DecideDeleteNeighbors(IList<string> itemNames, int index, ICollection<string> prevNames, ICollection<string> nextNames,
+      NameFormat f) {
+    if (prevNames != null) {
+      int i = index - 1;
+      while (i >= 0 && itemNames[i].IndexOf(f.Separator, StringComparison.Ordinal) < 0) i--;
+      if (i >= 0 && !prevNames.Contains(StripReadLabel(itemNames[i], f))) return false;
+    }
+    if (nextNames != null) {
+      int i = index + 1;
+      while (i < itemNames.Count && itemNames[i].IndexOf(f.Separator, StringComparison.Ordinal) < 0) i++;
+      if (i >= itemNames.Count || !nextNames.Contains(StripReadLabel(itemNames[i], f))) return false;
+    }
+    return true;
+  }
+
   // 純函式：選單項目 Name → 是否符合自己或別人的訊息，以及「刪除」是否剛好一個。
   internal static bool DecideDeleteMenu(IList<string> items, bool own, DeleteSpec spec) {
     int delete = 0;
@@ -115,9 +133,30 @@ internal static partial class LineUia {
     return list;
   }
 
-  // --pure：decide_delete_match {version, items, names}、decide_delete_menu {version, items, own}。
+  // 可省略的相鄰訊息 Name：沒有這個鍵回 null（不比對）；有就要是 1 個以上的字串。
+  static HashSet<string> OptionalNeighborNames(Dictionary<string, object> request, string key) {
+    if (!request.ContainsKey(key)) return null;
+    object[] items = request[key] as object[];
+    if (items == null || items.Length == 0 || items.Length > MaxDeleteNames) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+    var names = new HashSet<string>(StringComparer.Ordinal);
+    foreach (object item in items) {
+      string s = item as string;
+      if (String.IsNullOrEmpty(s) || s.Length > MaxTextChars + MaxNameChars) throw new UiaFailure("uia_argument_invalid").With("argument", key);
+      names.Add(s);
+    }
+    return names;
+  }
+
+  // --pure：decide_delete_match {version, items, names}、decide_delete_menu {version, items, own}、
+  // decide_delete_neighbors {version, items, index, prevNames?, nextNames?}。
   static Dictionary<string, object> RunDeletePure(string command, Dictionary<string, object> request, Profile p) {
     Dictionary<string, object> r = Ok();
+    if (command == "decide_delete_neighbors") {
+      List<string> items = RequireStringList(request, "items", MaxMessageCount);
+      int index = RequireInt(request, "index", 0, Math.Max(0, items.Count - 1));
+      r["neighborsOk"] = DecideDeleteNeighbors(items, index, OptionalNeighborNames(request, "prevNames"), OptionalNeighborNames(request, "nextNames"), p.Format);
+      return r;
+    }
     if (command == "decide_delete_match") {
       List<string> items = RequireStringList(request, "items", MaxMessageCount);
       var names = new HashSet<string>(RequireDeleteNames(request), StringComparer.Ordinal);
@@ -138,8 +177,15 @@ internal static partial class LineUia {
     public Node Item;
   }
 
-  // 訊息定位：已開聊天室（T5.3 定位）訊息清單中符合的項目。沒有回 Item = null；超過一個丟 ambiguous。
-  static DeleteTarget LocateDeleteTarget(Profile profile, Scene scene, LineProcess line, string title, HashSet<string> names) {
+  // 目標訊息的預期 Name 與上下相鄰訊息的預期 Name（null 表示那一側不比對）。
+  sealed class DeleteNames {
+    public HashSet<string> Target, Prev, Next;
+  }
+
+  // 訊息定位：已開聊天室（T5.3 定位）訊息清單中符合的項目，上下相鄰訊息也要對上。沒有回 Item = null；
+  // 超過一個丟 ambiguous；相鄰訊息對不上丟 uia_delete_neighbor_mismatch。
+  static DeleteTarget LocateDeleteTarget(Profile profile, Scene scene, LineProcess line, string title, DeleteNames expected) {
+    HashSet<string> names = expected.Target;
     InputTarget chat = LocateInput(profile, scene, title, true);  // 只刪社群訊息（呼叫者已拒絕其他 chatType）
     List<Node> lists = chat.Chat.Tree.Nodes.FindAll(delegate (Node n) { return Matches(profile.MessageList, n); });
     if (lists.Count != 1) throw new UiaFailure("uia_message_list_not_found").With("matched", lists.Count);
@@ -149,6 +195,9 @@ internal static partial class LineUia {
     foreach (Node n in items) itemNames.Add(LiveName(n));
     int chosen = DecideDeleteMatch(itemNames, names, profile.Format);
     if (chosen == -2) throw new UiaFailure("uia_delete_message_ambiguous");
+    if (chosen >= 0 && !DecideDeleteNeighbors(itemNames, chosen, expected.Prev, expected.Next, profile.Format)) {
+      throw new UiaFailure("uia_delete_neighbor_mismatch");
+    }
     var t = new DeleteTarget();
     t.Chat = chat;
     t.Window = TopWindowHandle(chat, line);
@@ -173,7 +222,7 @@ internal static partial class LineUia {
   }
 
   // 1～2 訊息定位：畫面上有（整則可見）就直接用；沒有時用聊天室搜尋 query 跳過去（不捲動）。
-  static DeleteTarget FindDeleteTarget(Profile profile, LineProcess line, string title, HashSet<string> names, string query, int pollMs) {
+  static DeleteTarget FindDeleteTarget(Profile profile, LineProcess line, string title, DeleteNames names, string query, int pollMs) {
     DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
     if (FullyVisible(t)) return t;
     if (query == null) throw new UiaFailure(t.Item == null ? "uia_delete_message_not_found" : "uia_delete_not_visible");
@@ -234,16 +283,19 @@ internal static partial class LineUia {
   }
 
   // 聊天室搜尋：背景點標題列「搜尋聊天」→ 背景點面板裡的搜尋框、WM_CHAR 打 query → Enter → 讀「i/N」；
-  // 每一筆都重新定位，目標整則可見就停，否則背景點「下一筆」，最多 MaxSearchHits 筆。結束時一定關掉搜尋列（finally）。
-  static DeleteTarget SearchToTarget(Profile profile, LineProcess line, string title, HashSet<string> names, string query, int pollMs) {
+  // 每一筆都重新定位，目標整則可見就停，否則背景點「下一筆」，最多 MaxSearchHits 筆。搜尋列不關（切換聊天室時 LINE 自己收掉）。
+  static DeleteTarget SearchToTarget(Profile profile, LineProcess line, string title, DeleteNames names, string query, int pollMs) {
     DeleteSpec spec = profile.MessageDelete;
     InputTarget chat = LocateInput(profile, Observe(line, profile), title, true);
     IntPtr window = TopWindowHandle(chat, line);
     WindowTree tree = chat.Chat.Tree;
-    if (PanelNodes(tree, spec, spec.SearchBoxClass, null).Count > 0) throw new UiaFailure("uia_delete_search_busy");
+    // 搜尋列已經開著（上一次刪除留下的、或使用者開的）：先關掉再開，搜尋框才會是空的。
+    if (PanelNodes(tree, spec, spec.SearchBoxClass, null).Count > 0 && !CloseChatSearch(profile, line, title, spec, window, pollMs)) {
+      throw new UiaFailure("uia_delete_search_busy");
+    }
     bool opened = ClickPanelButtonUntil(profile, line, title, spec, window, spec.SearchButtonName,
       delegate (WindowTree t) { return PanelNodes(t, spec, spec.SearchBoxClass, null).Count == 1; }, pollMs);
-    try {
+    {
       if (!opened) throw new UiaFailure("uia_delete_search_failed").With("step", "button");
       List<Node> boxes = PanelNodes(ChatTree(profile, line, title), spec, spec.SearchBoxClass, null);
       if (boxes.Count != 1 || !ClickNode(window, boxes[0])) throw new UiaFailure("uia_delete_search_failed").With("step", "box");
@@ -262,8 +314,6 @@ internal static partial class LineUia {
         if (counter == null) break;
       }
       throw new UiaFailure("uia_delete_message_not_found");
-    } finally {
-      CloseChatSearch(profile, line, title, spec, window, pollMs);
     }
   }
 
@@ -278,16 +328,15 @@ internal static partial class LineUia {
     }
   }
 
-  // 背景點面板裡的「關閉搜尋欄位」，等搜尋框消失。關不掉不丟例外（刪除另外判斷目標是否可見）。
-  static void CloseChatSearch(Profile profile, LineProcess line, string title, DeleteSpec spec, IntPtr window, int pollMs) {
+  // 背景點面板裡的「關閉搜尋欄位」，等搜尋框消失；關掉了回 true。
+  static bool CloseChatSearch(Profile profile, LineProcess line, string title, DeleteSpec spec, IntPtr window, int pollMs) {
     try {
-      if (PanelNodes(ChatTree(profile, line, title), spec, spec.SearchBoxClass, null).Count == 0) return;
-      ClickPanelButtonUntil(profile, line, title, spec, window, spec.SearchCloseName,
+      return ClickPanelButtonUntil(profile, line, title, spec, window, spec.SearchCloseName,
         delegate (WindowTree t) { return PanelNodes(t, spec, spec.SearchBoxClass, null).Count == 0; }, pollMs);
     } catch (UiaFailure) {
-      // 畫面變了：留給呼叫者重新定位。
+      return false;
     } catch (ElementNotAvailableException) {
-      // 同上。
+      return false;
     }
   }
 
@@ -365,11 +414,10 @@ internal static partial class LineUia {
     return null;
   }
 
-  static Dictionary<string, object> DeleteMessage(Profile profile, LineProcess line, string title, List<string> nameList, bool own, string query, int pollMs) {
+  static Dictionary<string, object> DeleteMessage(Profile profile, LineProcess line, string title, DeleteNames names, bool own, string query, int pollMs) {
     DeleteSpec spec = profile.MessageDelete;
     if (spec == null) throw new UiaFailure("uia_delete_unsupported");
-    var names = new HashSet<string>(nameList, StringComparer.Ordinal);
-    // 1～2 訊息定位（畫面上沒有時聊天室搜尋）。搜尋列關掉後清單可能位移，重新定位一次，要還是整則可見。
+    // 1～2 訊息定位（畫面上沒有時聊天室搜尋）。右鍵前重新定位一次，要還是整則可見。
     FindDeleteTarget(profile, line, title, names, query, pollMs);
     DeleteTarget t = LocateDeleteTarget(profile, Observe(line, profile), line, title, names);
     if (!FullyVisible(t)) throw new UiaFailure(t.Item == null ? "uia_delete_message_not_found" : "uia_delete_not_visible");

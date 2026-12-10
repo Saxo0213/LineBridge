@@ -21,6 +21,73 @@ export interface ChatContentFormat {
   pm: string;
   /** 自己的訊息被讀後的結尾欄，例如「已讀」。 */
   read: string;
+  /**
+   * 別人回覆訊息的 Name 開頭（時間欄之前），佔位字 {sender}、{quotedSender}、{quotedText}、{text}。
+   * 沒有設定時不組回覆訊息的 Name。
+   */
+  reply?: string;
+}
+
+/** 別人回覆某則文字訊息的訊息（delete_message 組預期 Name 用）。 */
+export interface ExpectedReply {
+  senderName: string;
+  quotedSenderName: string;
+  quotedText: string;
+  text: string;
+  occurredAt: string;
+}
+
+/** DB 一則訊息（delete_message 組目標與相鄰訊息的預期 Name 用）。reply 是回覆對象；不是回覆為 null。 */
+export interface ListedMessage {
+  own: boolean;
+  senderName: string | null;
+  kind: string;
+  text: string | null;
+  recalled: boolean;
+  occurredAt: string;
+  reply: { senderName: string | null; text: string | null; kind: string } | null;
+}
+
+/**
+ * 純函式：一則 DB 訊息在訊息清單的預期 Name。只組沒收回的文字訊息；回覆訊息只組別人回覆文字訊息的。
+ * 組不出來回空陣列。
+ */
+export function listedMessageNames(message: ListedMessage, format: ChatContentFormat): string[] {
+  if (message.kind !== 'text' || message.recalled || !message.text) return [];
+  if (!message.reply) return expectedMessageNames({ own: message.own, senderName: message.senderName, text: message.text,
+    occurredAt: message.occurredAt }, format);
+  const quoted = message.reply;
+  if (message.own || !message.senderName || quoted.kind !== 'text' || !quoted.senderName || !quoted.text) return [];
+  return expectedReplyNames({ senderName: message.senderName, quotedSenderName: quoted.senderName, quotedText: quoted.text,
+    text: message.text, occurredAt: message.occurredAt }, format);
+}
+
+/**
+ * 純函式：目標上下相鄰訊息的預期 Name。messages 是新到舊，index 是目標。往兩側跳過已收回的訊息（全員刪除後清單上不顯示），
+ * 取最近的一則；沒有這則、或組不出 Name（圖片、系統訊息等）時那一側是 null（不比對）。
+ * prev 是較舊（清單上方）的，next 是較新（清單下方）的。
+ */
+export function deleteNeighborNames(messages: readonly ListedMessage[], index: number, format: ChatContentFormat):
+  { prev: string[] | null; next: string[] | null } {
+  const pick = (step: 1 | -1): string[] | null => {
+    for (let i = index + step; i >= 0 && i < messages.length; i += step) {
+      const message = messages[i];
+      if (!message || message.recalled) continue;
+      const names = listedMessageNames(message, format);
+      return names.length > 0 ? names : null;
+    }
+    return null;
+  };
+  return { prev: pick(1), next: pick(-1) };
+}
+
+/** 純函式：別人回覆訊息在訊息清單的 Name。格式沒有 reply 時回空陣列。 */
+export function expectedReplyNames(message: ExpectedReply, format: ChatContentFormat): string[] {
+  if (!format.reply) return [];
+  const fields: Record<string, string> = { sender: message.senderName, quotedSender: message.quotedSenderName,
+    quotedText: message.quotedText, text: message.text };
+  const body = format.reply.replace(/\{(sender|quotedSender|quotedText|text)\}/g, (_, key: string) => fields[key] ?? '');
+  return [`${body}${format.separator}${formatTimeLabel(message.occurredAt, format)}`];
 }
 
 /** 一個聊天室的預覽預期值：沒有訊息、最新一則一般訊息是純文字、或不能比對。 */

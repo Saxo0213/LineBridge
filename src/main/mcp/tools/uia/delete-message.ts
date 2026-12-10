@@ -68,6 +68,8 @@ export const DELETE_MESSAGE_DEFINITION = {
 export interface DeleteTargetInfo<Expectation> {
   expectation: Expectation;
   names: readonly string[];
+  /** 上下相鄰訊息的預期 Name（prev 較舊、next 較新）；null 表示那一側不比對。 */
+  neighbors: { prev: readonly string[] | null; next: readonly string[] | null };
   own: boolean;
   senderName: string | null;
   text: string;
@@ -78,7 +80,8 @@ type Failure = { ok: false; code: string; cause?: string };
 export interface DeleteMessageDeps<Expectation = unknown> {
   lookup(input: DeleteMessageInput): DeleteTargetInfo<Expectation> | DeleteLookupCode;
   findWindow(title: string, signal: AbortSignal, expectation: Expectation): Promise<{ ok: true } & Record<string, unknown> | Failure>;
-  deleteMessage(title: string, chatType: string, names: readonly string[], own: boolean, text: string, signal: AbortSignal):
+  deleteMessage(title: string, chatType: string, names: readonly string[], neighbors: DeleteTargetInfo<unknown>['neighbors'], own: boolean,
+    text: string, signal: AbortSignal):
     Promise<{ ok: true } | { ok: false; code: 'delete_action_failed' | 'delete_action_unknown'; cause: string }>;
   recheck: SendToTargetDeps['recheck'];
   queue: SendToTargetDeps['queue'];
@@ -147,7 +150,7 @@ async function deleteOne<Expectation>(deps: DeleteMessageDeps<Expectation>, inpu
   if (!opened.ok && !isChatTabInactive(opened)) {
     return { state: 'failed', code: opened.code, ...(opened.cause ? { cause: opened.cause } : {}) };
   }
-  const deleted = await deps.deleteMessage(input.title, input.chatType, looked.names, looked.own, looked.text, signal);
+  const deleted = await deps.deleteMessage(input.title, input.chatType, looked.names, looked.neighbors, looked.own, looked.text, signal);
   if (deleted.ok) return { state: 'sent' };
   return { state: deleted.code === 'delete_action_unknown' ? 'unknown' : 'failed', code: deleted.code, cause: deleted.cause };
 }

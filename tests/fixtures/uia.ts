@@ -114,6 +114,7 @@ export const UIA_ERROR_CODES = [
   'uia_delete_unsupported',
   'uia_delete_message_not_found',
   'uia_delete_message_ambiguous',
+  'uia_delete_neighbor_mismatch',
   'uia_delete_not_visible',
   'uia_delete_click_failed',
   'uia_delete_menu_not_shown',

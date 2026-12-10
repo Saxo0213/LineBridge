@@ -17,9 +17,19 @@ export interface DeleteActionConfig {
 
 export type DeleteActionResult = { ok: true } | { ok: false; code: DeleteActionErrorCode; cause: string };
 
+/** 目標上下相鄰訊息的預期 Name；null 表示那一側不比對。 */
+export interface DeleteNeighbors {
+  prev: readonly string[] | null;
+  next: readonly string[] | null;
+}
+
 export interface DeleteAction {
-  /** names：去掉已讀欄後的預期 Name（1～4 個）；own：自己的訊息；text：訊息原文（畫面上沒有時拿來做聊天室搜尋）。 */
-  deleteMessage(title: string, chatType: string, names: readonly string[], own: boolean, text: string, signal: AbortSignal): Promise<DeleteActionResult>;
+  /**
+   * names：去掉已讀欄後的預期 Name（1～4 個）；neighbors：上下相鄰訊息的預期 Name；own：自己的訊息；
+   * text：訊息原文（畫面上沒有時拿來做聊天室搜尋）。
+   */
+  deleteMessage(title: string, chatType: string, names: readonly string[], neighbors: DeleteNeighbors, own: boolean, text: string,
+    signal: AbortSignal): Promise<DeleteActionResult>;
 }
 
 /** 按下確認之後才會出現的代碼，以及 LineUia 程序可能已經動手但沒有回應的 uia-client 代碼。 */
@@ -40,9 +50,10 @@ export function deleteSearchQuery(text: string, maxChars: number): string | null
 
 export function createDeleteAction(client: UiaClient, config: DeleteActionConfig): DeleteAction {
   return {
-    async deleteMessage(title, chatType, names, own, text, signal) {
+    async deleteMessage(title, chatType, names, neighbors, own, text, signal) {
       const query = deleteSearchQuery(text, config.maxQueryChars);
-      const response = await client.request('delete_message', { title, chatType, names: [...names], own, ...(query ? { query } : {}) }, signal);
+      const response = await client.request('delete_message', { title, chatType, names: [...names], own, ...(query ? { query } : {}),
+        ...(neighbors.prev ? { prevNames: [...neighbors.prev] } : {}), ...(neighbors.next ? { nextNames: [...neighbors.next] } : {}) }, signal);
       if (!response.ok) return { ok: false, code: deleteActionCode(response.code), cause: uiaCauseOf(response) };
       if (response.result !== 'deleted') return { ok: false, code: 'delete_action_unknown', cause: 'uia_client_bad_response' };
       return { ok: true };

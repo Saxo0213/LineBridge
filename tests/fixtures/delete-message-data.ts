@@ -90,6 +90,15 @@ export const DELETE_PURE_REQUESTS = [
   { command: 'decide_delete_menu', version: VERSION, own: true, items: ['回覆', '刪除', '檢舉'] },
   { command: 'decide_delete_menu', version: VERSION, own: false, items: ['回覆', '檢舉'] },
   { command: 'decide_delete_match', version: VERSION, names: [], items: [] },
+  // 相鄰訊息：上方跳過日期列、下方去掉已讀欄後對上。
+  { command: 'decide_delete_neighbors', version: VERSION, index: 2, prevNames: ['Fake A, older, 下午 8:58'], nextNames: ['fake newer, 下午 9:03'],
+    items: ['Fake A, older, 下午 8:58', '今天', 'Fake B, target, 下午 9:00', 'fake newer, 下午 9:03, 已讀 2'] },
+  { command: 'decide_delete_neighbors', version: VERSION, index: 1, prevNames: ['Fake A, older, 下午 8:58'],
+    items: ['Fake C, other, 下午 8:58', 'Fake B, target, 下午 9:00'] },
+  { command: 'decide_delete_neighbors', version: VERSION, index: 0, prevNames: ['Fake A, older, 下午 8:58'], nextNames: ['fake newer, 下午 9:03'],
+    items: ['Fake B, target, 下午 9:00'] },
+  { command: 'decide_delete_neighbors', version: VERSION, index: 0, prevNames: ['Fake A, older, 下午 8:58'],
+    items: ['Fake B, target, 下午 9:00'] },
 ];
 export const DELETE_PURE_EXPECTED = [
   { ok: true, index: 1, ambiguous: false },
@@ -101,4 +110,42 @@ export const DELETE_PURE_EXPECTED = [
   { ok: true, menuOk: false },
   { ok: true, menuOk: false },
   { ok: false, code: 'uia_argument_invalid', argument: 'names' },
+  { ok: true, neighborsOk: true },
+  { ok: true, neighborsOk: false },
+  { ok: true, neighborsOk: false },
+  { ok: true, neighborsOk: true },
+];
+
+const FORMAT = {
+  separator: ', ', unreadCount: /^\d+$/, memberCount: /^\d+人$/, dateLabel: /^(\d{4})年(\d{1,2})月(\d{1,2})日$/,
+  am: '上午', pm: '下午', read: '已讀', reply: '{sender}回覆{quotedSender}的訊息。{quotedSender}的原始訊息：{quotedText}。回覆內容：{text}。',
+};
+export const DELETE_NAME_FORMAT = FORMAT;
+
+const message = (over: Partial<ListedMessageFixture>): ListedMessageFixture => ({
+  own: false, senderName: 'Fake A', kind: 'text', text: 'fake text', recalled: false, occurredAt: '2026-01-02T12:30:00.000Z', reply: null, ...over,
+});
+interface ListedMessageFixture {
+  own: boolean; senderName: string | null; kind: string; text: string | null; recalled: boolean; occurredAt: string;
+  reply: { senderName: string | null; text: string | null; kind: string } | null;
+}
+
+/** listedMessageNames：DB 訊息 → 預期 Name（時間依 Asia/Taipei：12:30Z → 下午 8:30）。 */
+export const LISTED_NAME_CASES: Array<[ListedMessageFixture, string[]]> = [
+  [message({}), ['Fake A, fake text, 下午 8:30']],
+  [message({ own: true }), ['fake text, 下午 8:30, 已讀', 'fake text, 下午 8:30']],
+  [message({ reply: { senderName: 'Fake B', text: 'fake quoted', kind: 'text' } }),
+    ['Fake A回覆Fake B的訊息。Fake B的原始訊息：fake quoted。回覆內容：fake text。, 下午 8:30']],
+  [message({ reply: { senderName: null, text: null, kind: 'unknown' } }), []],
+  [message({ own: true, reply: { senderName: 'Fake B', text: 'fake quoted', kind: 'text' } }), []],
+  [message({ kind: 'image', text: null }), []],
+  [message({ recalled: true }), []],
+];
+
+/** deleteNeighborNames：新到舊的訊息、目標 index → 上下相鄰的預期 Name。 */
+export const NEIGHBOR_CASES: Array<[ListedMessageFixture[], number, { prev: string[] | null; next: string[] | null }]> = [
+  [[message({ text: 'newer' }), message({ text: 'gone', recalled: true }), message({ text: 'target' }), message({ kind: 'image', text: null })], 2,
+    { prev: null, next: ['Fake A, newer, 下午 8:30'] }],
+  [[message({ text: 'target' }), message({ text: 'older', senderName: 'Fake C' })], 0,
+    { prev: ['Fake C, older, 下午 8:30'], next: null }],
 ];

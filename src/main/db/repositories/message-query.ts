@@ -21,7 +21,7 @@
 //   （PostgreSQL lower() 的語意；SQLite 內建 lower() 只轉 ASCII）。`~` 正規式改在 JS 判斷後以參數傳入。
 // - jsonb ->>、?、jsonb_agg → json_extract、json_type、json_group_array；時間欄位是 ms 整數，回傳時轉成 ISO 字串。
 // - 訊息的附件改用相關子查詢彙整（LINEJS 是 LEFT JOIN + GROUP BY），排序相同。
-// LineBridge 新增：listConversationTargets、listActiveChats 的 offset（讀取工具過濾 hidden 聊天室後補足筆數用）。
+// LineBridge 新增：listConversationTargets、listActiveChats 的 offset（讀取工具過濾 hidden 聊天室後補足筆數用）；replyToMessageId。
 import type { DatabaseSync, SQLInputValue } from '../sqlite.js';
 import type { ChatType } from '../../../shared/contracts/account.js';
 import type { McpActiveChat, McpMessageRecord, McpTargetSummary } from '../../../shared/mcp-schemas.js';
@@ -335,6 +335,13 @@ export class MessageQueryRepository {
       senderCount: num(row.sender_count),
       lastMessageAt: iso(row.last_message_at),
     }));
+  }
+
+  /** LineBridge 新增（delete_message 組回覆訊息的預期 Name）：訊息回覆的對象 messageId；不是回覆或找不到回 null。 */
+  replyToMessageId(chatType: ChatType, chatId: string, messageId: string): string | null {
+    const row = this.db.prepare('SELECT reply_to_message_id FROM messages WHERE chat_type = ? AND chat_id = ? AND message_id = ?')
+      .get(chatType, chatId, messageId) as Row | undefined;
+    return row ? textOrNull(row.reply_to_message_id) : null;
   }
 
   /** queryTargetMessageRows：一頁訊息列與各列的 cursor 位置。limit 上限 201（LINEJS：多查一列判斷 hasMore）。 */

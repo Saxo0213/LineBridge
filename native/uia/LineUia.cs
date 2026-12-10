@@ -47,9 +47,9 @@
 //                                                而且 alertWatchMs 內沒有 AlertWindow，才是 sent；出現 AlertWindow 就關閉，回 failed（alert:true）；
 //                                                關不掉回 unknown（alertOpen:true）
 //   這三個指令會改剪貼簿（paste_image，事後還原）、送 Ctrl+V（SendInput，送前確認前景）、按選檔視窗的「開啟」（會送出）。
-//   delete_message {title, chatType?, names, own, query?}  F3〈刪除訊息〉：社群訊息從所有成員端刪除（LineUia.Delete.cs）；
+//   delete_message {title, chatType?, names, own, query?, prevNames?, nextNames?}  F3〈刪除訊息〉：社群訊息從所有成員端刪除（LineUia.Delete.cs）；
 //                                                畫面上沒有目標時用聊天室搜尋 query 跳過去（不捲動）
-// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、is_subsequence、decide_delete_match、decide_delete_menu、error_codes
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、is_subsequence、decide_delete_match、decide_delete_menu、decide_delete_neighbors、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
 // T5.1 限制（find_chat、open_chat、current_title、read_messages）：不送出、不碰輸入框、不開選單、不切分頁。
@@ -164,6 +164,7 @@ internal static partial class LineUia {
     "uia_delete_unsupported",       // delete_message：這個 LINE 版本的白名單沒有 messageDelete
     "uia_delete_message_not_found", // delete_message：畫面上沒有符合的項目，聊天室搜尋也沒有跳到它（或沒有 query）
     "uia_delete_message_ambiguous", // delete_message：訊息清單有超過一個符合的項目
+    "uia_delete_neighbor_mismatch", // delete_message：目標上方或下方相鄰的訊息和 DB 對不上
     "uia_delete_not_visible",       // delete_message：目標或訊息清單讀不到位置，或無法整則顯示在清單內
     "uia_delete_click_failed",      // delete_message：右鍵或滾輪的 PostMessage 失敗、座標落在視窗外
     "uia_delete_menu_not_shown",    // delete_message：右鍵後時限內沒有出現選單
@@ -171,8 +172,8 @@ internal static partial class LineUia {
     "uia_delete_dialog_mismatch",   // delete_message：刪除範圍對話框沒有出現，或「全員的訊息記錄」不是剛好一個（已關閉；沒有刪除）
     "uia_delete_confirm_mismatch",  // delete_message：確認框沒有出現，或「確定」不是剛好一個（已關閉；沒有刪除）
     "uia_delete_result_unknown",    // delete_message：按「確定」失敗，或時限內目標沒有從清單消失（是否刪除不確定）
-    "uia_delete_search_busy",       // delete_message：聊天室搜尋列已經開著（使用者在用），不碰
-    "uia_delete_search_failed",     // delete_message：聊天室搜尋的按鈕、搜尋框、結果計數找不到，或打字沒對上（已關搜尋列）
+    "uia_delete_search_busy",       // delete_message：聊天室搜尋列原本開著，背景點關閉 3 次都沒關掉
+    "uia_delete_search_failed",     // delete_message：聊天室搜尋的按鈕、搜尋框找不到，或點了沒打開
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
   };
@@ -757,10 +758,11 @@ internal static partial class LineUia {
     }
     if (command != "check_version" && command != "parse_chat_item" && command != "match_title" && command != "chat_kind"
         && command != "decide_send_result" && command != "decide_media_result" && command != "search_chat_range"
-        && command != "search_message_range" && command != "decide_delete_match" && command != "decide_delete_menu") throw new UiaFailure("uia_command_unknown");
+        && command != "search_message_range" && command != "decide_delete_match" && command != "decide_delete_menu"
+        && command != "decide_delete_neighbors") throw new UiaFailure("uia_command_unknown");
     RequireWhitelist(whitelist, whitelistError);
     string version = RequireString(request, "version", 64);
-    if (command == "decide_delete_match" || command == "decide_delete_menu") return RunDeletePure(command, request, RequireProfile(whitelist, version));
+    if (command == "decide_delete_match" || command == "decide_delete_menu" || command == "decide_delete_neighbors") return RunDeletePure(command, request, RequireProfile(whitelist, version));
     if (command == "search_message_range") {
       // 0.1.44：搜尋結果各列的 Name（names）→「訊息」區的列範圍；結果還沒出來為 null，沒有「訊息」區為 [0, 0]。
       List<string> names = RequireTail(request, "names", MaxListIndex);
@@ -966,13 +968,16 @@ internal static partial class LineUia {
       timeoutMs = OptionalInt(request, "timeoutMs", 500, 15000, 5000);
       if (request.ContainsKey("itemName")) itemName = RequireString(request, "itemName", MaxRequestChars);
     }
-    List<string> deleteNames = null;
+    DeleteNames deleteNames = null;
     bool deleteOwn = false;
     string deleteQuery = null;
     if (command == "delete_message") {
       title = RequireString(request, "title", MaxNameChars);
       chatType = OptionalText(request, "chatType");
-      deleteNames = RequireDeleteNames(request);
+      deleteNames = new DeleteNames();
+      deleteNames.Target = new HashSet<string>(RequireDeleteNames(request), StringComparer.Ordinal);
+      deleteNames.Prev = OptionalNeighborNames(request, "prevNames");
+      deleteNames.Next = OptionalNeighborNames(request, "nextNames");
       deleteOwn = RequireBool(request, "own");
       if (request.ContainsKey("query")) deleteQuery = RequireString(request, "query", MaxDeleteQueryChars);
       pollMs = OptionalInt(request, "pollMs", 25, 1000, 50);

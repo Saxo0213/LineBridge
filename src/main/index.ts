@@ -38,9 +38,11 @@ import { approvalLogState, checkSendFile, createSendLogger, createSendQueue, Sli
 import { callVisible, createApprovalBroker, createPermissionGuard, createSendRecheck, decideCallAction, isVisible, targetFromArguments,
   type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
-import { collectPlainTexts, createCallControl, createChatWindowFinder, createDeleteAction, expectedMessageNames, createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
+import { collectPlainTexts, createCallControl, createChatWindowFinder, createDeleteAction, deleteNeighborNames, listedMessageNames,
+  createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
   createLineWindowReader, createStateChecker, createUiaClient,
-  previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
+  previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type ListedMessage, type StoredMessage } from './uia/index.js';
+import type { McpMessageRecord } from '../shared/mcp-schemas.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
@@ -140,6 +142,7 @@ const UIA_CONFIG = {
       am: '上午',
       pm: '下午',
       read: '已讀',
+      reply: '{sender}回覆{quotedSender}的訊息。{quotedSender}的原始訊息：{quotedText}。回覆內容：{text}。',
     },
   },
   /** 預期值從每個同名聊天室最新幾則非系統訊息取得；開啟後比對目標聊天室最新幾則純文字訊息。 */
@@ -945,9 +948,9 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
         : { ok: false, code: found.code, cause: found.cause ?? null, action: 'delete' });
       return found;
     },
-    deleteMessage: async (title, chatType, names, own, text, signal) => {
+    deleteMessage: async (title, chatType, names, neighbors, own, text, signal) => {
       const startedAt = Date.now();
-      const deleted = await deleteAction.deleteMessage(title, chatType, names, own, text, signal);
+      const deleted = await deleteAction.deleteMessage(title, chatType, names, neighbors, own, text, signal);
       // 只記結果與代碼，不記聊天室或訊息。
       logger.info('send', 'delete', deleted.ok ? { ok: true, own, elapsedMs: Date.now() - startedAt }
         : { ok: false, code: deleted.code, cause: deleted.cause, own, elapsedMs: Date.now() - startedAt });
@@ -962,7 +965,8 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
 
 /**
  * F3〈刪除訊息〉：delete_message 的讀取。聊天室要在同名的 DB 聊天室裡（找聊天室窗的預期內容），目標訊息從最新往前分頁找；
- * 要是沒收回的文字訊息，而且組得出預期 Name（自己的「內文, 時間」，別人的「發話者, 內文, 時間」）。文字只在系統內部比對，不寫 log。
+ * 要是沒收回的文字訊息，而且組得出預期 Name（listedMessageNames：一般文字訊息、別人回覆文字訊息）。
+ * 找到後多讀一頁，組上下相鄰訊息與回覆對象（deleteNeighborNames）。文字只在系統內部比對，不寫 log。
  */
 function createDeleteLookup(queries: MessageQueryRepository,
   expectations: (title: string, target: { chatType: string; chatId: string }) => ChatContentExpectation | null):
@@ -971,23 +975,34 @@ function createDeleteLookup(queries: MessageQueryRepository,
     const expectation = expectations(input.title, { chatType: input.chatType, chatId: input.chatId });
     if (!expectation) return 'delete_target_mismatch';
     const { pageSize, maxPages } = SEND_CONFIG.deleteLookup;
+    const records: McpMessageRecord[] = [];
     let after: { occurredAt: string; messageId: string } | undefined;
+    let foundAt = -1;
     for (let page = 0; page < maxPages; page += 1) {
       const rows = queries.queryTargetMessageRows({ chatType: 'community', chatId: input.chatId, limit: pageSize,
         ...(after ? { after } : {}) });
-      const found = rows.find((row) => row.record.messageId === input.messageId)?.record;
-      if (found) {
-        if (found.kind !== 'text' || found.recalled || !found.text) return 'delete_message_not_text';
-        const own = found.direction === 'outbound';
-        const names = expectedMessageNames({ own, senderName: found.senderName, text: found.text, occurredAt: found.occurredAt },
-          UIA_CONFIG.chatWindow.format);
-        if (names.length === 0) return 'delete_message_not_text';
-        return { expectation, names, own, senderName: found.senderName, text: found.text };
-      }
-      if (rows.length < pageSize) break;
+      records.push(...rows.map((row) => row.record));
+      const wasFound = foundAt >= 0;
+      if (!wasFound) foundAt = records.findIndex((record) => record.messageId === input.messageId);
+      // 找到的那一頁之後再多讀一頁（較舊的相鄰訊息與回覆對象）。
+      if (wasFound || rows.length < pageSize) break;
       after = rows[rows.length - 1]?.key;
     }
-    return 'delete_message_not_found';
+    const found = records[foundAt];
+    if (!found) return 'delete_message_not_found';
+    const byId = new Map(records.map((record) => [record.messageId, record]));
+    const listed = (record: McpMessageRecord): ListedMessage => {
+      const replyId = record.kind === 'text' ? queries.replyToMessageId('community', input.chatId, record.messageId) : null;
+      const quoted = replyId === null ? undefined : byId.get(replyId);
+      return { own: record.direction === 'outbound', senderName: record.senderName, kind: record.kind, text: record.text,
+        recalled: record.recalled, occurredAt: record.occurredAt,
+        reply: replyId === null ? null : { senderName: quoted?.senderName ?? null, text: quoted?.text ?? null, kind: quoted?.kind ?? 'unknown' } };
+    };
+    const format = UIA_CONFIG.chatWindow.format;
+    const names = listedMessageNames(listed(found), format);
+    if (names.length === 0) return 'delete_message_not_text';
+    const neighbors = deleteNeighborNames(records.map(listed), foundAt, format);
+    return { expectation, names, neighbors, own: found.direction === 'outbound', senderName: found.senderName, text: found.text ?? '' };
   };
 }
 
