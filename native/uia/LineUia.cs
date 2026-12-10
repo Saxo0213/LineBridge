@@ -47,7 +47,8 @@
 //                                                而且 alertWatchMs 內沒有 AlertWindow，才是 sent；出現 AlertWindow 就關閉，回 failed（alert:true）；
 //                                                關不掉回 unknown（alertOpen:true）
 //   這三個指令會改剪貼簿（paste_image，事後還原）、送 Ctrl+V（SendInput，送前確認前景）、按選檔視窗的「開啟」（會送出）。
-// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、is_subsequence、error_codes
+//   delete_message {title, chatType?, names, own, maxScroll?}  F3〈刪除訊息〉：社群訊息從所有成員端刪除（LineUia.Delete.cs）
+// --pure 模式只跑純函式，不碰 UIA，也不找 LINE 程序（測試用）：check_version、parse_chat_item、match_title、chat_kind、decide_before_open、decide_opened、decide_line、decide_send_result、decide_media_result、decide_input_gate、decide_restore、is_subsequence、decide_delete_match、decide_delete_menu、error_codes
 // 啟動引數：--whitelist <路徑>（預設為 exe 同目錄的 uia-whitelist.json）、--pure
 //
 // T5.1 限制（find_chat、open_chat、current_title、read_messages）：不送出、不碰輸入框、不開選單、不切分頁。
@@ -159,6 +160,16 @@ internal static partial class LineUia {
     "uia_file_dialog_open_failed",  // send_file：按「開啟」後選檔視窗跳出訊息框（例如找不到檔案）而且還開著（都送 WM_CLOSE 關閉；沒有送出）
     "uia_file_dialog_stuck",        // send_file：按「開啟」後時限內選檔視窗沒有關閉、按「開啟」後跳出訊息框但關不掉，或切換資料夾時選檔視窗自己關了（是否送出不確定；關不掉時 cause 帶原本的代碼）
     "uia_file_dialog_close_failed", // send_file：最後一次按「開啟」之前的核對失敗，但 WM_CLOSE 後 2 秒內選檔視窗（或它的訊息框）沒有消失；沒有送出，視窗留著要使用者處理（cause 帶原本的代碼）
+    "uia_delete_unsupported",       // delete_message：這個 LINE 版本的白名單沒有 messageDelete
+    "uia_delete_message_not_found", // delete_message：捲動 maxScroll 格後訊息清單仍沒有符合的項目
+    "uia_delete_message_ambiguous", // delete_message：訊息清單有超過一個符合的項目
+    "uia_delete_not_visible",       // delete_message：目標或訊息清單讀不到位置，或無法整則顯示在清單內
+    "uia_delete_click_failed",      // delete_message：右鍵或滾輪的 PostMessage 失敗、座標落在視窗外
+    "uia_delete_menu_not_shown",    // delete_message：右鍵後時限內沒有出現選單
+    "uia_delete_menu_mismatch",     // delete_message：選單項目和自己／別人的訊息不符，或「刪除」不是剛好一個、Invoke 失敗（已關選單）
+    "uia_delete_dialog_mismatch",   // delete_message：刪除範圍對話框沒有出現，或「全員的訊息記錄」不是剛好一個（已關閉；沒有刪除）
+    "uia_delete_confirm_mismatch",  // delete_message：確認框沒有出現，或「確定」不是剛好一個（已關閉；沒有刪除）
+    "uia_delete_result_unknown",    // delete_message：按「確定」失敗，或時限內目標沒有從清單消失（是否刪除不確定）
     "uia_element_unavailable",      // 讀取途中元素消失（畫面變動）
     "uia_internal"                  // 未預期的例外
   };
@@ -252,6 +263,7 @@ internal static partial class LineUia {
     public CallSpec Call;             // T11.6：通話視窗（F9〈LINE 通話視窗〉）；白名單沒有時為 null，call_state／call_action 回 uia_call_unsupported
     public FileDialogSpec FileDialog; // T6.3：選檔視窗（Win32）
     public ChatSearchSpec ChatSearch; // 0.1.40：聊天清單搜尋框（白名單沒有時為 null，find_chat/open_chat 的 search 回 uia_search_unsupported）
+    public DeleteSpec MessageDelete;  // F3〈刪除訊息〉：社群從所有成員端刪除；白名單沒有時為 null，delete_message 回 uia_delete_unsupported
     public List<Checkpoint> Checkpoints = new List<Checkpoint>();
   }
 
@@ -365,6 +377,7 @@ internal static partial class LineUia {
           p.ChatSearch.SectionSuffix = Names(cs, "sectionSuffix");
         }
         if (v.ContainsKey("call")) p.Call = ParseCallSpec(Obj(v, "call"));
+        if (v.ContainsKey("messageDelete")) p.MessageDelete = ParseDeleteSpec(Obj(v, "messageDelete"));
         object[] checkpoints = Arr(v, "checkpoints");
         if (checkpoints.Length == 0) throw Invalid();
         foreach (object item in checkpoints) {
@@ -508,6 +521,24 @@ internal static partial class LineUia {
       }
       return r;
     }
+    // F3〈刪除訊息〉白名單 messageDelete。
+    static DeleteSpec ParseDeleteSpec(Dictionary<string, object> d) {
+      var s = new DeleteSpec();
+      s.MenuClass = Str(d, "menuClass");
+      s.MenuItemClass = Str(d, "menuItemClass");
+      s.DeleteName = Names(d, "delete");
+      s.UnsendName = Names(d, "unsend");
+      s.ReportName = Names(d, "report");
+      s.DialogClass = Str(d, "dialogClass");
+      s.ButtonClass = Str(d, "buttonClass");
+      s.AllMembersName = Names(d, "allMembers");
+      s.AlertTextClass = Str(d, "alertTextClass");
+      s.AlertTextContains = Names(d, "alertTextContains");
+      s.ConfirmName = Names(d, "confirm");
+      if (s.DeleteName.Overlaps(s.UnsendName) || s.DeleteName.Overlaps(s.ReportName) || s.UnsendName.Overlaps(s.ReportName)) throw Invalid();
+      return s;
+    }
+
     static CallSpec ParseCallSpec(Dictionary<string, object> c) {
       var s = new CallSpec();
       s.ProcessName = Str(c, "processName");
@@ -709,9 +740,10 @@ internal static partial class LineUia {
     }
     if (command != "check_version" && command != "parse_chat_item" && command != "match_title" && command != "chat_kind"
         && command != "decide_send_result" && command != "decide_media_result" && command != "search_chat_range"
-        && command != "search_message_range") throw new UiaFailure("uia_command_unknown");
+        && command != "search_message_range" && command != "decide_delete_match" && command != "decide_delete_menu") throw new UiaFailure("uia_command_unknown");
     RequireWhitelist(whitelist, whitelistError);
     string version = RequireString(request, "version", 64);
+    if (command == "decide_delete_match" || command == "decide_delete_menu") return RunDeletePure(command, request, RequireProfile(whitelist, version));
     if (command == "search_message_range") {
       // 0.1.44：搜尋結果各列的 Name（names）→「訊息」區的列範圍；結果還沒出來為 null，沒有「訊息」區為 [0, 0]。
       List<string> names = RequireTail(request, "names", MaxListIndex);
@@ -819,7 +851,7 @@ internal static partial class LineUia {
         && command != "current_title" && command != "read_messages"
         && command != "check_state" && command != "set_text" && command != "send_enter" && command != "check_result"
         && command != "paste_image" && command != "send_file" && command != "restore_foreground" && command != "foreground"
-        && command != "line_windows" && command != "call_state" && command != "call_action") throw new UiaFailure("uia_command_unknown");
+        && command != "line_windows" && command != "call_state" && command != "call_action" && command != "delete_message") throw new UiaFailure("uia_command_unknown");
     string callAction = null;
     if (command == "call_action") {
       callAction = RequireString(request, "action", 20);
@@ -916,6 +948,16 @@ internal static partial class LineUia {
       timeoutMs = OptionalInt(request, "timeoutMs", 500, 15000, 5000);
       if (request.ContainsKey("itemName")) itemName = RequireString(request, "itemName", MaxRequestChars);
     }
+    List<string> deleteNames = null;
+    bool deleteOwn = false;
+    int maxScroll = 0;
+    if (command == "delete_message") {
+      title = RequireString(request, "title", MaxNameChars);
+      chatType = OptionalText(request, "chatType");
+      deleteNames = RequireDeleteNames(request);
+      deleteOwn = RequireBool(request, "own");
+      maxScroll = OptionalInt(request, "maxScroll", 0, 200, DefaultMaxScroll);
+    }
     // 檔案路徑最後檢查（其他參數不對時先回參數錯誤）；存在與否也在碰 LINE 之前。
     if (command == "paste_image" || command == "send_file") filePath = RequireFilePath(request);
     RequireWhitelist(whitelist, whitelistError);
@@ -974,6 +1016,7 @@ internal static partial class LineUia {
           timeoutMs, pollMs, search);
       }
       if (command == "open_chat_by_message") return OpenChatByMessage(profile, scene, line, title, query, chatKind, timeoutMs, pollMs);
+      if (command == "delete_message") return DeleteMessage(profile, line, title, deleteNames, deleteOwn, maxScroll);
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version);
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
       if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs);

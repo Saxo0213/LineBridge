@@ -30,6 +30,7 @@
       "alertWindow": { "chain": "^(AllInOneWindow|ChatWindow)/AlertWindow$" },
       "imageDraftValue": "￼\n",
       "inputMenu": { "class": "LcContextMenu", "itemClass": "LcContextMenuItem", "paste": ["貼上"] },
+      "messageDelete": { "menuClass": "LcContextMenu", "menuItemClass": "LcCheckableContextMenuItem", "delete": ["刪除"], "unsend": ["收回"], "report": ["檢舉"], "dialogClass": "ButtonDialogWindow", "buttonClass": "LcButton", "allMembers": ["全員的訊息記錄"], "alertTextClass": "LcText", "alertTextContains": ["所有成員"], "confirm": ["確定"] },
       "call": {
         "processName": "LineCall",
         "toastClass": "CallMessageToastWindow_QMLTYPE_4", "groupNotiClass": "GroupCallNotiWindow_QMLTYPE_2",

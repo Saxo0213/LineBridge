@@ -6,5 +6,10 @@ export type { FindChatWindowDeps, FindChatWindowPort } from './find-chat-window.
 // T5.5／T6.3 send_to_target：佇列、每一項的元件串接、send_log 與 confirm 的核准閘門。
 export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, SEND_ITEM_CODES, SEND_MAX_ITEMS, SEND_TO_TARGET_DEFINITION,
   SEND_TO_TARGET_ERROR_CODES, logError, logTextOf, sendMedia, sendText } from './send-to-target.js';
+// F3〈刪除訊息〉delete_message：社群訊息從所有成員端刪除。
+export { createDeleteApprovalGate, createDeleteMessageTool, DELETE_MESSAGE_DEFINITION, DELETE_MESSAGE_ERROR_CODES, deleteLogText,
+  parseDeleteMessageArgs } from './delete-message.js';
+export type { DeleteApprovalDeps, DeleteLookupCode, DeleteMessageDeps, DeleteMessageErrorCode, DeleteMessageInput,
+  DeleteTargetInfo } from './delete-message.js';
 export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendItem, SendLogState, SendMediaPorts, SendTextPorts, SendToTargetDeps,
   SendToTargetInput } from './send-to-target.js';

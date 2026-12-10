@@ -94,7 +94,8 @@ $uiaArguments = @(
   (Join-Path $uiaRoot 'LineUia.Locate.cs'),
   (Join-Path $uiaRoot 'LineUia.Act.cs'),
   (Join-Path $uiaRoot 'LineUia.Check.cs'),
-  (Join-Path $uiaRoot 'LineUia.Call.cs')
+  (Join-Path $uiaRoot 'LineUia.Call.cs'),
+  (Join-Path $uiaRoot 'LineUia.Delete.cs')
 )
 & $compiler @uiaArguments
 if ($LASTEXITCODE -ne 0) { throw "csc failed for LineUia (exit $LASTEXITCODE)" }

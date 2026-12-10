@@ -232,6 +232,8 @@ export const JA = {
   'pending.countdownEnded': '期限が来ました。タイムアウトの処理を待っています',
   'pending.itemFile': 'ファイル：{arg0}',
   'pending.itemUnknown': '（表示できない項目）',
+  'pending.itemDelete': '全メンバーから {arg0} のメッセージを削除：',
+  'pending.itemDeleteOwn': '全メンバーから自分のメッセージを削除：',
   'pending.approve': '承認',
   'pending.reject': '却下',
   'pending.notFound': 'この送信はすでに待機を終えています',

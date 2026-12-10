@@ -232,6 +232,8 @@ export const EN = {
   'pending.countdownEnded': 'Time is up. Waiting for the timeout.',
   'pending.itemFile': 'File: {arg0}',
   'pending.itemUnknown': '(item cannot be shown)',
+  'pending.itemDelete': 'Delete for all members, message from {arg0}:',
+  'pending.itemDeleteOwn': 'Delete for all members, my message:',
   'pending.approve': 'Approve',
   'pending.reject': 'Reject',
   'pending.notFound': 'This send is no longer waiting',

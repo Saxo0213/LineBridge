@@ -20,6 +20,9 @@ export type { FillTextResult, MessageListSnapshot, PressEnterResult, RestoreFore
 export { CLIPBOARD_ERROR_CODES, createImagePaster, pasteImageCode } from './act/clipboard.js';
 export type { ClipboardErrorCode, ImagePaster, ImagePasteConfig, PasteImageResult } from './act/clipboard.js';
 export { createFileDialogSender, FILE_DIALOG_ERROR_CODES, fileMayHaveSent, sendFileCode } from './act/file-dialog.js';
+// F3〈刪除訊息〉：社群訊息從所有成員端刪除。
+export { createDeleteAction, DELETE_ACTION_ERROR_CODES, deleteActionCode } from './act/delete-action.js';
+export type { DeleteAction, DeleteActionConfig, DeleteActionErrorCode, DeleteActionResult } from './act/delete-action.js';
 // 通話（T11.6）：讀通話狀態、接聽／拒接／掛斷。
 export { callActionCode, createCallControl, parseCallState } from './act/call-control.js';
 export type { CallControl, CallControlAction, CallControlErrorCode, ObservedCallState } from './act/call-control.js';

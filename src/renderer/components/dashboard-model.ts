@@ -105,7 +105,8 @@ export function chatListRefreshKey(sync: DashboardSyncSnapshot): number {
 }
 
 /** T4.5 待確認卡片的一個項目：文字、檔案路徑，或無法顯示（形狀不認得）。 */
-export type PendingItemView = { kind: 'text'; text: string } | { kind: 'file'; path: string } | { kind: 'unknown' };
+export type PendingItemView = { kind: 'text'; text: string } | { kind: 'file'; path: string }
+  | { kind: 'delete'; senderName: string | null; text: string } | { kind: 'unknown' };
 
 /** 純函式：待確認送出的 items（send_to_target 的 items，型別是 unknown）→ 卡片顯示的項目。不是陣列時回一個 unknown。 */
 export function pendingItemsView(items: unknown): PendingItemView[] {
@@ -114,6 +115,11 @@ export function pendingItemsView(items: unknown): PendingItemView[] {
     const record = typeof item === 'object' && item !== null ? item as Record<string, unknown> : null;
     if (record?.['type'] === 'text' && typeof record['text'] === 'string') return { kind: 'text', text: record['text'] };
     if (record?.['type'] === 'file' && typeof record['path'] === 'string') return { kind: 'file', path: record['path'] };
+    // F5：delete_message 的項目（發話者是 null 表示自己的訊息）。
+    if (record?.['type'] === 'delete' && typeof record['text'] === 'string'
+      && (record['senderName'] === null || typeof record['senderName'] === 'string')) {
+      return { kind: 'delete', senderName: record['senderName'], text: record['text'] };
+    }
     return { kind: 'unknown' };
   });
 }

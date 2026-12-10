@@ -230,6 +230,8 @@ export const ZH_TW = {
   'pending.countdownEnded': '已到期，等待逾時處理',
   'pending.itemFile': '檔案：{arg0}',
   'pending.itemUnknown': '（無法顯示的項目）',
+  'pending.itemDelete': '從所有成員端刪除 {arg0} 的訊息：',
+  'pending.itemDeleteOwn': '從所有成員端刪除我的訊息：',
   'pending.approve': '核准',
   'pending.reject': '拒絕',
   'pending.notFound': '這筆送出已經結束等待',

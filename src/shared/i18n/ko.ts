@@ -232,6 +232,8 @@ export const KO = {
   'pending.countdownEnded': '기한이 지났습니다. 시간 초과 처리를 기다리는 중',
   'pending.itemFile': '파일: {arg0}',
   'pending.itemUnknown': '(표시할 수 없는 항목)',
+  'pending.itemDelete': '모든 멤버에게서 {arg0}의 메시지 삭제:',
+  'pending.itemDeleteOwn': '모든 멤버에게서 내 메시지 삭제:',
   'pending.approve': '승인',
   'pending.reject': '거절',
   'pending.notFound': '이 전송은 이미 대기가 끝났습니다',

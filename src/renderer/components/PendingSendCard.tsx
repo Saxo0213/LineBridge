@@ -95,6 +95,10 @@ export function PendingSendCard({ pending, title, now, client, onStart, onFailed
     <ul className="dashboard-pending-items">{pendingItemsView(pending.items).map((item, index) => <li key={index}>
       {item.kind === 'text' ? <span className="dashboard-send-text">{item.text}</span>
         : item.kind === 'file' ? <code>{text('pending.itemFile', { arg0: item.path })}</code>
+          : item.kind === 'delete' ? <span>
+            <strong>{item.senderName === null ? text('pending.itemDeleteOwn') : text('pending.itemDelete', { arg0: item.senderName })}</strong>
+            {' '}<span className="dashboard-send-text">{item.text}</span>
+          </span>
           : <span>{text('pending.itemUnknown')}</span>}
     </li>)}</ul>
     <div className="button-row">

@@ -30,13 +30,15 @@ import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnap
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
   DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
 import { homedir } from 'node:os';
-import { createCallTools, createFindChatWindowTool, createRegistrationTool, createReadTools, createSendApprovalGate, createSendToTargetTool, createToolRegistry, McpDispatcher,
-  McpHttpServer, McpLocalClients, resolveStdioBridgePath, type McpApprovalGate, type McpTool } from './mcp/index.js';
+import { createCallTools, createDeleteApprovalGate, createDeleteMessageTool, createFindChatWindowTool, createRegistrationTool, createReadTools,
+  createSendApprovalGate, createSendToTargetTool, createToolRegistry, DELETE_MESSAGE_DEFINITION, McpDispatcher,
+  McpHttpServer, McpLocalClients, resolveStdioBridgePath, type DeleteLookupCode, type DeleteMessageInput, type DeleteTargetInfo, type McpApprovalGate,
+  type McpTool } from './mcp/index.js';
 import { approvalLogState, checkSendFile, createSendLogger, createSendQueue, SlidingWindowRateLimiter, type SendLogger } from './system/index.js';
 import { callVisible, createApprovalBroker, createPermissionGuard, createSendRecheck, decideCallAction, isVisible, targetFromArguments,
   type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
-import { collectPlainTexts, createCallControl, createChatWindowFinder, createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
+import { collectPlainTexts, createCallControl, createChatWindowFinder, createDeleteAction, expectedMessageNames, createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
   createLineWindowReader, createStateChecker, createUiaClient,
   previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type StoredMessage } from './uia/index.js';
 
@@ -79,16 +81,18 @@ const MCP_CONFIG = {
   serverName: 'linebridge',
   /** 使用送出 timeout（605 秒）的工具；其他 request 5 秒（F4〈Transport〉）。 */
   // F9：request_agent_registration 等使用者確認（60 秒），超過一般 request 的 5 秒。
-  sendToolNames: ['send_to_target', 'request_agent_registration'],
+  sendToolNames: ['send_to_target', 'delete_message', 'request_agent_registration'],
 } as const;
 
 /** T3.2 權限判斷的設定（F5、F4〈送出規則〉）。工具 → 動作；沒列出的工具一律拒絕。 */
 const PERMISSION_CONFIG: PermissionGuardConfig = {
   unsendableChatTypes: ['community', 'thread'],
+  // F3〈刪除訊息〉：只有社群的「全員」刪除會從所有成員端刪除。
+  deletableChatTypes: ['community'],
   toolActions: {
     list_targets: 'read', query_target_messages: 'read', query_target_messages_by_time: 'read',
     list_active_chats: 'read', read_message_attachment: 'read',
-    find_chat_window: 'find_window', send_to_target: 'send',
+    find_chat_window: 'find_window', send_to_target: 'send', delete_message: 'delete',
     // F9：參數沒有聊天室，dispatcher 當成 read；通話權限在工具的 authorize（permissions/call-policy.ts）判斷。
     get_call_state: 'read', answer_call: 'read', decline_call: 'read', hang_up: 'read', set_camera: 'read', open_call_stream: 'read',
     // F9：登記要使用者在儀表板確認，工具本身不讀聊天內容。
@@ -169,6 +173,11 @@ const SEND_CONFIG = {
   mediaRequestTimeoutMs: 40_000,
   imagePaste: { timeoutMs: 3_000, pollMs: 100, idleMs: 1_500, idleWaitMs: 10_000 },
   fileDialog: { dialogTimeoutMs: 5_000, pollMs: 50 },
+  /** F3〈刪除訊息〉：找不到目標時最多往上捲 60 格（約 5000 px）；讀 DB 找 messageId 最多 10 頁、每頁 100 則。 */
+  deleteAction: { maxScroll: 60 },
+  /** 捲動每格要重新讀整個視窗，60 格加上選單、對話框約 30～40 秒。 */
+  deleteRequestTimeoutMs: 60_000,
+  deleteLookup: { pageSize: 100, maxPages: 10 },
   /** 送出中的光暈：每隔這麼久重新讀 LINE 視窗位置。 */
   glowPollMs: 1_000,
   mediaResultCheck: { timeoutMs: 15_000, pollMs: 250, settleMs: 1_500, imageAlertWatchMs: 3_000, fileAlertWatchMs: 12_000 },
@@ -799,7 +808,8 @@ function createPermissionStore(db: DatabaseSync | null): PermissionStore {
  * log 只記代碼，不記文字或聊天室。
  */
 function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: PermissionStore,
-  expectations: (title: string, target: { chatType: string; chatId: string }) => ChatContentExpectation | null): { tool: McpTool; approval: McpApprovalGate } {
+  expectations: (title: string, target: { chatType: string; chatId: string }) => ChatContentExpectation | null,
+  queries: MessageQueryRepository): { tool: McpTool; deleteTool: McpTool; approval: McpApprovalGate } {
   const sendClient = createUiaClient({
     exePath: join(binDir, UIA_CONFIG.exeName),
     whitelistPath: join(binDir, UIA_CONFIG.whitelistName),
@@ -823,12 +833,26 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   approvalBroker = broker;
 
   const log = { nextRequestedAt: () => logger_.nextRequestedAt(), record };
-  const approval: McpApprovalGate = createSendApprovalGate({
+  const sendApproval = createSendApprovalGate({
     approvalRequiredCode: 'permission_approval_required',
     request: (request, signal) => broker.request(request, signal),
     logState: approvalLogState,
     log,
   });
+  const lookup = createDeleteLookup(queries, expectations);
+  const deleteApproval = createDeleteApprovalGate({
+    approvalRequiredCode: 'permission_approval_required',
+    lookup,
+    request: (request, signal) => broker.request(request, signal),
+    logState: approvalLogState,
+    log,
+  });
+  const approval: McpApprovalGate = {
+    approvalRequiredCode: sendApproval.approvalRequiredCode,
+    request: (call, signal) => call.toolName === DELETE_MESSAGE_DEFINITION.name ? deleteApproval.request(call, signal) : sendApproval.request(call, signal),
+  };
+  // 送出與刪除共用一個佇列：同一時間只有一個操作 LINE。
+  const queue = createSendQueue(SEND_CONFIG.queue);
 
   const mediaClient = createUiaClient({
     exePath: join(binDir, UIA_CONFIG.exeName),
@@ -905,10 +929,66 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     },
     checkMedia: (title, media, before, signal) => mediaResultChecker.checkMedia(title, media, before, signal),
     recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG),
-    queue: createSendQueue(SEND_CONFIG.queue),
+    queue,
     log,
   });
-  return { tool, approval };
+  const deleteAction = createDeleteAction(createUiaClient({
+    exePath: join(binDir, UIA_CONFIG.exeName),
+    whitelistPath: join(binDir, UIA_CONFIG.whitelistName),
+    timeoutMs: SEND_CONFIG.deleteRequestTimeoutMs,
+  }), SEND_CONFIG.deleteAction);
+  const deleteTool = createDeleteMessageTool<ChatContentExpectation>({
+    lookup,
+    findWindow: async (title, signal, expectation) => {
+      const found = await finder.find(title, signal, expectation);
+      logger.info('send', 'chat_window', found.ok ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, action: 'delete' }
+        : { ok: false, code: found.code, cause: found.cause ?? null, action: 'delete' });
+      return found;
+    },
+    deleteMessage: async (title, chatType, names, own, signal) => {
+      const startedAt = Date.now();
+      const deleted = await deleteAction.deleteMessage(title, chatType, names, own, signal);
+      // 只記結果與代碼，不記聊天室或訊息。
+      logger.info('send', 'delete', deleted.ok ? { ok: true, own, elapsedMs: Date.now() - startedAt }
+        : { ok: false, code: deleted.code, cause: deleted.cause, own, elapsedMs: Date.now() - startedAt });
+      return deleted;
+    },
+    recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG, 'delete'),
+    queue,
+    log,
+  });
+  return { tool, deleteTool, approval };
+}
+
+/**
+ * F3〈刪除訊息〉：delete_message 的讀取。聊天室要在同名的 DB 聊天室裡（找聊天室窗的預期內容），目標訊息從最新往前分頁找；
+ * 要是沒收回的文字訊息，而且組得出預期 Name（自己的「內文, 時間」，別人的「發話者, 內文, 時間」）。文字只在系統內部比對，不寫 log。
+ */
+function createDeleteLookup(queries: MessageQueryRepository,
+  expectations: (title: string, target: { chatType: string; chatId: string }) => ChatContentExpectation | null):
+  (input: DeleteMessageInput) => DeleteTargetInfo<ChatContentExpectation> | DeleteLookupCode {
+  return (input) => {
+    const expectation = expectations(input.title, { chatType: input.chatType, chatId: input.chatId });
+    if (!expectation) return 'delete_target_mismatch';
+    const { pageSize, maxPages } = SEND_CONFIG.deleteLookup;
+    let after: { occurredAt: string; messageId: string } | undefined;
+    for (let page = 0; page < maxPages; page += 1) {
+      const rows = queries.queryTargetMessageRows({ chatType: 'community', chatId: input.chatId, limit: pageSize,
+        ...(after ? { after } : {}) });
+      const found = rows.find((row) => row.record.messageId === input.messageId)?.record;
+      if (found) {
+        if (found.kind !== 'text' || found.recalled || !found.text) return 'delete_message_not_text';
+        const own = found.direction === 'outbound';
+        const names = expectedMessageNames({ own, senderName: found.senderName, text: found.text, occurredAt: found.occurredAt },
+          UIA_CONFIG.chatWindow.format);
+        if (names.length === 0) return 'delete_message_not_text';
+        return { expectation, names, own, senderName: found.senderName, text: found.text };
+      }
+      if (rows.length < pageSize) break;
+      after = rows[rows.length - 1]?.key;
+    }
+    return 'delete_message_not_found';
+  };
 }
 
 /**
@@ -1218,10 +1298,10 @@ async function startMcpServer(): Promise<void> {
     return queries.listTargetsByExactName(title);
   };
   // T5.3～T5.5：send_to_target 與 confirm 等級的核准。DB 開啟失敗時不註冊（send_log、pending_sends 都在 DB）。
-  const send = database ? createSendWiring(database, binDir, permissionStore, expectations) : null;
+  const send = database && queries ? createSendWiring(database, binDir, permissionStore, expectations, queries) : null;
   const dispatcher = new McpDispatcher({
     config: { protocolVersion: MCP_CONFIG.protocolVersion, serverInfo: { name: MCP_CONFIG.serverName, version: app.getVersion() } },
-    tools: createToolRegistry([...readTools, findTool, ...(send ? [send.tool] : []),
+    tools: createToolRegistry([...readTools, findTool, ...(send ? [send.tool, send.deleteTool] : []),
       ...(database && queries ? createCallWiring(database, binDir, permissionStore, queries) : []),
       ...(database ? [createRegistrationWiring(database)] : [])]),
     rateLimiter: new SlidingWindowRateLimiter(MCP_CONFIG.rateLimit),

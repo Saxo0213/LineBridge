@@ -13,6 +13,10 @@ export { createSendApprovalGate, createSendToTargetTool, parseSendToTargetArgs, 
   SEND_TO_TARGET_ERROR_CODES, logError, logTextOf, sendMedia, sendText } from './tools/uia/index.js';
 export type { ItemResult, ParsedSendToTarget, SendApprovalDeps, SendItem, SendLogState, SendMediaPorts, SendTextPorts, SendToTargetDeps,
   SendToTargetInput } from './tools/uia/index.js';
+export { createDeleteApprovalGate, createDeleteMessageTool, DELETE_MESSAGE_DEFINITION, DELETE_MESSAGE_ERROR_CODES, deleteLogText,
+  parseDeleteMessageArgs } from './tools/uia/index.js';
+export type { DeleteApprovalDeps, DeleteLookupCode, DeleteMessageDeps, DeleteMessageErrorCode, DeleteMessageInput,
+  DeleteTargetInfo } from './tools/uia/index.js';
 // 讀取工具（tools/read/）：T3.3（F4〈工具〉）。
 export { createListActiveChatsTool, createListTargetsTool, createQueryTargetMessagesByTimeTool, createQueryTargetMessagesTool,
   createReadMessageAttachmentTool, createReadTools, READ_TOOL_ERROR_CODES } from './tools/read/index.js';

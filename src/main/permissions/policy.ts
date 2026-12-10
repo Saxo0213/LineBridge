@@ -18,6 +18,8 @@ export const PERMISSION_ERROR_CODES = [
   'permission_send_stopped',
   /** 聊天室類型不能送出（community、thread）。 */
   'permission_chat_type_not_sendable',
+  /** 聊天室類型不能刪除訊息（只有 community 可以，F5）。 */
+  'permission_chat_type_not_deletable',
   /** confirm 等級需要核准；guard 只回傳判斷，不等待核准。 */
   'permission_approval_required',
   /** 找聊天室窗、送出需要明確的聊天室，但呼叫解析不出聊天室。 */
@@ -34,8 +36,8 @@ export type PermissionErrorCode = typeof PERMISSION_ERROR_CODES[number];
 /** 新聊天室的預設等級（F5〈權限等級〉）。 */
 export const DEFAULT_PERMISSION_LEVEL: PermissionLevel = 'read';
 
-/** 權限判斷的動作：讀取訊息、找聊天室窗（find_chat_window）、送出（send_to_target）。 */
-export const PERMISSION_ACTIONS = ['read', 'find_window', 'send'] as const;
+/** 權限判斷的動作：讀取訊息、找聊天室窗（find_chat_window）、送出（send_to_target）、刪除訊息（delete_message）。 */
+export const PERMISSION_ACTIONS = ['read', 'find_window', 'send', 'delete'] as const;
 export type PermissionAction = typeof PERMISSION_ACTIONS[number];
 
 export interface ChatTarget {
@@ -51,6 +53,8 @@ export type PermissionDecision =
 export interface PermissionPolicyConfig {
   /** 一律拒絕送出的聊天室類型（F4〈送出規則〉：community、thread）。 */
   unsendableChatTypes: readonly ChatType[];
+  /** 可以刪除訊息的聊天室類型（F5：community）；沒有設定時都不能刪除。 */
+  deletableChatTypes?: readonly ChatType[];
 }
 
 export interface PermissionInput {
@@ -78,7 +82,11 @@ export function decidePermission(input: PermissionInput, config: PermissionPolic
   if (level === 'hidden') return { outcome: 'deny', code: 'permission_hidden' };
   if (input.action === 'read' || input.action === 'find_window') return { outcome: 'allow' };
   if (input.sendStopped) return { outcome: 'deny', code: 'permission_send_stopped' };
-  if (config.unsendableChatTypes.includes(input.chatType)) return { outcome: 'deny', code: 'permission_chat_type_not_sendable' };
+  if (input.action === 'delete') {
+    if (!(config.deletableChatTypes ?? []).includes(input.chatType)) return { outcome: 'deny', code: 'permission_chat_type_not_deletable' };
+  } else if (config.unsendableChatTypes.includes(input.chatType)) {
+    return { outcome: 'deny', code: 'permission_chat_type_not_sendable' };
+  }
   if (level === 'read') return { outcome: 'deny', code: 'permission_read_only' };
   if (level === 'confirm') return { outcome: 'needs_approval' };
   return { outcome: 'allow' };
@@ -196,12 +204,12 @@ export function createPermissionGuard(deps: PermissionGuardDeps): PermissionTool
  *   permission_approval_required，不送（T5.5 第 1 輪審查 P1）。
  * 可以送回 null。
  */
-export function createSendRecheck(store: PermissionStore, config: PermissionPolicyConfig):
+export function createSendRecheck(store: PermissionStore, config: PermissionPolicyConfig, action: 'send' | 'delete' = 'send'):
   (target: { chatType: string; chatId: string }, approved: boolean) => PermissionErrorCode | null {
   return (target, approved) => {
     const parsed = targetFromArguments(target);
     if (!parsed) return 'permission_target_required';
-    const decision = decidePermission({ level: store.getLevel(parsed.chatType, parsed.chatId), action: 'send', chatType: parsed.chatType,
+    const decision = decidePermission({ level: store.getLevel(parsed.chatType, parsed.chatId), action, chatType: parsed.chatType,
       sendStopped: store.isSendStopped() }, config);
     if (decision.outcome === 'deny') return decision.code;
     if (decision.outcome === 'needs_approval' && !approved) return 'permission_approval_required';

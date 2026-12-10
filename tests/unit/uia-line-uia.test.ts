@@ -90,6 +90,7 @@ import {
   pureArgs,
   whitelistArgs,
 } from '../fixtures/uia-line-uia-data.ts';
+import { DELETE_PURE_EXPECTED, DELETE_PURE_REQUESTS } from '../fixtures/delete-message-data.ts';
 
 type Response = Record<string, unknown>;
 
@@ -400,6 +401,12 @@ describe('request and response contract', () => {
     const { status, responses } = run(NO_REQUEST_LINES, UNKNOWN_STARTUP_ARGS);
     expect(status).toBe(UNKNOWN_STARTUP_STATUS);
     expect(responses).toEqual(UNKNOWN_STARTUP_EXPECTED);
+  });
+});
+
+describe('pure delete decisions (F3〈刪除訊息〉)', () => {
+  it('matches the target ignoring the read label and checks the menu', () => {
+    expect(pure(DELETE_PURE_REQUESTS)).toEqual(DELETE_PURE_EXPECTED);
   });
 });
 
