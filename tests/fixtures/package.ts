@@ -18,6 +18,7 @@ export const GOOD_ZIP_ENTRIES: readonly string[] = [
   'resources/app.asar.unpacked/out/main/mcp-stdio-bridge.mjs',
   'resources/bin/LineUia.exe',
   'resources/bin/AttachmentBroker.exe',
+  'resources/bin/LineMedia.exe',
   'resources/bin/uia-whitelist.json',
   'resources/js-external-reader/v1/ExternalReaderBridge.exe',
   'resources/js-external-reader/v1/controller.mjs',
@@ -35,6 +36,7 @@ export const GOOD_ASAR_ENTRIES: readonly string[] = [
   'out/main/mcp-stdio-bridge.mjs',
   'out/preload/index.cjs',
   'out/renderer/index.html',
+  'node_modules/ws/package.json',
   'out/renderer/assets/index-fake.js',
 ];
 
