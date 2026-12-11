@@ -517,14 +517,17 @@ internal static partial class LineUia {
   }
 
   // 等搜尋結果出來而且穩定（連續兩次讀到相同的各列 Name），回傳聊天區的列。
-  static List<Node> SearchChatRows(Profile profile, LineProcess line, int pollMs) {
+  // enough：「聊天」區的名稱（Name）夠用了沒。搜尋結果一列一列出來（例：社群的分社群先出來、主社群第二個才出來），
+  // 不夠用時繼續等到時限；時限到了回當時的列。null = 穩定就回。
+  static List<Node> SearchChatRows(Profile profile, LineProcess line, int pollMs, Func<List<string>, bool> enough = null) {
     return SearchRows(profile, line, pollMs, false, delegate (List<string> names) {
       return SearchChatRange(names, profile.ChatSearch, profile.Format.Separator);
-    });
+    }, enough);
   }
 
   // waitSection：範圍是空的（那一區還沒出現）時也繼續等到時限，時限到了才回空清單（「訊息」區可能比「聊天」區晚出來）。
-  static List<Node> SearchRows(Profile profile, LineProcess line, int pollMs, bool waitSection, Func<List<string>, int[]> rangeOf) {
+  static List<Node> SearchRows(Profile profile, LineProcess line, int pollMs, bool waitSection, Func<List<string>, int[]> rangeOf,
+      Func<List<string>, bool> enough = null) {
     Stopwatch watch = Stopwatch.StartNew();
     string previous = null;
     while (true) {
@@ -536,12 +539,13 @@ internal static partial class LineUia {
         string key = String.Join("\n", names);
         int[] range = rangeOf(names);
         bool timedOut = watch.ElapsedMilliseconds >= SearchResultWaitMs;
-        if (range != null && key == previous && (!waitSection || range[1] > range[0] || timedOut)) return rows.GetRange(range[0], range[1] - range[0]);
+        bool ready = range != null && (enough == null || timedOut || enough(names.GetRange(range[0], range[1] - range[0])));
+        if (ready && key == previous && (!waitSection || range[1] > range[0] || timedOut)) return rows.GetRange(range[0], range[1] - range[0]);
         previous = range != null ? key : null;
       } catch (ElementNotAvailableException) {
         previous = null;
       }
-      if (watch.ElapsedMilliseconds >= SearchResultWaitMs + (waitSection ? 2 * pollMs : 0)) throw new UiaFailure("uia_search_no_result");
+      if (watch.ElapsedMilliseconds >= SearchResultWaitMs + (waitSection || enough != null ? 2 * pollMs : 0)) throw new UiaFailure("uia_search_no_result");
     }
   }
 
@@ -595,7 +599,10 @@ internal static partial class LineUia {
     IntPtr window = EnterSearch(profile, scene, line, title, pollMs);
     bool cleared = false;
     try {
-      List<Node> items = SearchChatRows(profile, line, pollMs);
+      List<Node> items = SearchChatRows(profile, line, pollMs, delegate (List<string> names) {
+        foreach (string n in names) if (ParseChatItem(n, title, profile.Format, kind) != null) return true;
+        return false;
+      });
       var candidates = new List<object>();
       for (int i = 0; i < items.Count; i++) {
         string itemName = LiveName(items[i]);
@@ -631,7 +638,7 @@ internal static partial class LineUia {
     IntPtr window = EnterSearch(profile, scene, line, title, pollMs);
     Dictionary<string, object> opened = null;
     try {
-      List<Node> items = SearchChatRows(profile, line, pollMs);
+      List<Node> items = SearchChatRows(profile, line, pollMs, delegate (List<string> names) { return names.Count > index; });
       if (index >= items.Count) throw new UiaFailure("uia_candidate_changed").With("itemCount", items.Count);
       Node item = items[index];
       RequireOpenableCandidate(LiveName(item), title, itemName, profile, kind, items.Count);
@@ -654,7 +661,8 @@ internal static partial class LineUia {
     Dictionary<string, object> opened = null;
     try {
       List<Node> rows;
-      try { rows = SearchChatRows(profile, line, pollMs); } catch (UiaFailure) { return null; }
+      try { rows = SearchChatRows(profile, line, pollMs, delegate (List<string> names) { return names.Contains(itemName); }); }
+      catch (UiaFailure) { return null; }
       List<Node> same = rows.FindAll(delegate (Node n) { return LiveName(n) == itemName; });
       if (same.Count != 1 || !BackgroundClickRow(same[0], window, true)) return null;
       opened = WaitOpened(profile, line, title, rows.IndexOf(same[0]), "search", timeoutMs, pollMs, kind);
