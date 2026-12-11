@@ -754,6 +754,11 @@ internal static partial class LineUia {
       sub["subsequence"] = IsSubsequence(value, full);
       return sub;
     }
+    if (command == "search_box_text") {
+      Dictionary<string, object> box = Ok();
+      box["text"] = SearchBoxText(RequireString(request, "text", MaxRequestChars));
+      return box;
+    }
     if (command == "normalize_ocr_name") {
       Dictionary<string, object> ocr = Ok();
       ocr["name"] = NormalizeOcrName(RequireString(request, "text", MaxRequestChars));

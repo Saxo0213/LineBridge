@@ -369,6 +369,16 @@ export const SUBSEQUENCE_CASE: ContractCase = {
     { ok: true, subsequence: false }, { ok: true, subsequence: true }, invalidArg('value'),
   ],
 };
+/** 聊天清單搜尋框最多 20 個 UTF-16 字元：超過時取前 20 個，最後一個是 emoji 前半時取 19 個（假名稱）。 */
+const boxText = (text: unknown) => ({ command: 'search_box_text', text });
+export const SEARCH_BOX_TEXT_CASE: ContractCase = {
+  requests: [boxText('Fake & Group'), boxText('Fake Group Name 1234'), boxText('Fake & Group & Name 假名稱 討論區'),
+    boxText('Fake Group Name 1234😀x'), boxText(''), boxText(3)],
+  expected: [
+    { ok: true, text: 'Fake & Group' }, { ok: true, text: 'Fake Group Name 1234' }, { ok: true, text: 'Fake & Group & Name ' },
+    { ok: true, text: 'Fake Group Name 1234' }, invalidArg('text'), invalidArg('text'),
+  ],
+};
 /** T11.6：OCR 在中日韓字之間插入的空白拿掉，英文單字之間的空白保留（假名稱）。 */
 const ocrName = (text: unknown) => ({ command: 'normalize_ocr_name', text });
 export const OCR_NAME_CASE: ContractCase = {

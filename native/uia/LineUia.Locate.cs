@@ -398,8 +398,20 @@ internal static partial class LineUia {
     }
   }
 
-  // 開始搜尋：搜尋框要是空的；背景點搜尋框、逐字送 title，等 Value 等於 title。回傳主視窗 hwnd（之後點結果列、清空用）。
+  // 聊天清單搜尋框最多 20 個字元（UTF-16；開發電腦實測：打 21 字以上只留前 20 字）。
+  const int SearchBoxMaxChars = 20;
+
+  // 純函式：要打進搜尋框的字 = text 的前 SearchBoxMaxChars 個 UTF-16 字元；最後一個是 surrogate 前半時少取一個（不拆 emoji）。
+  internal static string SearchBoxText(string text) {
+    if (text == null || text.Length <= SearchBoxMaxChars) return text;
+    int length = Char.IsHighSurrogate(text[SearchBoxMaxChars - 1]) ? SearchBoxMaxChars - 1 : SearchBoxMaxChars;
+    return text.Substring(0, length);
+  }
+
+  // 開始搜尋：搜尋框要是空的；背景點搜尋框、逐字送 title 的前 20 字（SearchBoxText），等 Value 等於它。
+  // 搜尋結果是名稱含這段字的聊天室，候選仍用完整 title 比對。回傳主視窗 hwnd（之後點結果列、清空用）。
   static IntPtr EnterSearch(Profile profile, Scene scene, LineProcess line, string title, int pollMs) {
+    title = SearchBoxText(title);
     Node box = SearchBox(profile, scene);
     object pattern;
     if (!box.Element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) throw new UiaFailure("uia_search_box_not_found");
@@ -411,8 +423,13 @@ internal static partial class LineUia {
     if (!PostClickAt(window, r.X + r.Width / 2, r.Y + r.Height / 2)) throw new UiaFailure("uia_search_click_failed");
     TypeBackground(window, title);
     if (!WaitSearchValue(profile, line, title, SearchTypeWaitMs, pollMs)) {
+      // 診斷（不含文字）：搜尋框實際的字數、是不是 title 的前綴（掉字）。
+      string typed = SearchValue(profile, line);
+      int typedLength = typed == null ? -1 : typed.Length;
+      bool prefix = typed != null && title.StartsWith(typed, StringComparison.Ordinal);
       bool cleared = ClearSearch(profile, line, window, title, pollMs);
-      throw new UiaFailure("uia_search_type_failed").With("searchCleared", cleared);
+      throw new UiaFailure("uia_search_type_failed").With("searchCleared", cleared).With("typedLength", typedLength)
+        .With("titleLength", title.Length).With("typedPrefix", prefix);
     }
     return window;
   }

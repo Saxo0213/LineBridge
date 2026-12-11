@@ -61,7 +61,7 @@ import {
   INPUT_GATE_INVALID_CASE,
   RESTORE_CASE,
   SUBSEQUENCE_CASE,
-  OCR_NAME_CASE,
+  OCR_NAME_CASE, SEARCH_BOX_TEXT_CASE,
   USER_INPUT_CASE,
   SEARCH_RANGE_CASE,
   MESSAGE_RANGE_CASE,
@@ -362,6 +362,10 @@ describe('not disturbing the user (decide_input_gate, decide_restore)', () => {
 
   it('treats only a subsequence of the typed text as our own leftover (background clear)', () => {
     expectPure(SUBSEQUENCE_CASE);
+  });
+
+  it('types at most the first 20 UTF-16 characters into the chat-list search box without splitting an emoji', () => {
+    expectPure(SEARCH_BOX_TEXT_CASE);
   });
 
   it('removes the spaces OCR puts between CJK characters and keeps the ones between Latin words', () => {
