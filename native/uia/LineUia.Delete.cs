@@ -321,7 +321,7 @@ internal static partial class LineUia {
       PostMessageW(window, WmKeyDown, (IntPtr)VkReturn, (IntPtr)1);
       PostMessageW(window, WmKeyUp, (IntPtr)VkReturn, unchecked((IntPtr)(int)0xC0000001));
       int[] counter = WaitSearchCounter(profile, line, title, spec, null, SearchCounterWaitMs, pollMs);
-      if (counter == null) throw new UiaFailure("uia_delete_message_not_found");
+      if (counter == null) throw new UiaFailure("uia_delete_message_not_found").With("cause", "search_no_result");
       for (int hit = 0; hit < MaxSearchHits; hit++) {
         DeleteTarget t = LocateDeleteTarget(profile, RelocateChat(profile, line, title), line, names);
         if (FullyVisible(t)) return t;
@@ -331,7 +331,7 @@ internal static partial class LineUia {
         counter = WaitSearchCounter(profile, line, title, spec, counter, SearchStepWaitMs, pollMs);
         if (counter == null) break;
       }
-      throw new UiaFailure("uia_delete_message_not_found");
+      throw new UiaFailure("uia_delete_message_not_found").With("cause", "search_hits_not_visible");
     }
   }
 

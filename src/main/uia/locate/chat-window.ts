@@ -84,7 +84,7 @@ export interface ChatWindowFinder {
    * `onRoute`：告訴呼叫者這次走哪一條路（記 log 用）。
    */
   find(title: string, signal: AbortSignal, expectation?: ChatContentExpectation,
-    options?: { searchFirst?: boolean; onRoute?: (route: ChatWindowRoute) => void }): Promise<ChatWindowResult>;
+    options?: { searchFirst?: boolean; onRoute?: (route: ChatWindowRoute, detail?: ChatWindowRouteDetail) => void }): Promise<ChatWindowResult>;
 }
 
 /**
@@ -92,6 +92,8 @@ export interface ChatWindowFinder {
  * all（切「全部」篩選）、message（用訊息搜尋開啟，同名聊天室）。
  */
 export type ChatWindowRoute = 'open' | 'current' | 'search' | 'all' | 'message';
+/** 搜尋試過但沒用上時，搜尋的結果代碼（`no_candidate` = 搜尋成功但沒有候選）。只記 log。 */
+export interface ChatWindowRouteDetail { searchCode: string }
 
 export interface ChatWindowConfig {
   /** open_chat 等標題出現的上限與輪詢間隔（毫秒；LineUia 的範圍 500～15000、50～2000）。 */
@@ -257,7 +259,8 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       else if (useSearch) found = searched;
       else found = await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
       const filterOption = currentFilter ? { currentFilter: true } : useSearch ? { search: true } : {};
-      options?.onRoute?.(currentFilter ? 'current' : useSearch ? 'search' : 'all');
+      options?.onRoute?.(currentFilter ? 'current' : useSearch ? 'search' : 'all',
+        searched !== null && !useSearch ? { searchCode: searched.ok ? 'no_candidate' : searched.code } : undefined);
       if (!found.ok) return failed(found.code === 'uia_chat_not_found' ? 'chat_window_not_found' : 'chat_window_find_failed', found);
       const candidates = parseCandidates(found.candidates);
       if (!candidates) return failed('chat_window_bad_response', found);

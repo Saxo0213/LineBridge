@@ -81,10 +81,10 @@ export const FINDER_SEARCH_FIRST_CASES: { searchFirst: boolean; expected: unknow
   { searchFirst: true, expected: FINDER_OPEN_EXPECTED, routes: ['search'] },
   { searchFirst: false, expected: { ok: false, code: 'chat_window_open_failed', cause: 'uia_test_wrong_mode' }, routes: ['current'] },
 ];
-/** FINDER_SEARCH_CASES 各案例走的路（onRoute）。 */
-export const FINDER_SEARCH_ROUTES: Record<string, string[]> = {
-  'search finds it': ['search'],
-  'search fails, filter switch finds it': ['all'],
+/** FINDER_SEARCH_CASES 各案例走的路（onRoute）；搜尋試過但沒用上時附搜尋的結果代碼。 */
+export const FINDER_SEARCH_ROUTES: Record<string, unknown[]> = {
+  'search finds it': [['search', undefined]],
+  'search fails, filter switch finds it': [['all', { searchCode: 'uia_search_busy' }]],
 };
 /** 已開著而且比對通過：走 open。 */
 export const FINDER_OPEN_ROUTES = ['open'];

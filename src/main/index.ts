@@ -956,10 +956,12 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     findWindow: async (title, signal, expectation) => {
       const startedAt = Date.now();
       let route: string | null = null;
-      const found = await finder.find(title, signal, expectation, { searchFirst: true, onRoute: (value) => { route = value; } });
+      let searchCode: string | null = null;
+      const found = await finder.find(title, signal, expectation,
+        { searchFirst: true, onRoute: (value, detail) => { route = value; searchCode = detail?.searchCode ?? searchCode; } });
       logger.info('send', 'chat_window', found.ok
-        ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, elapsedMs: Date.now() - startedAt, action: 'delete' }
-        : { ok: false, code: found.code, cause: found.cause ?? null, route, elapsedMs: Date.now() - startedAt, action: 'delete' });
+        ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, searchCode, elapsedMs: Date.now() - startedAt, action: 'delete' }
+        : { ok: false, code: found.code, cause: found.cause ?? null, route, searchCode, elapsedMs: Date.now() - startedAt, action: 'delete' });
       return found;
     },
     deleteMessage: async (title, chatType, names, neighbors, own, text, signal) => {

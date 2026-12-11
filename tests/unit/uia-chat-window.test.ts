@@ -136,8 +136,9 @@ describe('createChatWindowFinder', () => {
   });
 
   it.each(FINDER_SEARCH_CASES)('reports the route taken: $name', async ({ name, table }) => {
-    const seen: string[] = [];
-    await createChatWindowFinder(tableClient(table), FINDER_CONFIG).find(WINDOW_NAME, signal, undefined, { onRoute: (route) => seen.push(route) });
+    const seen: unknown[] = [];
+    await createChatWindowFinder(tableClient(table), FINDER_CONFIG)
+      .find(WINDOW_NAME, signal, undefined, { onRoute: (route, detail) => seen.push([route, detail]) });
     expect(seen).toEqual(FINDER_SEARCH_ROUTES[name]);
   });
 
