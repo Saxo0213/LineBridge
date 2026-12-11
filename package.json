@@ -1,6 +1,6 @@
 {
   "name": "linebridge",
-  "version": "0.1.77",
+  "version": "0.1.78",
   "private": true,
   "description": "MCP server bridging AI agents to the official LINE desktop client on Windows x64.",
   "type": "module",
@@ -17,7 +17,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "build:native": "powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1 && node native/build-reader.mjs",
+    "build:native": "pwsh -NoProfile -File native/build.ps1 && node native/build-reader.mjs",
     "package": "npm run build:native && electron-vite build && electron-builder --win zip --x64",
     "verify:sqlite": "electron scripts/verify-sqlite.ts",
     "inspect:message": "node scripts/run-ts.mjs scripts/inspect-message.ts",

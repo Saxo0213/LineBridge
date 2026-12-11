@@ -278,6 +278,11 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       const opened = await client.request('open_chat', { title, index: chosen.index, ...(chosen.itemName !== undefined ? { itemName: chosen.itemName } : {}),
         timeoutMs: config.openTimeoutMs, pollMs: config.pollMs, ...filterOption, ...kind,
         ...(options?.backgroundOnly ? { backgroundOnly: true } : {}) }, signal);
+      // 已載入但位於可視範圍外的列，背景點擊可能不可用；搜尋退路的舊預覽也可能已更新。
+      // open_chat 在此代碼下尚未 Invoke，重新搜尋完整候選並核對後再開，仍維持背景操作。
+      if (!opened.ok && opened.code === 'uia_background_unavailable' && currentFilter && options?.backgroundOnly) {
+        return createChatWindowFinder(client, config).find(title, signal, expectation, { ...options, searchFirst: true });
+      }
       const lineVersion = versionOf(opened) ?? versionOf(found) ?? null;
       let result: ChatWindowResult;
       if (!opened.ok) {

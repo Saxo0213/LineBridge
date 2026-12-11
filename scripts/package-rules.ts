@@ -1,7 +1,7 @@
 // T8.5 發佈包內容規則（SPEC〈發佈方式〉、docs/todo/M8.md〈T8.5〉）。純函式：輸入 zip 與 app.asar 的檔案清單，回傳檢查結果。
 // - 必要檔：exe、native 執行檔與 DLL、白名單、stdio bridge、圖示、app.asar。
 // - 白名單：zip 只能有必要檔、Electron runtime 的檔案；asar 只能有 out/ 的建置產物、package.json。
-// - 黑名單（優先於白名單）：原始碼（.ts／.tsx／.cs）、測試、fixtures、.map、node_modules。
+// - 黑名單（優先於白名單）：原始碼（.ts／.tsx／.cs）、測試、fixtures、.map、非 ws 的 node_modules。
 
 /** zip 裡一定要有的檔案（路徑用 `/`）。 */
 export const REQUIRED_ZIP_FILES: readonly string[] = [
@@ -10,6 +10,7 @@ export const REQUIRED_ZIP_FILES: readonly string[] = [
   'resources/app.asar.unpacked/out/main/mcp-stdio-bridge.mjs',
   'resources/bin/LineUia.exe',
   'resources/bin/AttachmentBroker.exe',
+  'resources/bin/LineMedia.exe',
   'resources/bin/uia-whitelist.json',
   'resources/js-external-reader/v1/ExternalReaderBridge.exe',
   'resources/js-external-reader/v1/controller.mjs',
@@ -26,6 +27,7 @@ export const REQUIRED_ASAR_FILES: readonly string[] = [
   'out/main/index.js',
   'out/preload/index.cjs',
   'out/renderer/index.html',
+  'node_modules/ws/package.json',
 ];
 
 /** zip 允許的其他檔案：Electron runtime（根目錄的 dll／pak／bin／dat、locales、授權檔）。 */
@@ -38,14 +40,14 @@ const ZIP_ALLOWED: readonly RegExp[] = [
 ];
 
 /** app.asar 允許的檔案：建置產物與 package.json。 */
-const ASAR_ALLOWED: readonly RegExp[] = [/^package\.json$/, /^out\/(main|preload|renderer)\/.+$/];
+const ASAR_ALLOWED: readonly RegExp[] = [/^package\.json$/, /^out\/(main|preload|renderer)\/.+$/, /^node_modules\/ws\/.+$/];
 
 /** 不能出現的檔案（zip 和 asar 都檢查）。 */
 const FORBIDDEN: readonly RegExp[] = [
   /\.map$/i,
   /\.(ts|tsx|mts|cts|cs)$/i,
   /\.(test|spec)\.[cm]?[jt]sx?$/i,
-  /(^|\/)(src|tests|test|__tests__|fixtures|node_modules|native|scripts|docs)\//i,
+  /(^|\/)(src|tests|test|__tests__|fixtures|native|scripts|docs)\//i,
   /(^|\/)\.env/i,
 ];
 
@@ -100,7 +102,9 @@ export function checkPackage(zipEntries: readonly string[], asarEntries: readonl
   ];
   const classify = (prefix: string, entries: string[], allowed: (entry: string) => boolean): void => {
     for (const entry of entries) {
-      if (FORBIDDEN.some((rule) => rule.test(entry))) forbidden.push(`${prefix}${entry}`);
+      const disallowedModule = entry.includes('/node_modules/')
+        || (entry.startsWith('node_modules/') && (prefix !== 'asar:' || !entry.startsWith('node_modules/ws/')));
+      if (disallowedModule || FORBIDDEN.some((rule) => rule.test(entry))) forbidden.push(`${prefix}${entry}`);
       else if (!allowed(entry)) unexpected.push(`${prefix}${entry}`);
     }
   };

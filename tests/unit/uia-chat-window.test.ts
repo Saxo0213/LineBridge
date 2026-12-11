@@ -130,6 +130,25 @@ describe('createChatWindowFinder', () => {
     expect(commands.map((request) => request.command)).toEqual(['find_chat']);
     expect(commands[0]?.params.search).toBe(true);
   });
+
+  it('re-searches an offscreen current-list candidate without invoking it', async () => {
+    const opened: Record<string, unknown>[] = [];
+    const client: UiaClient = { request(command, params) {
+      if (command === 'read_messages') return Promise.resolve({ ok: false, code: 'uia_message_chat_not_found' });
+      if (command === 'find_chat') return Promise.resolve(FINDER_OPEN_TABLE.find_chat as Awaited<ReturnType<UiaClient['request']>>);
+      if (command === 'open_chat') {
+        opened.push(params);
+        return Promise.resolve(params.search === true ? FINDER_OPEN_TABLE.open_chat as Awaited<ReturnType<UiaClient['request']>>
+          : { ok: false, code: 'uia_background_unavailable' });
+      }
+      return Promise.resolve({ ok: false, code: 'uia_command_unknown' });
+    } };
+    const result = await createChatWindowFinder(client, FINDER_CONFIG).find(WINDOW_NAME, signal,
+      { ...WINDOW_EXPECTATION, others: [] }, { backgroundOnly: true });
+    expect(result).toEqual(FINDER_OPEN_EXPECTED);
+    expect(opened.map((params) => [params.currentFilter, params.search, params.backgroundOnly]))
+      .toEqual([[true, undefined, true], [undefined, true, true]]);
+  });
   it('opens the single candidate and returns window, title match and chat kind', async () => {
     expect(await find(FINDER_OPEN_TABLE)).toEqual(FINDER_OPEN_EXPECTED);
   });
