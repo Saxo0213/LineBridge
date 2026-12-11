@@ -48,17 +48,19 @@ export const SEND_STOPPED_CASE = {
   expectedRead: ALLOW,
 };
 
-/** 不能送出的聊天室類型。 */
+/** 社群與分社群套用一般權限；額外設定的類型限制仍可拒絕送出。 */
 export const UNSENDABLE_CHAT_TYPE_CASE = {
-  /** [等級, 動作, 聊天室類型, 預期結果]：community、thread 即使是 auto 也不能送出，但可以讀取。 */
+  /** [等級, 動作, 聊天室類型, 預期結果]。 */
   calls: [
-    ['auto', 'send', FAKE_COMMUNITY.chatType, deny('permission_chat_type_not_sendable')],
-    ['confirm', 'send', FAKE_THREAD.chatType, deny('permission_chat_type_not_sendable')],
+    ['auto', 'send', FAKE_COMMUNITY.chatType, ALLOW],
+    ['confirm', 'send', FAKE_THREAD.chatType, { outcome: 'needs_approval' }],
     ['auto', 'read', FAKE_THREAD.chatType, ALLOW],
   ] as Array<[PermissionLevel, PermissionAction, ChatTarget['chatType'], PermissionDecision]>,
   emptyPolicyInput: { level: 'auto', action: 'send', chatType: 'community', sendStopped: false } as const,
   emptyPolicy: { unsendableChatTypes: [] },
   expectedWithEmptyPolicy: ALLOW,
+  explicitPolicy: { unsendableChatTypes: ['community'] as const },
+  expectedWithExplicitPolicy: deny('permission_chat_type_not_sendable'),
 };
 
 /** isVisible：各等級 → 是否看得到。 */

@@ -16,7 +16,7 @@ export const FAKE_TARGET_ROWS = [
 ];
 
 export const FAKE_GUARD_CONFIG: PermissionGuardConfig = {
-  unsendableChatTypes: ['community', 'thread'],
+  unsendableChatTypes: [],
   toolActions: { fake_read: 'read', fake_find_window: 'find_window', fake_send: 'send' },
 };
 

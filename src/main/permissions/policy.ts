@@ -3,7 +3,7 @@
 // - 等級（F5〈權限等級〉）：hidden 什麼都不行；read 可讀、可找聊天室窗，不能送；confirm 送出要核准；auto 直接送。
 // - 沒有個別設定的聊天室用預設權限等級（儀表板可改，沒有設定時是 read）；組合 PermissionStore 時已套用，這裡的 null 只是保底。
 // - 全域停送開關打開時，所有聊天室都不能送出（F5〈規則〉）。
-// - 不能送出的聊天室類型（community、thread，F4〈送出規則〉）由設定傳入，不寫死。
+// - 若有額外不能送出的聊天室類型，由設定傳入，不寫死。
 // 核准的等待、核准、拒絕、逾時屬於核准元件（approval-broker，M5），不在這裡。
 import { ChatTypeSchema, type ChatType } from '../../shared/contracts/account.js';
 import { isPermissionLevel, type PermissionLevel } from '../db/index.js';
@@ -16,7 +16,7 @@ export const PERMISSION_ERROR_CODES = [
   'permission_read_only',
   /** 全域停送開關打開。 */
   'permission_send_stopped',
-  /** 聊天室類型不能送出（community、thread）。 */
+  /** 聊天室類型被設定為不能送出。 */
   'permission_chat_type_not_sendable',
   /** 聊天室類型不能刪除訊息（只有 community 可以，F5）。 */
   'permission_chat_type_not_deletable',
@@ -51,7 +51,7 @@ export type PermissionDecision =
   | { outcome: 'needs_approval' };
 
 export interface PermissionPolicyConfig {
-  /** 一律拒絕送出的聊天室類型（F4〈送出規則〉：community、thread）。 */
+  /** 額外拒絕送出的聊天室類型；預設不封鎖任何類型。 */
   unsendableChatTypes: readonly ChatType[];
   /** 可以刪除訊息的聊天室類型（F5：community）；沒有設定時都不能刪除。 */
   deletableChatTypes?: readonly ChatType[];

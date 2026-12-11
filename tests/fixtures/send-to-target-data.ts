@@ -103,9 +103,6 @@ export const EXPECTED = {
     ['Fake sent 1', 'denied', 'permission_hidden'],
   ],
   stoppedLogRows: [['Fake sent 1', 'denied', 'permission_send_stopped'], ['Fake sent 1', 'denied', 'permission_send_stopped']],
-  notSendableLogRows: [
-    ['Fake sent 1', 'denied', 'permission_chat_type_not_sendable'], ['Fake sent 1', 'denied', 'permission_chat_type_not_sendable'],
-  ],
   autoSent: { isError: false, structuredContent: { results: [{ index: 0, state: 'sent' }, { index: 1, state: 'sent' }] } },
   autoSentLogRows: [
     ['Fake sent 1', 'queued', null], ['Fake sent 2', 'queued', null],
@@ -319,9 +316,6 @@ export const SEND_CASES = {
   stopped: {
     options: NO_OPTIONS, stopped: true, levels: [LEVEL.auto, LEVEL.confirm],
     expected: deniedResponse('permission_send_stopped'), logRows: EXPECTED.stoppedLogRows,
-  },
-  notSendable: {
-    options: NO_OPTIONS, level: LEVEL.auto, expected: deniedResponse('permission_chat_type_not_sendable'), logRows: EXPECTED.notSendableLogRows,
   },
   tooMany: { options: NO_OPTIONS, confirmLevel: LEVEL.confirm, autoLevel: LEVEL.auto, expected: invalidResponse('send_too_many_items'),
     maxTextsIsError: false },

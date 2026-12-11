@@ -140,14 +140,18 @@ describe('send_to_target permission checks (T5.5 驗收)', () => {
     expect(ctx.logRows()).toEqual(c.logRows);
   });
 
-  it('refuses community and thread chats even at auto', async () => {
-    const c = SEND_CASES.notSendable;
-    const ctx = setup(c.options);
+  it('sends to community and thread chats at auto', async () => {
+    const ctx = setup({});
     for (const target of [FAKE_COMMUNITY, FAKE_THREAD]) {
-      ctx.setLevel(c.level, target);
-      expect(await ctx.call(args([sent1], target))).toEqual(c.expected);
+      ctx.setLevel('auto', target);
+      const result = output(await ctx.call(args([sent1], target)));
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toEqual({ results: [{ index: 0, state: 'sent' }] });
     }
-    expect(ctx.logRows()).toEqual(c.logRows);
+    expect(ctx.logRows()).toEqual([
+      [sent1, 'queued', null], [sent1, 'sent', null],
+      [sent1, 'queued', null], [sent1, 'sent', null],
+    ]);
   });
 
   it('refuses more than 10 items before any permission check or approval', async () => {
