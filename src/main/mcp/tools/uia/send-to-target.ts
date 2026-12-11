@@ -256,7 +256,7 @@ export function createSendToTargetTool<Expectation>(deps: SendToTargetDeps<Expec
       const { title, chatType, chatId } = parsed.value;
       if (deps.expectations(title, { chatType, chatId }) === null) throw new McpDomainError('INVALID_INPUT', 'send_target_mismatch');
     },
-    // 權限判斷拒絕（read、hidden、全域停送、community／thread…）：每一項寫一筆 denied（F4〈送出規則〉每一項都寫 send_log）。
+    // 權限判斷拒絕（read、hidden、全域停送等）：每一項寫一筆 denied（F4〈送出規則〉每一項都寫 send_log）。
     // 參數不合法的呼叫沒有可以記的項目，不寫。
     onDenied(args, code) {
       const parsed = parseSendToTargetArgs(args);

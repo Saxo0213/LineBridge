@@ -90,7 +90,8 @@ const MCP_CONFIG = {
 
 /** T3.2 權限判斷的設定（F5、F4〈送出規則〉）。工具 → 動作；沒列出的工具一律拒絕。 */
 const PERMISSION_CONFIG: PermissionGuardConfig = {
-  unsendableChatTypes: ['community', 'thread'],
+  // 社群與分串跟其他聊天室一樣，由 hidden/read/confirm/auto 與全域停送決定是否可發送。
+  unsendableChatTypes: [],
   // F3〈刪除訊息〉：只有社群的「全員」刪除會從所有成員端刪除。
   deletableChatTypes: ['community'],
   toolActions: {

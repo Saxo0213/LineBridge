@@ -54,12 +54,14 @@ describe('decidePermission (F5 權限等級)', () => {
     }
   });
 
-  it('denies sending to the configured chat types (community, thread) even at auto', () => {
+  it('uses normal permission levels for community and thread unless a type is explicitly blocked', () => {
     for (const [level, action, chatType, expected] of UNSENDABLE_CHAT_TYPE_CASE.calls) {
       expect(decide(level, action, FAKE_SEND_NOT_STOPPED, chatType)).toEqual(expected);
     }
     expect(decidePermission(UNSENDABLE_CHAT_TYPE_CASE.emptyPolicyInput, UNSENDABLE_CHAT_TYPE_CASE.emptyPolicy))
       .toEqual(UNSENDABLE_CHAT_TYPE_CASE.expectedWithEmptyPolicy);
+    expect(decidePermission(UNSENDABLE_CHAT_TYPE_CASE.emptyPolicyInput, UNSENDABLE_CHAT_TYPE_CASE.explicitPolicy))
+      .toEqual(UNSENDABLE_CHAT_TYPE_CASE.expectedWithExplicitPolicy);
   });
 });
 
