@@ -40,7 +40,7 @@ export type SendFileResult =
   | { ok: false; code: FileDialogErrorCode; cause?: string; mayHaveSent: boolean; lineVersion?: string };
 
 export interface FileDialogSender {
-  sendFile(title: string, path: string, signal: AbortSignal): Promise<SendFileResult>;
+  sendFile(title: string, path: string, signal: AbortSignal, chatType?: string): Promise<SendFileResult>;
 }
 
 /** 純函式：send_file 的失敗代碼 → 這個元件的代碼。 */
@@ -64,8 +64,9 @@ function versionOf(response: UiaResponse): string | undefined {
 
 export function createFileDialogSender(client: UiaClient, config: FileDialogConfig): FileDialogSender {
   return {
-    async sendFile(title, path, signal) {
-      const response = await client.request('send_file', { title, path, dialogTimeoutMs: config.dialogTimeoutMs, pollMs: config.pollMs }, signal);
+    async sendFile(title, path, signal, chatType) {
+      const response = await client.request('send_file', { title, path, dialogTimeoutMs: config.dialogTimeoutMs, pollMs: config.pollMs,
+        ...(chatType ? { chatType } : {}) }, signal);
       const lineVersion = versionOf(response);
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) {

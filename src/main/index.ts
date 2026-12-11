@@ -124,15 +124,14 @@ const CALL_CONFIG = {
 } as const;
 
 /**
- * T5.2 UIA 的設定（F3）。find_chat_window 走一般 request 的 5 秒 timeout（F4〈Transport〉），
- * 所以每次呼叫 LineUia.exe 的期限和開啟後等標題的期限都要小於 5 秒；整體仍由 request 的 AbortSignal 中止。
+ * 找窗的搜尋可能等候搜尋框、結果列與開啟後標題；單次 UIA 請求要涵蓋整段操作。
  */
 const UIA_CONFIG = {
   exeName: 'LineUia.exe',
   whitelistName: 'uia-whitelist.json',
-  requestTimeoutMs: 4_000,
+  requestTimeoutMs: 25_000,
   chatWindow: {
-    openTimeoutMs: 3_000,
+    openTimeoutMs: 10_000,
     pollMs: 250,
     /** 開啟後讀訊息清單最後幾項（F3〈同名聊天室〉第 3 項）。 */
     verifyItemCount: 30,
@@ -882,25 +881,25 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     findWindow: async (title, signal, expectation) => {
       const startedAt = Date.now();
       let route: string | null = null;
-      const found = await finder.find(title, signal, expectation, { onRoute: (value) => { route = value; } });
+      const found = await finder.find(title, signal, expectation, { backgroundOnly: true, onRoute: (value) => { route = value; } });
       // 0.1.39：只記開啟結果、耗時（含等使用者閒置的時間）與走的路（route），不記聊天室。
       logger.info('send', 'chat_window', found.ok ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, elapsedMs: Date.now() - startedAt }
         : { ok: false, code: found.code, cause: found.cause ?? null, route, elapsedMs: Date.now() - startedAt });
       return found;
     },
-    checkState: (title, signal) => stateChecker.check(title, signal),
-    fillText: async (title, text, signal, mentions) => {
+    checkState: (title, signal, chatType) => stateChecker.check(title, signal, chatType),
+    fillText: async (title, text, signal, mentions, chatType) => {
       // 填字到 Enter 是關鍵時段：光暈改紅色；填字失敗或 Enter 結束後回到橘色。
       sendGlow.setAlert(true);
-      const filled = await sendAction.fillText(title, text, signal, mentions);
+      const filled = await sendAction.fillText(title, text, signal, mentions, chatType);
       if (!filled.ok) sendGlow.setAlert(false);
       // 只記輸入方式（background／foreground），不記內容。
       if (filled.ok) logger.info('send', 'input_mode', { mode: filled.inputMode });
       lastInputMode = filled.ok ? filled.inputMode : null;
       return filled;
     },
-    pressEnter: async (title, text, signal, gate) => {
-      try { return await sendAction.pressEnter(title, text, signal, gate); } finally { sendGlow.setAlert(false); }
+    pressEnter: async (title, text, signal, gate, chatType) => {
+      try { return await sendAction.pressEnter(title, text, signal, gate, chatType); } finally { sendGlow.setAlert(false); }
     },
     captureForeground: async (signal) => {
       const prev = await sendAction.captureForeground(signal);
@@ -917,7 +916,7 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       lastInputMode = null;
       logger.info('send', 'foreground', { decision, restored: restored.restored, method: restored.method });
     },
-    checkResult: (title, text, before, signal, inputText) => resultChecker.check(title, text, before, signal, inputText),
+    checkResult: (title, text, before, signal, inputText, chatType) => resultChecker.check(title, text, before, signal, inputText, chatType),
     // F3〈標註〉：DB 讀不到時不標註（@ 維持純文字）。
     mentionCandidates: (target) => {
       try {
@@ -927,22 +926,22 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       }
     },
     inspectFile: (path) => checkSendFile(path),
-    pasteImage: async (title, path, signal) => {
+    pasteImage: async (title, path, signal, chatType) => {
       sendGlow.setAlert(true);
-      const pasted = await imagePaster.pasteImage(title, path, signal);
+      const pasted = await imagePaster.pasteImage(title, path, signal, chatType);
       if (!pasted.ok) sendGlow.setAlert(false);
       if (pasted.ok) logger.info('send', 'input_mode', { mode: pasted.inputMode, media: 'image' });
       lastInputMode = pasted.ok ? pasted.inputMode : null;
       return pasted;
     },
-    pressImageEnter: async (title, signal, gate) => {
-      try { return await sendAction.pressImageEnter(title, signal, gate); } finally { sendGlow.setAlert(false); }
+    pressImageEnter: async (title, signal, gate, chatType) => {
+      try { return await sendAction.pressImageEnter(title, signal, gate, chatType); } finally { sendGlow.setAlert(false); }
     },
-    sendFile: async (title, path, signal) => {
+    sendFile: async (title, path, signal, chatType) => {
       sendGlow.setAlert(true);
-      try { return await fileSender.sendFile(title, path, signal); } finally { sendGlow.setAlert(false); }
+      try { return await fileSender.sendFile(title, path, signal, chatType); } finally { sendGlow.setAlert(false); }
     },
-    checkMedia: (title, media, before, signal) => mediaResultChecker.checkMedia(title, media, before, signal),
+    checkMedia: (title, media, before, signal, chatType) => mediaResultChecker.checkMedia(title, media, before, signal, chatType),
     recheck: createSendRecheck(permissionStore, PERMISSION_CONFIG),
     queue,
     log,
@@ -1325,7 +1324,8 @@ async function startMcpServer(): Promise<void> {
     find: async (title, signal, expectation) => {
       const startedAt = Date.now();
       let route: string | null = null;
-      const found = await chatWindowFinder.find(title, signal, expectation, { onRoute: (value) => { route = value; } });
+      const found = await chatWindowFinder.find(title, signal, expectation,
+        { backgroundOnly: true, onRoute: (value) => { route = value; } });
       logger.info('send', 'chat_window', found.ok
         ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, elapsedMs: Date.now() - startedAt, action: 'find' }
         : { ok: false, code: found.code, cause: found.cause ?? null, route, elapsedMs: Date.now() - startedAt, action: 'find' });

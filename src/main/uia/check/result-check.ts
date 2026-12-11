@@ -36,7 +36,7 @@ export interface ResultChecker {
    * `before` 是送出動作回傳的送鍵前訊息清單。`text` 是訊息清單上預期的文字；`inputText` 是送鍵前輸入框的 Value
    * （F3〈標註〉：標註是 U+FFFC），沒有給時等於 text。
    */
-  check(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal, inputText?: string):
+  check(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal, inputText?: string, chatType?: string):
     Promise<ResultCheckResult>;
   /**
    * T6.3：圖片、檔案的結果檢查（LineUia check_result media）。sent＝輸入框是空的、訊息清單剛好插入一項（可以插在尾端固定的
@@ -44,7 +44,7 @@ export interface ResultChecker {
    * 就關閉，回 failed（`alert`）；關不掉回 unknown（`alertOpen`）。
    * 圖片：時限到了草稿還在就清空，清單沒變才是 failed。其他都是 unknown。
    */
-  checkMedia(title: string, media: 'image' | 'file', before: { count: number; tail: string[] }, signal: AbortSignal):
+  checkMedia(title: string, media: 'image' | 'file', before: { count: number; tail: string[] }, signal: AbortSignal, chatType?: string):
     Promise<MediaResultCheckResult>;
 }
 
@@ -69,10 +69,10 @@ function isSendResult(value: unknown): value is SendResult {
 
 export function createResultChecker(client: UiaClient, config: ResultCheckConfig, media: MediaResultCheckConfig): ResultChecker {
   return {
-    async checkMedia(title, kind, before, signal) {
+    async checkMedia(title, kind, before, signal, chatType) {
       const response = await client.request('check_result', { title, media: kind, beforeCount: before.count, beforeTail: before.tail,
         timeoutMs: media.timeoutMs, pollMs: media.pollMs, settleMs: media.settleMs,
-        alertWatchMs: kind === 'image' ? media.imageAlertWatchMs : media.fileAlertWatchMs }, signal);
+        alertWatchMs: kind === 'image' ? media.imageAlertWatchMs : media.fileAlertWatchMs, ...(chatType ? { chatType } : {}) }, signal);
       const lineVersion = typeof response.version === 'string' ? response.version : undefined;
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) return { ok: false, code: 'result_check_failed', cause: uiaCauseOf(response), ...version };
@@ -83,10 +83,10 @@ export function createResultChecker(client: UiaClient, config: ResultCheckConfig
       return { ok: true, result: response.result, cleared: response.cleared, alert: response.alert, alertOpen: response.alertOpen,
         lineVersion: lineVersion ?? null };
     },
-    async check(title, text, before, signal, inputText) {
+    async check(title, text, before, signal, inputText, chatType) {
       const response = await client.request('check_result', { title, text, beforeCount: before.count, beforeLast: before.last,
         timeoutMs: config.timeoutMs, pollMs: config.pollMs, settleMs: config.settleMs,
-        ...(inputText !== undefined && inputText !== text ? { inputText } : {}) }, signal);
+        ...(inputText !== undefined && inputText !== text ? { inputText } : {}), ...(chatType ? { chatType } : {}) }, signal);
       const lineVersion = typeof response.version === 'string' ? response.version : undefined;
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) return { ok: false, code: 'result_check_failed', cause: uiaCauseOf(response), ...version };

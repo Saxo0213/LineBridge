@@ -65,6 +65,31 @@ import {
 
 const signal = new AbortController().signal;
 
+it('passes community type through every send command and requires background text input', async () => {
+  const requests: Array<{ command: string; params: Record<string, unknown> }> = [];
+  const client: UiaClient = {
+    request(command, params) {
+      requests.push({ command, params });
+      return Promise.resolve({ ok: false, code: 'uia_state_chat_not_found' });
+    },
+  };
+  const action = createSendAction(client, SEND_ACTION_CONFIG);
+  const result = createResultChecker(client, RESULT_CONFIG, MEDIA_RESULT_CONFIG);
+  await createStateChecker(client).check(SEND_NAME, signal, 'community');
+  await action.fillText(SEND_NAME, SEND_TEXT, signal, undefined, 'community');
+  await action.pressEnter(SEND_NAME, SEND_TEXT, signal, undefined, 'community');
+  await action.pressImageEnter(SEND_NAME, signal, undefined, 'community');
+  await result.check(SEND_NAME, SEND_TEXT, RESULT_BEFORE, signal, undefined, 'community');
+  await result.checkMedia(SEND_NAME, 'image', MEDIA_BEFORE, signal, 'community');
+  await createImagePaster(client, IMAGE_PASTE_CONFIG).pasteImage(SEND_NAME, SEND_IMAGE_PATH, signal, 'community');
+  await createFileDialogSender(client, FILE_DIALOG_CONFIG).sendFile(SEND_NAME, SEND_FILE_PATH, signal, 'community');
+  expect(requests.map((request) => request.command)).toEqual([
+    'check_state', 'set_text', 'send_enter', 'send_enter', 'check_result', 'check_result', 'paste_image', 'send_file',
+  ]);
+  expect(requests.every((request) => request.params.chatType === 'community')).toBe(true);
+  expect(requests.find((request) => request.command === 'set_text')?.params.backgroundOnly).toBe(true);
+});
+
 function tableClient(table: Record<string, SendTableEntry>): UiaClient {
   return {
     request(command, params) {

@@ -96,11 +96,11 @@ export type PressEnterResult =
 
 export interface SendAction {
   /** mentions：F3〈標註〉，有時 LineUia 把這些「@名稱」選成標註（只走背景）。 */
-  fillText(title: string, text: string, signal: AbortSignal, mentions?: readonly TextMention[]): Promise<FillTextResult>;
+  fillText(title: string, text: string, signal: AbortSignal, mentions?: readonly TextMention[], chatType?: string): Promise<FillTextResult>;
   /** gate：fillText 回傳的基準；途中使用者有輸入就不送鍵（uia_user_input）。 */
-  pressEnter(title: string, text: string, signal: AbortSignal, gate?: InputGate): Promise<PressEnterResult>;
+  pressEnter(title: string, text: string, signal: AbortSignal, gate?: InputGate, chatType?: string): Promise<PressEnterResult>;
   /** T6.3：同 pressEnter，但輸入框要是圖片草稿（clipboard.ts 貼上的圖片；LineUia send_enter media:"image"）。 */
-  pressImageEnter(title: string, signal: AbortSignal, gate?: InputGate): Promise<PressEnterResult>;
+  pressImageEnter(title: string, signal: AbortSignal, gate?: InputGate, chatType?: string): Promise<PressEnterResult>;
   /** 開聊天室之前的前景視窗 hwnd（LineUia foreground）；讀不到回 null。 */
   captureForeground(signal: AbortSignal): Promise<number | null>;
   /** 結果確定後把前景還給開聊天室之前的視窗（LineUia restore_foreground）。失敗不影響送出結果。 */
@@ -166,9 +166,10 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
     return { ok: true, window, before: { count, last, tail }, lineVersion: lineVersion ?? null };
   };
   return {
-    async fillText(title, text, signal, mentions) {
+    async fillText(title, text, signal, mentions, chatType) {
       const response = await client.request('set_text', { title, text, timeoutMs: config.fillTimeoutMs, pollMs: config.fillPollMs,
-        idleMs: config.idleMs, idleWaitMs: config.idleWaitMs, ...(mentions && mentions.length > 0 ? { mentions } : {}) }, signal);
+        idleMs: config.idleMs, idleWaitMs: config.idleWaitMs, ...(mentions && mentions.length > 0 ? { mentions } : {}),
+        ...(chatType ? { chatType, backgroundOnly: true } : {}) }, signal);
       const lineVersion = versionOf(response);
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) {
@@ -181,8 +182,8 @@ export function createSendAction(client: UiaClient, config: SendActionConfig): S
       return { ok: true, window, lineVersion: lineVersion ?? null, gate: inputGateOf(response), inputMode };
     },
 
-    pressEnter: (title, text, signal, gate) => enter({ title, text, ...(gate ?? {}) }, signal),
-    pressImageEnter: (title, signal, gate) => enter({ title, media: 'image', ...(gate ?? {}) }, signal),
+    pressEnter: (title, text, signal, gate, chatType) => enter({ title, text, ...(gate ?? {}), ...(chatType ? { chatType } : {}) }, signal),
+    pressImageEnter: (title, signal, gate, chatType) => enter({ title, media: 'image', ...(gate ?? {}), ...(chatType ? { chatType } : {}) }, signal),
     async captureForeground(signal) {
       const response = await client.request('foreground', {}, signal);
       const hwnd = response.ok ? response.hwnd : null;

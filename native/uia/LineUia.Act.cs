@@ -20,7 +20,7 @@ internal static partial class LineUia {
   // idleBaseline：RunLine 只有在 LINE 已在前景時才等閒置；前景模式沒有基準時在這裡補等。有基準時 Value 等於 text 後再比一次，
   // 期間有新輸入就清掉自己的字、回 uia_user_input。回傳 mode、inputTick（沒有基準時 null）、prevForeground。
   static Dictionary<string, object> SetText(Profile profile, Scene scene, LineProcess line, string title, string text, int timeoutMs, int pollMs,
-      uint? idleBaseline, IntPtr foreground, int idleMs, int idleWaitMs, List<Mention> mentions) {
+      uint? idleBaseline, IntPtr foreground, int idleMs, int idleWaitMs, List<Mention> mentions, bool backgroundOnly) {
     InputTarget t = LocateInput(profile, scene, title);
     if (InputValue(t).Length != 0) throw new UiaFailure("uia_state_draft_present");
     IntPtr window = TopWindowHandle(t, line);
@@ -60,6 +60,7 @@ internal static partial class LineUia {
       }
     }
     if (mode == null) {
+      if (backgroundOnly) throw new UiaFailure("uia_background_unavailable");
       mode = "foreground";
       window = IntPtr.Zero;
       if (!idleBaseline.HasValue) idleBaseline = WaitIdle(idleMs, idleWaitMs);
