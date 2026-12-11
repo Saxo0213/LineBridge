@@ -84,7 +84,7 @@ export interface ChatWindowFinder {
    * `onRoute`：告訴呼叫者這次走哪一條路（記 log 用）。
    */
   find(title: string, signal: AbortSignal, expectation?: ChatContentExpectation,
-    options?: { searchFirst?: boolean; onRoute?: (route: ChatWindowRoute, detail?: ChatWindowRouteDetail) => void }): Promise<ChatWindowResult>;
+    options?: { searchFirst?: boolean; backgroundOnly?: boolean; onRoute?: (route: ChatWindowRoute, detail?: ChatWindowRouteDetail) => void }): Promise<ChatWindowResult>;
 }
 
 /**
@@ -257,7 +257,8 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       let found: UiaResponse;
       if (currentFilter && quick) found = quick;
       else if (useSearch) found = searched;
-      else found = await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
+      else found = options?.backgroundOnly ? searched ?? { ok: false, code: 'uia_background_unavailable' }
+        : await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
       const filterOption = currentFilter ? { currentFilter: true } : useSearch ? { search: true } : {};
       options?.onRoute?.(currentFilter ? 'current' : useSearch ? 'search' : 'all',
         searched !== null && !useSearch ? { searchCode: searched.ok ? 'no_candidate' : searched.code } : undefined);
@@ -275,7 +276,8 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       const contentVerified = expectation !== undefined && !(candidates.length === 1 && expectation.others.length === 0);
 
       const opened = await client.request('open_chat', { title, index: chosen.index, ...(chosen.itemName !== undefined ? { itemName: chosen.itemName } : {}),
-        timeoutMs: config.openTimeoutMs, pollMs: config.pollMs, ...filterOption, ...kind }, signal);
+        timeoutMs: config.openTimeoutMs, pollMs: config.pollMs, ...filterOption, ...kind,
+        ...(options?.backgroundOnly ? { backgroundOnly: true } : {}) }, signal);
       const lineVersion = versionOf(opened) ?? versionOf(found) ?? null;
       let result: ChatWindowResult;
       if (!opened.ok) {

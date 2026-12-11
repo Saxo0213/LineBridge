@@ -119,6 +119,17 @@ describe('decideCandidates', () => {
 });
 
 describe('createChatWindowFinder', () => {
+  it('does not switch filters when background-only search fails', async () => {
+    const commands: Array<{ command: string; params: Record<string, unknown> }> = [];
+    const client: UiaClient = { request(command, params) {
+      commands.push({ command, params });
+      return Promise.resolve({ ok: false, code: 'uia_search_no_result' });
+    } };
+    const found = await createChatWindowFinder(client, FINDER_CONFIG).find(WINDOW_NAME, signal, undefined, { backgroundOnly: true });
+    expect(found).toMatchObject({ ok: false, code: 'chat_window_find_failed' });
+    expect(commands.map((request) => request.command)).toEqual(['find_chat']);
+    expect(commands[0]?.params.search).toBe(true);
+  });
   it('opens the single candidate and returns window, title match and chat kind', async () => {
     expect(await find(FINDER_OPEN_TABLE)).toEqual(FINDER_OPEN_EXPECTED);
   });

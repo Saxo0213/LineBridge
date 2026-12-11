@@ -27,7 +27,7 @@ export type StateCheckResult =
   | { ok: false; code: StateCheckErrorCode; cause?: string; lineVersion?: string };
 
 export interface StateChecker {
-  check(title: string, signal: AbortSignal): Promise<StateCheckResult>;
+  check(title: string, signal: AbortSignal, chatType?: string): Promise<StateCheckResult>;
 }
 
 const CHAT_NOT_FOUND_CAUSES: ReadonlySet<string> = new Set(['uia_state_chat_not_found', 'uia_open_title_ambiguous', 'uia_chat_kind_mismatch']);
@@ -46,8 +46,8 @@ function versionOf(response: UiaResponse): string | undefined {
 
 export function createStateChecker(client: UiaClient): StateChecker {
   return {
-    async check(title, signal) {
-      const response = await client.request('check_state', { title }, signal);
+    async check(title, signal, chatType) {
+      const response = await client.request('check_state', { title, ...(chatType ? { chatType } : {}) }, signal);
       const lineVersion = versionOf(response);
       if (!response.ok) {
         return { ok: false, code: stateCheckCode(response.code), cause: uiaCauseOf(response), ...(lineVersion ? { lineVersion } : {}) };

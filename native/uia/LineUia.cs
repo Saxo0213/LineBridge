@@ -103,6 +103,7 @@ internal static partial class LineUia {
     "uia_search_no_result",         // search：時限內沒有出現搜尋結果（第一列不是區標題），或結果一直在變
     "uia_search_incomplete",        // search：聊天區的列數和區標題的數量不同（收合或沒有全部列出；回應帶 expected、listed）
     "uia_search_ambiguous",         // open_chat_by_message：「訊息」區名稱可能是 title 的列不是剛好一列，或那一列名稱不確定（回應帶 matched）
+    "uia_background_unavailable",   // 背景模式無法完成找窗或輸入；不退回會切前景的 Invoke／SetValue
     "uia_call_unsupported",         // call_state／call_action：這個 LINE 版本的白名單沒有 call
     "uia_call_not_ringing",         // call_action answer／decline：沒有來電（或已經在通話中）
     "uia_call_not_active",          // call_action hang_up：沒有通話中視窗
@@ -245,6 +246,10 @@ internal static partial class LineUia {
     public bool ListMemberFirst;     // 人數欄只在名稱後面第一欄或未讀數後面（社群：人數和未讀數同格式，不往後找）
     public bool TitleNoCallButton;   // 標題列沒有通話鈕（社群）：開啟後 chatKind 是 unknown 時當作 group
   }
+
+  // 每個 LineUia 程序只處理一個請求；輸入框定位沿用該請求已核對的聊天室種類。
+  // 社群／分串沒有通話鈕，標題的 UIA kind 會是 unknown。
+  static bool InputTitleNoCallButton;
 
   internal sealed class Profile {
     public string Version;
@@ -961,13 +966,17 @@ internal static partial class LineUia {
       settleMs = OptionalInt(request, "settleMs", 500, 10000, 1500);
     }
     string chatType = null;
+    if (command == "check_state" || command == "set_text" || command == "send_enter" || command == "check_result"
+        || command == "paste_image" || command == "send_file") chatType = OptionalText(request, "chatType");
     // 0.1.21：currentFilter=true 時不切「全部」篩選（切篩選要 SetFocus，會把 LINE 拉到前景）。呼叫者只在 DB 沒有同名聊天室時才這樣用。
     bool currentFilter = false;
     bool search = false;
+    bool backgroundOnly = false;
     if (command == "find_chat" || command == "open_chat") {
       title = RequireString(request, "title", MaxNameChars);
       pollMs = OptionalInt(request, "pollMs", 50, 2000, 250);
       chatType = OptionalText(request, "chatType");
+      if (request.ContainsKey("backgroundOnly")) backgroundOnly = RequireBool(request, "backgroundOnly");
       if (request.ContainsKey("currentFilter")) {
         if (!(request["currentFilter"] is bool)) throw new UiaFailure("uia_argument_invalid").With("argument", "currentFilter");
         currentFilter = (bool)request["currentFilter"];
@@ -1033,6 +1042,7 @@ internal static partial class LineUia {
     try {
       Profile profile = RequireProfile(whitelist, line.Version);
       ChatTypeKind chatKind = ChatTypeOf(chatType, profile);  // 白名單沒有這個 chatType 時，在讀 LINE 畫面之前回參數錯誤
+      InputTitleNoCallButton = chatKind != null && chatKind.TitleNoCallButton;
       // 等閒置在讀畫面之前：等待期間畫面可能變了。前景視窗在動手前記下，送完由 TS 呼叫 restore_foreground 還回去。
       // 背景輸入（2026-12-09）：set_text 走背景訊息，不碰前景；只有 LINE 正在前景（使用者可能正在 LINE 打字）時才等閒置。
       // paste_image 用 SendInput Ctrl+V，一定要等閒置。
@@ -1066,13 +1076,14 @@ internal static partial class LineUia {
       }
       if (command == "open_chat") {
         return OpenChat(profile, currentFilter || search ? scene : EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, chatKind,
-          timeoutMs, pollMs, search);
+          timeoutMs, pollMs, search, backgroundOnly);
       }
       if (command == "open_chat_by_message") return OpenChatByMessage(profile, scene, line, title, query, chatKind, timeoutMs, pollMs);
       if (command == "delete_message") return DeleteMessage(profile, line, title, deleteNames, deleteOwn, deleteQuery, pollMs);
       if (command == "read_messages") return ReadMessages(profile, scene, title, count, line.Version, ChatTypeOf(chatType, profile));
       if (command == "check_state") return CheckState(profile, scene, title, line.Version);
-      if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs, mentions);
+      if (command == "set_text") return SetText(profile, scene, line, title, text, timeoutMs, pollMs, idleBaseline, foreground, idleMs, idleWaitMs, mentions,
+        request.ContainsKey("backgroundOnly") && RequireBool(request, "backgroundOnly"));
       if (command == "send_enter") return SendEnter(profile, scene, line, title, media == "image" ? profile.ImageDraftValue : text, inputTick);
       if (command == "check_result" && media != null) {
         return CheckMediaResult(profile, line, title, media, beforeCount, beforeTail, Math.Max(timeoutMs, alertWatchMs + 2 * pollMs), pollMs, settleMs, alertWatchMs);
@@ -1467,7 +1478,7 @@ internal static partial class LineUia {
   // group_suffix 要 chatKind 是 group）；在主視窗時要在「聊天」分頁；它所在的視窗裡標題列剛好一個、輸入框（白名單 inputBox）
   // 剛好一個而且有 ValuePattern。一個視窗只有一個 ChatMessagePanel，所以輸入框屬於這個聊天室。
   static InputTarget LocateInput(Profile profile, Scene scene, string title) {
-    return LocateInput(profile, scene, title, false);
+    return LocateInput(profile, scene, title, InputTitleNoCallButton);
   }
 
   // community：F3〈刪除訊息〉社群標題列是「名稱, N人」而且沒有通話鈕（chatKind 讀成 unknown），unknown 當作 group；

@@ -261,7 +261,7 @@ internal static partial class LineUia {
   }
 
   static Dictionary<string, object> OpenChat(Profile profile, Scene scene, LineProcess line, int index, string title, string itemName,
-      ChatTypeKind kind, int timeoutMs, int pollMs, bool search) {
+      ChatTypeKind kind, int timeoutMs, int pollMs, bool search, bool backgroundOnly) {
     if (search) return OpenChatBySearch(profile, scene, line, index, title, itemName, kind, timeoutMs, pollMs);
     // 清單是虛擬化的（uia-capabilities §4、§12.6）：用這次重新列舉的結果核對，不沿用 find_chat 時的元素。
     List<Node> items = ChatListItems(profile, scene);
@@ -292,6 +292,7 @@ internal static partial class LineUia {
       // 0.1.40 測試電腦實測；目標在這個篩選的清單裡，搜尋一定也找得到）。搜尋不到剛好一列才退回 Invoke。
       Dictionary<string, object> searched = TryOpenBySearch(profile, scene, line, title, LiveName(item), timeoutMs, pollMs, kind);
       if (searched != null) return searched;
+      if (backgroundOnly) throw new UiaFailure("uia_background_unavailable");
       openMode = "invoke";
       // Invoke 會把 LINE 拉到前景：使用者在別的程式打字也會被打斷，所以先等閒置。
       WaitIdle(GuardIdleMs, GuardIdleWaitMs);

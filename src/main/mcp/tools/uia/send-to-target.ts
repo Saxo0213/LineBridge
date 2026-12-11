@@ -119,12 +119,12 @@ type Gate = InputGate | null;
 /** 各元件的介面（和 uia、system 的實作同形；mcp 不 import 它們）。 */
 export interface SendTextPorts {
   /** mentions：F3〈標註〉，有標註時才傳。 */
-  fillText(title: string, text: string, signal: AbortSignal, mentions?: MentionPlan['mentions']): Promise<{ ok: true; gate?: Gate } | Failure>;
+  fillText(title: string, text: string, signal: AbortSignal, mentions?: MentionPlan['mentions'], chatType?: string): Promise<{ ok: true; gate?: Gate } | Failure>;
   /** text：送鍵前輸入框應有的 Value（標註是 U+FFFC）。 */
-  pressEnter(title: string, text: string, signal: AbortSignal, gate?: InputGate):
+  pressEnter(title: string, text: string, signal: AbortSignal, gate?: InputGate, chatType?: string):
     Promise<{ ok: true; before: { count: number; last: string | null } } | (Failure & { mayHaveSent: boolean })>;
   /** text：訊息清單上預期的文字；inputText：送鍵前輸入框的 Value（沒有標註時不傳）。 */
-  checkResult(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal, inputText?: string):
+  checkResult(title: string, text: string, before: { count: number; last: string | null }, signal: AbortSignal, inputText?: string, chatType?: string):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
 }
 
@@ -134,10 +134,10 @@ type Before = { count: number; last: string | null; tail: string[] };
 export interface SendMediaPorts {
   /** 送出那一項之前的檔案檢查（不碰 LINE）：圖片或一般檔案，以及要交給 LineUia 的完整路徑。 */
   inspectFile(path: string): { ok: true; media: 'image' | 'file'; path: string } | Failure;
-  pasteImage(title: string, path: string, signal: AbortSignal): Promise<{ ok: true; gate?: Gate } | Failure>;
-  pressImageEnter(title: string, signal: AbortSignal, gate?: InputGate): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
-  sendFile(title: string, path: string, signal: AbortSignal): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
-  checkMedia(title: string, media: 'image' | 'file', before: Before, signal: AbortSignal):
+  pasteImage(title: string, path: string, signal: AbortSignal, chatType?: string): Promise<{ ok: true; gate?: Gate } | Failure>;
+  pressImageEnter(title: string, signal: AbortSignal, gate?: InputGate, chatType?: string): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
+  sendFile(title: string, path: string, signal: AbortSignal, chatType?: string): Promise<{ ok: true; before: Before } | (Failure & { mayHaveSent: boolean })>;
+  checkMedia(title: string, media: 'image' | 'file', before: Before, signal: AbortSignal, chatType?: string):
     Promise<{ ok: true; result: 'sent' | 'failed' | 'unknown' } | Failure>;
 }
 
@@ -170,14 +170,16 @@ function failureOf(state: 'failed' | 'unknown', result: Failure): ItemResult {
  * 發送工具（F3〈元件拆分〉：文字輸入 ＋ 送出動作 ＋ 結果檢查）。假設聊天室已經由找聊天室窗開啟、狀態檢查已通過。
  * 送鍵前就失敗是 failed（沒有送出）；送鍵時 Enter 可能已送出（mayHaveSent）或結果檢查失敗是 unknown。
  */
-export async function sendText(ports: SendTextPorts, title: string, text: string, signal: AbortSignal, plan?: MentionPlan): Promise<ItemResult> {
+export async function sendText(ports: SendTextPorts, title: string, text: string, signal: AbortSignal, plan?: MentionPlan,
+  chatType?: string): Promise<ItemResult> {
   const mentioned = plan !== undefined && plan.mentions.length > 0;
-  const filled = mentioned ? await ports.fillText(title, plan.text, signal, plan.mentions) : await ports.fillText(title, text, signal);
+  const filled = mentioned ? await ports.fillText(title, plan.text, signal, plan.mentions, chatType)
+    : await ports.fillText(title, text, signal, undefined, chatType);
   if (!filled.ok) return failureOf('failed', filled);
-  const entered = await ports.pressEnter(title, mentioned ? plan.inputText : text, signal, filled.gate ?? undefined);
+  const entered = await ports.pressEnter(title, mentioned ? plan.inputText : text, signal, filled.gate ?? undefined, chatType);
   if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
-  const checked = mentioned ? await ports.checkResult(title, plan.messageText, entered.before, signal, plan.inputText)
-    : await ports.checkResult(title, text, entered.before, signal);
+  const checked = mentioned ? await ports.checkResult(title, plan.messageText, entered.before, signal, plan.inputText, chatType)
+    : await ports.checkResult(title, text, entered.before, signal, undefined, chatType);
   if (!checked.ok) return failureOf('unknown', checked);
   if (checked.result === 'sent') return { state: 'sent' };
   return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
@@ -188,20 +190,21 @@ export async function sendText(ports: SendTextPorts, title: string, text: string
  * - 圖片：貼上（剪貼簿）→ 送出 Enter → 結果檢查。貼上失敗是 failed（貼上不會送出）。
  * - 檔案：選檔視窗按「開啟」（LINE 立刻送出）→ 結果檢查。按下前就失敗是 failed，可能已送出（mayHaveSent）是 unknown。
  */
-export async function sendMedia(ports: SendMediaPorts, title: string, media: 'image' | 'file', path: string, signal: AbortSignal): Promise<ItemResult> {
+export async function sendMedia(ports: SendMediaPorts, title: string, media: 'image' | 'file', path: string, signal: AbortSignal,
+  chatType?: string): Promise<ItemResult> {
   let before: Before;
   if (media === 'image') {
-    const pasted = await ports.pasteImage(title, path, signal);
+    const pasted = await ports.pasteImage(title, path, signal, chatType);
     if (!pasted.ok) return failureOf('failed', pasted);
-    const entered = await ports.pressImageEnter(title, signal, pasted.gate ?? undefined);
+    const entered = await ports.pressImageEnter(title, signal, pasted.gate ?? undefined, chatType);
     if (!entered.ok) return failureOf(entered.mayHaveSent ? 'unknown' : 'failed', entered);
     before = entered.before;
   } else {
-    const opened = await ports.sendFile(title, path, signal);
+    const opened = await ports.sendFile(title, path, signal, chatType);
     if (!opened.ok) return failureOf(opened.mayHaveSent ? 'unknown' : 'failed', opened);
     before = opened.before;
   }
-  const checked = await ports.checkMedia(title, media, before, signal);
+  const checked = await ports.checkMedia(title, media, before, signal, chatType);
   if (!checked.ok) return failureOf('unknown', checked);
   if (checked.result === 'sent') return { state: 'sent' };
   return { state: checked.result, code: checked.result === 'failed' ? 'send_result_failed' : 'send_result_unknown' };
@@ -219,7 +222,7 @@ export interface SendToTargetDeps<Expectation = unknown> extends SendTextPorts, 
   /** 名稱 + 聊天室 → 找聊天室窗的預期內容；聊天室不在同名的 DB 聊天室裡（或 DB 無法使用）時回 null（同 find_chat_window）。 */
   expectations: (title: string, target: { chatType: string; chatId: string }) => Expectation | null;
   findWindow(title: string, signal: AbortSignal, expectation: Expectation): Promise<{ ok: true } & Record<string, unknown> | Failure>;
-  checkState(title: string, signal: AbortSignal): Promise<{ ok: true } & Record<string, unknown> | Failure>;
+  checkState(title: string, signal: AbortSignal, chatType?: string): Promise<{ ok: true } & Record<string, unknown> | Failure>;
   /**
    * 每一項送出前再確認權限（等待核准或佇列期間，使用者可能打開全域停送或改了權限）；可以送回 null，否則回權限的代碼。
    * approved＝這一批在 dispatcher 經過核准；沒有核准過的批次遇到 confirm 不送。
@@ -420,10 +423,10 @@ async function sendOne<Expectation>(deps: SendToTargetDeps<Expectation>, title: 
     if (!opened.ok) return failureOf('failed', opened);
     // 找聊天室窗用訊息內容確認過＝有同名聊天室（LINE 清單上有多個候選，或 DB 有其他同名聊天室）。
     const sameName = opened.contentVerified === true;
-    const state = await deps.checkState(title, signal);
+    const state = await deps.checkState(title, signal, target.chatType);
     if (!state.ok) return { ...failureOf('failed', state), sameName };
-    const result = item.type === 'text' ? await sendText(deps, title, item.text, signal, textPlan(deps, target, item.text))
-      : file ? await sendMedia(deps, title, file.media, file.path, signal) : { state: 'failed' as const, code: 'send_file_invalid' };
+    const result = item.type === 'text' ? await sendText(deps, title, item.text, signal, textPlan(deps, target, item.text), target.chatType)
+      : file ? await sendMedia(deps, title, file.media, file.path, signal, target.chatType) : { state: 'failed' as const, code: 'send_file_invalid' };
     return { ...result, sameName };
   } finally {
     if (prevForeground !== null) await safely(() => deps.restoreForeground(prevForeground, signal), undefined);

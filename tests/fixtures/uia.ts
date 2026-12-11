@@ -51,6 +51,7 @@ export const UIA_ERROR_CODES = [
   'uia_search_no_result',
   'uia_search_incomplete',
   'uia_search_ambiguous',
+  'uia_background_unavailable',
   'uia_call_unsupported',
   'uia_call_not_ringing',
   'uia_call_not_active',

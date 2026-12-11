@@ -37,7 +37,7 @@ export type PasteImageResult =
   | { ok: false; code: ClipboardErrorCode; cause?: string; cleared?: boolean; lineVersion?: string };
 
 export interface ImagePaster {
-  pasteImage(title: string, path: string, signal: AbortSignal): Promise<PasteImageResult>;
+  pasteImage(title: string, path: string, signal: AbortSignal, chatType?: string): Promise<PasteImageResult>;
 }
 
 /** 純函式：paste_image 的失敗代碼 → 這個元件的代碼。 */
@@ -59,9 +59,9 @@ function versionOf(response: UiaResponse): string | undefined {
 
 export function createImagePaster(client: UiaClient, config: ImagePasteConfig): ImagePaster {
   return {
-    async pasteImage(title, path, signal) {
+    async pasteImage(title, path, signal, chatType) {
       const response = await client.request('paste_image', { title, path, timeoutMs: config.timeoutMs, pollMs: config.pollMs,
-        idleMs: config.idleMs, idleWaitMs: config.idleWaitMs }, signal);
+        idleMs: config.idleMs, idleWaitMs: config.idleWaitMs, ...(chatType ? { chatType } : {}) }, signal);
       const lineVersion = versionOf(response);
       const version = lineVersion ? { lineVersion } : {};
       if (!response.ok) {
