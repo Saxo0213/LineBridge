@@ -1,0 +1,18 @@
+# dependencies
+node_modules/
+
+# build output
+out/
+dist/
+release/
+
+# native build output (built by native/build.ps1)
+resources/bin/
+resources/js-external-reader/
+
+# logs and local data
+*.log
+logs/
+
+# test / coverage
+coverage/
