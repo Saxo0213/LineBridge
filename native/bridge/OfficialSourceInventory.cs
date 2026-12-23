@@ -300,34 +300,45 @@ internal static class OfficialSourceInventory {
   // 〔補強〕LineBridge：LINE 執行檔的位置不寫死。LINE 26.7 從 bin\<版本>\LINE.exe 啟動，bin\current 留著舊版
   // （開發電腦實測：current 是 26.6.0.4004、執行中的是 26.7.0.4043），只看 bin\current 會回 process_missing。
   // 候選是 bin\current\LINE.exe 和 bin\<版本號>\LINE.exe；用正在執行的 LINE 程序決定是哪一個。
-  // 剛好一個候選有執行中的程序就用它；不只一個回 process_ambiguous；都沒有時用 bin\current（之後照常回 process_missing）。
+  // 剛好一個候選有執行中的程序就用它；不只一個回 process_ambiguous。比對只看程序的執行檔路徑，不開候選檔案：
+  // 讀不到的舊版本資料夾不影響選擇；選中的執行檔讀不到時，由呼叫端照常回錯誤，不改選別的。
+  // 沒有 LINE 在執行時：bin\current 存在就用它，否則用版本號最高的資料夾（之後照常回 process_missing）。
   internal static string SelectExecutable(string fullRoot, IOfficialSourceInventoryEnvironment environment) {
     string binDirectory = Path.Combine(fullRoot, "bin");
     string current = Path.Combine(binDirectory, "current", "LINE.exe");
     IOfficialExecutableLocator locator = environment as IOfficialExecutableLocator;
     if (locator == null) return current;
     List<string> candidates = new List<string> { current };
+    string highest = null;
+    Version highestVersion = null;
     foreach (string directory in locator.EnumerateVersionDirectories(binDirectory)) {
       string name = Path.GetFileName(directory);
-      if (!OfficialBuildTrust.IsValidVersion(name)) continue;
-      candidates.Add(Path.Combine(binDirectory, name, "LINE.exe"));
+      Version parsed;
+      if (!OfficialBuildTrust.IsValidVersion(name) || !Version.TryParse(name, out parsed)) continue;
+      string executable = Path.Combine(binDirectory, name, "LINE.exe");
+      candidates.Add(executable);
       if (candidates.Count > MaxExecutableCandidates) throw new InvalidDataException("candidate_limit");
+      if (highestVersion == null || parsed > highestVersion) { highestVersion = parsed; highest = executable; }
     }
     int[] processIds = environment.GetCandidateProcessIds();
-    if (processIds == null || processIds.Length == 0) return current;
-    if (processIds.Length > MaxLineProcesses) throw new InvalidDataException("process_limit");
+    if (processIds != null && processIds.Length > MaxLineProcesses) throw new InvalidDataException("process_limit");
     string running = null;
-    foreach (string candidate in candidates) {
-      if (environment.InspectFile(candidate, true) == null) continue;
-      bool matched = false;
-      foreach (int processId in processIds) {
-        if (processId > 0 && environment.GetMatchingLineProcessCreationTime(processId, candidate) > 0) { matched = true; break; }
+    if (processIds != null) {
+      foreach (string candidate in candidates) {
+        bool matched = false;
+        foreach (int processId in processIds) {
+          if (processId > 0 && environment.GetMatchingLineProcessCreationTime(processId, candidate) > 0) { matched = true; break; }
+        }
+        if (!matched) continue;
+        if (running != null) throw new InvalidDataException("process_ambiguous");
+        running = candidate;
       }
-      if (!matched) continue;
-      if (running != null) throw new InvalidDataException("process_ambiguous");
-      running = candidate;
     }
-    return running ?? current;
+    if (running != null) return running;
+    if (highest == null) return current;
+    OfficialSourceFileIdentity currentFile;
+    try { currentFile = environment.InspectFile(current, true); } catch (IOException) { currentFile = null; }
+    return currentFile != null ? current : highest;
   }
 
   // Stat-only inspection of one candidate database and its sidecars. Strict mode (the database that will be
@@ -534,7 +545,9 @@ internal sealed class WindowsOfficialSourceInventoryEnvironment : IOfficialSourc
       OpenExisting, OpenReparsePoint, IntPtr.Zero);
     if (handle == new IntPtr(-1)) {
       int error = Marshal.GetLastWin32Error();
-      if (allowMissing && error == 2) return null;
+      // 〔補強〕LineBridge：錯誤 3（資料夾不存在，例如全新安裝的 LINE 沒有 bin\current）也算不存在，
+      // 原文只認錯誤 2，資料夾不存在時回 source_io_error。
+      if (allowMissing && (error == 2 || error == 3)) return null;
       throw new IOException("source_io_error");
     }
     try {
