@@ -81,6 +81,19 @@ export const FINDER_SEARCH_FIRST_CASES: { searchFirst: boolean; expected: unknow
   { searchFirst: true, expected: FINDER_OPEN_EXPECTED, routes: ['search'] },
   { searchFirst: false, expected: { ok: false, code: 'chat_window_open_failed', cause: 'uia_test_wrong_mode' }, routes: ['current'] },
 ];
+/**
+ * 背景限定（send_to_target、find_chat_window）：LINE 的搜尋只列目前篩選內的聊天室。搜尋沒有結果時切「全部」篩選重找；
+ * 其他搜尋錯誤照原樣回失敗，不切篩選。
+ */
+const filterHidden = (searchCode: string): WindowTable => ({
+  find_chat: (p) => (p.search === true ? { ok: false, code: searchCode } : found([RAW_CANDIDATE])),
+  open_chat: (p) => (p.search !== true && p.backgroundOnly !== true ? OPENED : { ok: false, code: 'uia_test_wrong_mode' }),
+});
+export const FINDER_BACKGROUND_SEARCH_CASES: { name: string; table: WindowTable; expected: unknown }[] = [
+  { name: 'search has no result', table: filterHidden('uia_search_no_result'), expected: FINDER_OPEN_EXPECTED },
+  { name: 'search finds no chat', table: filterHidden('uia_chat_not_found'), expected: FINDER_OPEN_EXPECTED },
+  { name: 'search fails', table: filterHidden('uia_search_busy'), expected: { ok: false, code: 'chat_window_find_failed', cause: 'uia_search_busy' } },
+];
 /** FINDER_SEARCH_CASES 各案例走的路（onRoute）；搜尋試過但沒用上時附搜尋的結果代碼。 */
 export const FINDER_SEARCH_ROUTES: Record<string, unknown[]> = {
   'search finds it': [['search', undefined]],
@@ -242,6 +255,15 @@ export const CONTENT_SINGLE_MISMATCH_CASE: ContentFinderCase = {
   table: { find_chat: { ok: true, version: MEASURED_VERSION, candidates: [contentItem(1, 'fake bye')] }, open_chat_by_message: MESSAGE_NOT_FOUND },
   expectation: WINDOW_EXPECTATION,
   expected: { ok: false, code: 'chat_window_content_mismatch', lineVersion: MEASURED_VERSION },
+};
+/** LINE 停在「好友」篩選：搜尋只列出同名的另一個聊天室，認不出目標 → 切「全部」篩選重找，完整的候選裡找到目標。 */
+export const CONTENT_FILTER_HIDDEN_CASE: ContentFinderCase = {
+  get table(): WindowTable {
+    return { ...CONTENT_OPEN_CASE.table, open_chat_by_message: MESSAGE_NOT_FOUND,
+      find_chat: (p) => (p.search === true ? { ok: true, version: MEASURED_VERSION, candidates: [contentItem(2, 'fake bye')] } : TWINS) };
+  },
+  expectation: WINDOW_EXPECTATION,
+  expected: CONTENT_OPEN_CASE.expected,
 };
 /** F3〈介面語言〉：LineUia 回報目前的介面語言不支援內容比對 → 不比對、不改用訊息搜尋開啟（open_chat_by_message 會開到錯的聊天室）。 */
 export const CONTENT_LANGUAGE_UNSUPPORTED_CASE: ContentFinderCase = {

@@ -83,10 +83,14 @@ export interface ChatWindowFinder {
   /**
    * `expectation` 有傳時，同名聊天室照 F3〈同名聊天室〉用訊息內容確認。
    * `searchFirst`：不讀目前篩選的清單，直接用聊天清單搜尋框找（delete_message 用；F3〈刪除訊息〉）。
+   * `backgroundOnly`：不切「全部」篩選（會切前景）；例外是搜尋找不到目標時（見 allFilter）。
+   * `allFilter`：跳過目前篩選與搜尋，直接切「全部」篩選找（內部用）。LINE 的搜尋只列目前篩選內的聊天室，
+   *   而篩選不能在背景切換、UIA 也讀不出目前的篩選（測試電腦實測）：搜尋沒有結果，或搜尋的候選裡認不出目標時，用這條路重找一次。
    * `onRoute`：告訴呼叫者這次走哪一條路（記 log 用）。
    */
   find(title: string, signal: AbortSignal, expectation?: ChatContentExpectation,
-    options?: { searchFirst?: boolean; backgroundOnly?: boolean; onRoute?: (route: ChatWindowRoute, detail?: ChatWindowRouteDetail) => void }): Promise<ChatWindowResult>;
+    options?: { searchFirst?: boolean; backgroundOnly?: boolean; allFilter?: boolean;
+      onRoute?: (route: ChatWindowRoute, detail?: ChatWindowRouteDetail) => void }): Promise<ChatWindowResult>;
 }
 
 /**
@@ -194,6 +198,11 @@ function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse
 }
 
 const MESSAGE_FALLBACK_CODES: ReadonlySet<ChatWindowErrorCode> = new Set(['chat_window_content_unverifiable', 'chat_window_content_mismatch']);
+/** 搜尋沒有結果的 LineUia 代碼（目標可能被目前的篩選藏起來）。 */
+const SEARCH_MISS_CODES: ReadonlySet<string> = new Set(['uia_chat_not_found', 'uia_search_no_result']);
+/** 搜尋的候選裡認不出目標時，切「全部」篩選重找的代碼。 */
+const SEARCH_RETRY_CODES: ReadonlySet<ChatWindowErrorCode> = new Set(['chat_window_not_found', 'chat_window_content_unverifiable',
+  'chat_window_content_mismatch']);
 
 /** open_chat_by_message 在點開任何列之前就失敗的代碼：退回原本的錯誤。 */
 const MESSAGE_NOT_CLICKED: ReadonlySet<string> = new Set(['uia_search_unsupported', 'uia_search_box_not_found', 'uia_search_busy',
@@ -263,18 +272,21 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
       // 先用目前的篩選找（currentFilter）；清單剛好一個候選才用，open_chat 也沿用目前篩選，那一列在可見範圍內就背景點擊開啟。
       // 找不到或不只一個候選（篩選藏了目標、清單有同名），改走原本切「全部」的流程。DB 有同名時一律走原本流程（同名要完整候選）。
       // searchFirst 時跳過這一步，直接用搜尋框（搜尋結果的名稱完整，不受清單捲動與預覽影響）。
-      const quick = currentFilterEligible(expectation) && options?.searchFirst !== true
+      const allFilter = options?.allFilter === true;
+      const quick = !allFilter && currentFilterEligible(expectation) && options?.searchFirst !== true
         ? await client.request('find_chat', { title, pollMs: config.pollMs, currentFilter: true, ...kind }, signal) : null;
       const quickCandidates = quick?.ok ? parseCandidates(quick.candidates) : null;
       const currentFilter = quick !== null && quickCandidates !== null && quickCandidates.length === 1;
-      // 0.1.40：目前篩選不能決定時，用聊天清單搜尋框找（背景打字，不切前景；同名聊天室全部列出）。搜尋失敗或沒有結果才切「全部」篩選。
-      const searched = currentFilter ? null : await client.request('find_chat', { title, pollMs: config.pollMs, search: true, ...kind }, signal);
+      // 0.1.40：目前篩選不能決定時，用聊天清單搜尋框找（背景打字，不切前景）。搜尋失敗或沒有結果才切「全部」篩選。
+      // 搜尋只列目前篩選內的聊天室：背景限定時，搜尋沒有結果（目標可能被篩選藏起來）也切「全部」；其他搜尋錯誤照原樣回。
+      const searched = currentFilter || allFilter ? null : await client.request('find_chat', { title, pollMs: config.pollMs, search: true, ...kind }, signal);
       const searchedCandidates = searched?.ok ? parseCandidates(searched.candidates) : null;
       const useSearch = searched !== null && searchedCandidates !== null && searchedCandidates.length > 0;
+      const searchMissed = searched !== null && !useSearch && (searched.ok || SEARCH_MISS_CODES.has(searched.code));
       let found: UiaResponse;
       if (currentFilter && quick) found = quick;
       else if (useSearch) found = searched;
-      else found = options?.backgroundOnly ? searched ?? { ok: false, code: 'uia_background_unavailable' }
+      else found = options?.backgroundOnly && !allFilter && !searchMissed ? searched ?? { ok: false, code: 'uia_background_unavailable' }
         : await client.request('find_chat', { title, pollMs: config.pollMs, ...kind }, signal);
       const filterOption = currentFilter ? { currentFilter: true } : useSearch ? { search: true } : {};
       options?.onRoute?.(currentFilter ? 'current' : useSearch ? 'search' : 'all',
@@ -287,14 +299,21 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
         // 0.1.44：同名聊天室用預覽分不出來時，改用目標獨有的一句訊息搜尋開啟（F3〈同名聊天室〉）。沒點開任何列就回原本的錯誤。
         const byMessage = expectation && !chosen.result.ok && MESSAGE_FALLBACK_CODES.has(chosen.result.code)
           ? await openByMessage(client, config, title, expectation, kind, signal) : null;
-        if (byMessage) options?.onRoute?.('message');
-        return byMessage ?? chosen.result;
+        if (byMessage) {
+          options?.onRoute?.('message');
+          return byMessage;
+        }
+        // 搜尋的候選裡認不出目標（篩選可能藏了目標或同名聊天室）：切「全部」篩選重找一次。
+        if (useSearch && !chosen.result.ok && SEARCH_RETRY_CODES.has(chosen.result.code)) {
+          return createChatWindowFinder(client, config).find(title, signal, expectation, { ...options, allFilter: true });
+        }
+        return chosen.result;
       }
       const contentVerified = expectation !== undefined && !(candidates.length === 1 && expectation.others.length === 0);
 
       const opened = await client.request('open_chat', { title, index: chosen.index, ...(chosen.itemName !== undefined ? { itemName: chosen.itemName } : {}),
         timeoutMs: config.openTimeoutMs, pollMs: config.pollMs, ...filterOption, ...kind,
-        ...(options?.backgroundOnly ? { backgroundOnly: true } : {}) }, signal);
+        ...(options?.backgroundOnly && (currentFilter || useSearch) ? { backgroundOnly: true } : {}) }, signal);
       // 已載入但位於可視範圍外的列，背景點擊可能不可用；搜尋退路的舊預覽也可能已更新。
       // open_chat 在此代碼下尚未 Invoke，重新搜尋完整候選並核對後再開，仍維持背景操作。
       if (!opened.ok && opened.code === 'uia_background_unavailable' && currentFilter && options?.backgroundOnly) {

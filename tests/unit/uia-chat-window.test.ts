@@ -15,6 +15,8 @@ import {
 } from '../../src/main/uia/index.ts';
 import { LINE_UIA_EXE, REAL_WHITELIST } from '../fixtures/uia.ts';
 import {
+  CONTENT_FILTER_HIDDEN_CASE,
+  FINDER_BACKGROUND_SEARCH_CASES,
   ABORTED_EXPECTED,
   ABORTED_PARAMS,
   CHECK_VERSION_COMMAND,
@@ -122,16 +124,9 @@ describe('decideCandidates', () => {
 });
 
 describe('createChatWindowFinder', () => {
-  it('does not switch filters when background-only search fails', async () => {
-    const commands: Array<{ command: string; params: Record<string, unknown> }> = [];
-    const client: UiaClient = { request(command, params) {
-      commands.push({ command, params });
-      return Promise.resolve({ ok: false, code: 'uia_search_no_result' });
-    } };
-    const found = await createChatWindowFinder(client, FINDER_CONFIG).find(WINDOW_NAME, signal, undefined, { backgroundOnly: true });
-    expect(found).toMatchObject({ ok: false, code: 'chat_window_find_failed' });
-    expect(commands.map((request) => request.command)).toEqual(['find_chat']);
-    expect(commands[0]?.params.search).toBe(true);
+  it.each(FINDER_BACKGROUND_SEARCH_CASES)('background-only: $name', async ({ table, expected }) => {
+    expect(await createChatWindowFinder(tableClient(table), FINDER_CONFIG).find(WINDOW_NAME, signal, undefined, { backgroundOnly: true }))
+      .toEqual(expected);
   });
 
   it('re-searches an offscreen current-list candidate without invoking it', async () => {
@@ -231,6 +226,10 @@ describe('createChatWindowFinder with message content (F3 同名聊天室)', () 
 
   it('checks content even for a single listed candidate when the DB has other same-name chats', async () => {
     expect(await findWithContent(CONTENT_SINGLE_MISMATCH_CASE)).toEqual(CONTENT_SINGLE_MISMATCH_CASE.expected);
+  });
+
+  it('finds the target again with the "All" filter when the search list does not have it', async () => {
+    expect(await findWithContent(CONTENT_FILTER_HIDDEN_CASE)).toEqual(CONTENT_FILTER_HIDDEN_CASE.expected);
   });
 
   it('refuses same-name chats when the LINE interface language does not support content matching', async () => {
