@@ -578,15 +578,61 @@ internal sealed partial class Sqlite3Mc : IDisposable {
     RunStatement("INSERT INTO _contact(_mid,_displayName) VALUES('fixture-own-mid','Fixture Owner')");
   }
 #endif
+  // 〔補強〕LineBridge：可匯入的訊息 = _id 是文字、_createdTime 是整數的列。原文要求整張 _message 每一列都符合，
+  // 只要有一列 _id 或 _createdTime 是空的或型別不同（舊資料、系統列），整個匯入就回 SOURCE_SCHEMA_UNSUPPORTED。
+  // 現在邊界、分頁、高水位都只算這些列，其他列略過（eligibleCount 也不算它們，前後一致）。
+  internal const string EligibleMessageFilter = "typeof(_id)='text' AND typeof(_createdTime)='integer'";
+
+  // 〔補強〕LineBridge：_message 的欄位不寫死成「剛好 36 欄」。原文用 SELECT * 再要求欄位集合完全相同，
+  // LINE 改版多一欄或少一欄就回 SOURCE_SCHEMA_UNSUPPORTED。現在讀 PRAGMA table_info(_message)，
+  // 只選 NativeMessageColumnNames 裡的欄位：表裡有的照讀，沒有的回 NULL（NULL AS 欄名）；表裡多出的欄位不讀。
+  // _id、_createdTime 一定要有，沒有才是真的不支援。每個連線算一次。
+  string messageProjection;
+
+  internal string MessageProjection() {
+    if (messageProjection != null) return messageProjection;
+    HashSet<string> present = new HashSet<string>(StringComparer.Ordinal);
+    allowCatalogPragma = true; catalogPragmaTable = "_message";
+    SetReadAuthorizer(new Dictionary<string, string[]>(StringComparer.Ordinal));
+    IntPtr pragma = IntPtr.Zero;
+    try {
+      pragma = PrepareStatement("PRAGMA table_info(\"_message\")");
+      int state;
+      while ((state = step(pragma)) == Row) {
+        int bytes = 0;
+        string name = Column(pragma, 1, ref bytes, 1024) as string;
+        if (String.IsNullOrEmpty(name) || name.Length > 128 || present.Count >= 256) throw new InvalidOperationException("SOURCE_SCHEMA_UNSUPPORTED");
+        present.Add(name);
+      }
+      if (state != Done) throw Failure("DATABASE_READ_FAILED", state);
+    } finally {
+      if (pragma != IntPtr.Zero) finalize(pragma);
+      allowCatalogPragma = false; catalogPragmaTable = null; ClearAuthorizer();
+    }
+    messageProjection = BuildMessageProjection(present);
+    return messageProjection;
+  }
+
+  // 純函式：表裡實際有的欄位 → SELECT 的欄位清單（順序與 NativeMessageColumnNames 相同）。
+  internal static string BuildMessageProjection(ICollection<string> present) {
+    if (!present.Contains("_id") || !present.Contains("_createdTime")) throw new InvalidOperationException("SOURCE_SCHEMA_UNSUPPORTED");
+    StringBuilder sql = new StringBuilder();
+    foreach (string column in NativeMessageColumnNames) {
+      if (sql.Length > 0) sql.Append(", ");
+      sql.Append(present.Contains(column) ? "\"" + column + "\"" : "NULL").Append(" AS \"").Append(column).Append('"');
+    }
+    return sql.ToString();
+  }
+
   internal object[] ReadMessageSnapshotBounds() {
     SetReadAuthorizer(new Dictionary<string, string[]> { { "_message", new string[] { "_id", "_createdTime" } } });
     try {
-      List<object[]> rows = Query("SELECT COUNT(*), COUNT(_id), COUNT(_createdTime), COUNT(DISTINCT _id), COALESCE(SUM(CASE WHEN typeof(_id)='text' THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN typeof(_createdTime)='integer' THEN 1 ELSE 0 END),0) FROM _message");
-      if (rows.Count != 1 || rows[0].Length != 6 || !(rows[0][0] is long) || !(rows[0][1] is long) || !(rows[0][2] is long) || !(rows[0][3] is long) || !(rows[0][4] is long) || !(rows[0][5] is long)) throw new InvalidOperationException("SOURCE_BOUNDS_INVALID");
+      List<object[]> rows = Query("SELECT COUNT(*), COUNT(DISTINCT _id) FROM _message WHERE " + EligibleMessageFilter);
+      if (rows.Count != 1 || rows[0].Length != 2 || !(rows[0][0] is long) || !(rows[0][1] is long)) throw new InvalidOperationException("SOURCE_BOUNDS_INVALID");
       long count = (long)rows[0][0];
-      if ((long)rows[0][1] != count || (long)rows[0][2] != count || (long)rows[0][3] != count || (long)rows[0][4] != count || (long)rows[0][5] != count) throw new InvalidOperationException("SOURCE_SCHEMA_UNSUPPORTED");
+      if ((long)rows[0][1] != count) throw new InvalidOperationException("SOURCE_SCHEMA_UNSUPPORTED");
       if (count == 0) return new object[] { count, null, null };
-      List<object[]> high = Query("SELECT _createdTime, _id FROM _message ORDER BY _createdTime COLLATE BINARY DESC, _id COLLATE BINARY DESC LIMIT 1");
+      List<object[]> high = Query("SELECT _createdTime, _id FROM _message WHERE " + EligibleMessageFilter + " ORDER BY _createdTime COLLATE BINARY DESC, _id COLLATE BINARY DESC LIMIT 1");
       if (high.Count != 1 || !(high[0][0] is long) || !(high[0][1] is string)) throw new InvalidOperationException("SOURCE_BOUNDS_INVALID");
       return new object[] { count, ((long)high[0][0]).ToString(System.Globalization.CultureInfo.InvariantCulture), (string)high[0][1] };
     } finally { ClearAuthorizer(); }
@@ -1046,9 +1092,10 @@ internal sealed partial class Sqlite3Mc : IDisposable {
         System.Globalization.CultureInfo.InvariantCulture, out upperTimestamp) || String.IsNullOrEmpty(upperId))) throw new InvalidOperationException("SOURCE_CURSOR_INVALID");
     lastStage = "authorizer";
     SetScanProgressPhase("page_read");
+    string projection = MessageProjection();
     SetReadAuthorizer(new Dictionary<string, string[]> { { "_message", NativeMessageColumnNames } });
     try {
-      string prefix = "SELECT * FROM _message WHERE _createdTime IS NOT NULL AND _id IS NOT NULL";
+      string prefix = "SELECT " + projection + " FROM _message WHERE " + EligibleMessageFilter;
       string afterClause = afterCreatedTime == null ? "" : " AND (_createdTime > ? OR (_createdTime = ? AND _id COLLATE BINARY > ?))";
       string upperClause = boundedRound ? " AND (_createdTime < ? OR (_createdTime = ? AND _id COLLATE BINARY <= ?))" : "";
       string sql = prefix + afterClause + upperClause + " ORDER BY _createdTime ASC, _id COLLATE BINARY ASC LIMIT ?";
@@ -1423,9 +1470,10 @@ internal sealed partial class Sqlite3Mc : IDisposable {
 
     void PrepareWindow(string afterCreatedTime, string afterId, long cursorTimestamp) {
       owner.lastStage = "authorizer";
+      string projection = owner.MessageProjection();
       owner.SetReadAuthorizer(MessageColumns);
       string cursorClause = afterCreatedTime == null ? "" : " AND (_createdTime > ? OR (_createdTime = ? AND _id COLLATE BINARY > ?))";
-      string sql = "SELECT * FROM _message WHERE _createdTime IS NOT NULL AND _id IS NOT NULL" +
+      string sql = "SELECT " + projection + " FROM _message WHERE " + EligibleMessageFilter +
         cursorClause + " ORDER BY _createdTime ASC, _id COLLATE BINARY ASC LIMIT 30001";
       statement = owner.PrepareStatement(sql);
 #if SQLITE_FIXTURE_WRITER
@@ -1487,7 +1535,7 @@ internal sealed partial class Sqlite3Mc : IDisposable {
     createdTime = null; id = null;
     SetReadAuthorizer(new Dictionary<string, string[]> { { "_message", new string[] { "_id", "_createdTime" } } });
     try {
-      List<object[]> rows = QueryLimited("SELECT _createdTime, _id FROM _message WHERE _createdTime IS NOT NULL AND _id IS NOT NULL ORDER BY _createdTime DESC, _id COLLATE BINARY DESC LIMIT 1", 16 * 1024);
+      List<object[]> rows = QueryLimited("SELECT _createdTime, _id FROM _message WHERE " + EligibleMessageFilter + " ORDER BY _createdTime DESC, _id COLLATE BINARY DESC LIMIT 1", 16 * 1024);
       if (rows.Count == 0) return false;
       if (rows.Count != 1 || rows[0].Length != 2 || !(rows[0][0] is long) || !(rows[0][1] is string) ||
           String.IsNullOrEmpty((string)rows[0][1]) || ((string)rows[0][1]).Length > 512)
@@ -1504,9 +1552,10 @@ internal sealed partial class Sqlite3Mc : IDisposable {
     long upperTimestamp;
     if (!Int64.TryParse(upperCreatedTime, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out upperTimestamp))
       throw new InvalidOperationException("SOURCE_CURSOR_INVALID");
+    string projection = MessageProjection();
     SetReadAuthorizer(new Dictionary<string, string[]> { { "_message", NativeMessageColumnNames } });
     try {
-      return ReadNativeMessageTailRows("SELECT * FROM _message WHERE _createdTime IS NOT NULL AND _id IS NOT NULL AND (_createdTime < ? OR (_createdTime = ? AND _id COLLATE BINARY <= ?)) ORDER BY _createdTime DESC, _id COLLATE BINARY DESC LIMIT ?",
+      return ReadNativeMessageTailRows("SELECT " + projection + " FROM _message WHERE " + EligibleMessageFilter + " AND (_createdTime < ? OR (_createdTime = ? AND _id COLLATE BINARY <= ?)) ORDER BY _createdTime DESC, _id COLLATE BINARY DESC LIMIT ?",
         limitRows, upperTimestamp, upperTimestamp, upperId, (long)limitRows);
     } finally { ClearAuthorizer(); }
   }
@@ -1638,9 +1687,10 @@ internal sealed partial class Sqlite3Mc : IDisposable {
       placeholders.Append(i == 0 ? "?" : ",?"); values[i] = ids[i];
     }
     values[ids.Length] = (long)ids.Length;
+    string projection = MessageProjection();
     SetReadAuthorizer(new Dictionary<string, string[]> { { "_message", NativeMessageColumnNames } });
     try {
-      return ReadNativeMessageTailRows("SELECT * FROM _message WHERE _id IN (" + placeholders + ") ORDER BY _createdTime DESC, _id COLLATE BINARY DESC LIMIT ?", ids.Length, values);
+      return ReadNativeMessageTailRows("SELECT " + projection + " FROM _message WHERE _id IN (" + placeholders + ") ORDER BY _createdTime DESC, _id COLLATE BINARY DESC LIMIT ?", ids.Length, values);
     } finally { ClearAuthorizer(); }
   }
 
