@@ -6,7 +6,7 @@ import { conversationPreview } from '../../src/main/db/repositories/viewer.ts';
 import { createViewerIpcHandlers } from '../../src/main/ipc/index.ts';
 import { seedReadFixture, seedUnicodeChat } from '../fixtures/mcp-read.ts';
 import { FAKE_CONVERSATIONS_EXPECTED, FAKE_DIRECT_LIST_INPUT, FAKE_DIRECT_MESSAGES_EXPECTED, FAKE_EDITED_EXPECTED, FAKE_EDITED_MESSAGE_ID,
-  FAKE_EMPTY_CONVERSATIONS, FAKE_EMPTY_PAGE, FAKE_EMPTY_SEARCH, FAKE_GROUP_ATTACHMENTS_EXPECTED, FAKE_GROUP_ATTACHMENTS_MESSAGE_ID,
+  FAKE_EMPTY_CONVERSATIONS, FAKE_EMPTY_PAGE, FAKE_EN_PREVIEW_EXPECTED, FAKE_EN_PREVIEW_LABELS, FAKE_EMPTY_SEARCH, FAKE_GROUP_ATTACHMENTS_EXPECTED, FAKE_GROUP_ATTACHMENTS_MESSAGE_ID,
   FAKE_GROUP_LIST_INPUT, FAKE_GROUP_MESSAGES_EXPECTED, FAKE_GROUP_PAGES, FAKE_INVALID_LIST_INPUTS, FAKE_ON_ERROR_EXPECTED,
   FAKE_ONE_MESSAGE_IDS, FAKE_ONE_MESSAGE_INPUT, FAKE_PREVIEW_CASES, FAKE_READ_FAILED_NO_CAUSE, FAKE_READ_FAILED_WITH_CAUSE,
   FAKE_VIEWER_INVALID_INPUT, fakeReadErrors, seedEditAndReply, FAKE_NO_STORE } from '../fixtures/viewer-repository.ts';
@@ -36,6 +36,10 @@ describe('ViewerRepository.listConversations', () => {
 describe('conversationPreview', () => {
   it.each(FAKE_PREVIEW_CASES)('$name', ({ input, expected }) => {
     expect(conversationPreview(input)).toBe(expected);
+  });
+
+  it('uses the labels of the dashboard language', () => {
+    expect(FAKE_PREVIEW_CASES.map(({ input }) => conversationPreview(input, FAKE_EN_PREVIEW_LABELS))).toEqual(FAKE_EN_PREVIEW_EXPECTED);
   });
 });
 

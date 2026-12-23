@@ -76,38 +76,60 @@ function parseRecallOriginal(value: unknown): NativeSourceEnvelope | null {
 }
 
 // ── health-service.ts ──
-const attachmentKindLabel = { image: '圖片', video: '影片', audio: '語音', file: '檔案' } as const;
-const attachmentStatusLabel = { queued: '等待下載', downloading: '下載中', ready: '', failed: '下載失敗', expired: '已過期' } as const;
-const systemEventLabel: Readonly<Record<number, string>> = { 6: '通話', 9: '禮物', 16: '貼文通知', 18: '聊天事件' };
+/**
+ * 摘要用的文字（F7：跟隨儀表板的介面語言，由系統組合時從文字表帶入）。預設值是 LINEJS 的繁中文字。LineBridge 新增。
+ * withStatus 把附件名稱和下載狀態組成一段（繁中「名稱（狀態）」）。
+ */
+export interface PreviewLabels {
+  image: string; video: string; audio: string; file: string; sticker: string;
+  queued: string; downloading: string; failed: string; expired: string;
+  call: string; gift: string; postNotification: string; chatEvent: string; postNote: string; postAlbum: string; systemMessage: string;
+  unsent: string; deleted: string; rich: string; contact: string; location: string; unsupported: string; messageContent: string;
+  withStatus(name: string, status: string): string;
+}
+export const ZH_TW_PREVIEW_LABELS: PreviewLabels = {
+  image: '圖片', video: '影片', audio: '語音', file: '檔案', sticker: '貼圖',
+  queued: '等待下載', downloading: '下載中', failed: '下載失敗', expired: '已過期',
+  call: '通話', gift: '禮物', postNotification: '貼文通知', chatEvent: '聊天事件', postNote: '記事本通知', postAlbum: '相簿通知', systemMessage: '系統訊息',
+  unsent: '已收回訊息', deleted: '已刪除訊息', rich: '圖文訊息', contact: 'LINE 聯絡人', location: '位置', unsupported: '此訊息類型尚未支援',
+  messageContent: '訊息內容',
+  withStatus: (name, status) => `${name}（${status}）`,
+};
+
+const attachmentKindLabel = (labels: PreviewLabels, kind: ViewerAttachment['kind']): string => labels[kind];
+const attachmentStatusLabel = (labels: PreviewLabels, status: ViewerAttachment['status']): string => status === 'ready' ? '' : labels[status];
+const systemEventLabel = (labels: PreviewLabels, nativeContentType: number): string | undefined =>
+  ({ 6: labels.call, 9: labels.gift, 16: labels.postNotification, 18: labels.chatEvent } as Readonly<Record<number, string>>)[nativeContentType];
 
 /** Conversation-list label for a projected content type that has no text body. */
-function contentPreview(value: MessageContent | null | undefined, postNotificationType?: 'note' | 'album' | null): string | null {
+function contentPreview(value: MessageContent | null | undefined, postNotificationType: 'note' | 'album' | null | undefined,
+  labels: PreviewLabels): string | null {
   switch (value?.type) {
     case undefined: return null;
-    case 'event': return (value.nativeContentType === 16 && postNotificationType === 'note' ? '記事本通知' : undefined)
-      ?? (value.nativeContentType === 16 && postNotificationType === 'album' ? '相簿通知' : undefined)
+    case 'event': return (value.nativeContentType === 16 && postNotificationType === 'note' ? labels.postNote : undefined)
+      ?? (value.nativeContentType === 16 && postNotificationType === 'album' ? labels.postAlbum : undefined)
       ?? (value.nativeContentType === 18 ? value.text?.trim() || undefined : undefined)
-      ?? (value.nativeContentType === null ? undefined : systemEventLabel[value.nativeContentType])
-      ?? (value.nativeContentType === 0 ? value.text?.trim() || null : null) ?? '系統訊息';
-    case 'unsent': return '已收回訊息';
-    case 'rich': return '圖文訊息';
-    case 'contact': return 'LINE 聯絡人';
-    case 'location': return '位置';
-    case 'unsupported': return '此訊息類型尚未支援';
+      ?? (value.nativeContentType === null ? undefined : systemEventLabel(labels, value.nativeContentType))
+      ?? (value.nativeContentType === 0 ? value.text?.trim() || null : null) ?? labels.systemMessage;
+    case 'unsent': return labels.unsent;
+    case 'rich': return labels.rich;
+    case 'contact': return labels.contact;
+    case 'location': return labels.location;
+    case 'unsupported': return labels.unsupported;
     case 'media': return null;
   }
 }
 
 /** Conversation-list label for a media-only message (no text, attachment row or projected content), e.g. a native sticker. */
-export function kindPreview(kind: string | null | undefined): string | null {
+export function kindPreview(kind: string | null | undefined, labels: PreviewLabels = ZH_TW_PREVIEW_LABELS): string | null {
   switch (kind) {
-    case 'sticker': return '貼圖';
-    case 'image': return '圖片';
-    case 'video': return '影片';
-    case 'audio': return '語音';
-    case 'file': return '檔案';
-    case 'contact': return 'LINE 聯絡人';
-    case 'location': return '位置';
+    case 'sticker': return labels.sticker;
+    case 'image': return labels.image;
+    case 'video': return labels.video;
+    case 'audio': return labels.audio;
+    case 'file': return labels.file;
+    case 'contact': return labels.contact;
+    case 'location': return labels.location;
     default: return null;
   }
 }
@@ -127,7 +149,7 @@ export interface LatestMessageFacts {
  * mapConversation 的摘要文字。LINEJS 把 sticon 換成佔位圖；LineBridge 還沒有 sticon 圖片，所以直接移除私用區字元
  * （LINEJS 列表顯示時同樣移除，withoutPrivateUse）。
  */
-export function conversationPreview(latest: LatestMessageFacts): string | null {
+export function conversationPreview(latest: LatestMessageFacts, labels: PreviewLabels = ZH_TW_PREVIEW_LABELS): string | null {
   const postPlaceholder = latest.content?.type === 'event' && latest.content.nativeContentType === 16
     && latest.text?.trim().toUpperCase() === 'POSTNOTIFICATION';
   // A call event shows the localized call text, never the raw LINE prose such as 'Call History : 138000 millisecs'.
@@ -135,14 +157,14 @@ export function conversationPreview(latest: LatestMessageFacts): string | null {
   const plain = latest.text ? latest.text.replace(PRIVATE_USE_SUPPLEMENTARY, '').trim() : '';
   const shown = postPlaceholder || callEvent ? '' : plain;
   const attachment = latest.attachment
-    ? latest.attachment.kind === 'image' ? attachmentKindLabel.image : latest.attachment.name?.trim() || attachmentKindLabel[latest.attachment.kind]
+    ? latest.attachment.kind === 'image' ? labels.image : latest.attachment.name?.trim() || attachmentKindLabel(labels, latest.attachment.kind)
     : null;
-  const status = latest.attachment && latest.attachment.kind !== 'image' ? attachmentStatusLabel[latest.attachment.status] : '';
+  const status = latest.attachment && latest.attachment.kind !== 'image' ? attachmentStatusLabel(labels, latest.attachment.status) : '';
   const postNotificationType = latest.content?.type === 'event' && latest.content.nativeContentType === 16 && !latest.sourceDeleted
     ? latest.postNotificationType : null;
-  return latest.sourceDeleted ? '已刪除訊息' : latest.content?.type === 'unsent' ? '已收回訊息'
-    : shown || (attachment ? `${attachment}${status ? `（${status}）` : ''}` : null) || contentPreview(latest.content, postNotificationType)
-      || kindPreview(latest.kind);
+  return latest.sourceDeleted ? labels.deleted : latest.content?.type === 'unsent' ? labels.unsent
+    : shown || (attachment ? status ? labels.withStatus(attachment, status) : attachment : null) || contentPreview(latest.content, postNotificationType, labels)
+      || kindPreview(latest.kind, labels);
 }
 
 function attachmentStatus(value: unknown): ViewerAttachment['status'] {
@@ -160,7 +182,8 @@ export interface ViewerMessageQuery {
 }
 
 export class ViewerRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  /** labels：每次讀取時取目前介面語言的摘要文字（切換語言後不用重建）。 */
+  constructor(private readonly db: DatabaseSync, private readonly labels: () => PreviewLabels = () => ZH_TW_PREVIEW_LABELS) {}
 
   private all(sql: string, params: Record<string, SQLInputValue>): Row[] {
     return this.db.prepare(sql).all(params) as Row[];
@@ -213,7 +236,7 @@ export class ViewerRepository {
           sourceDeleted: num(row.latest_source_deleted) === 1,
           postNotificationType: postNotificationSubtypeFromRaw(raw),
           attachment: attachment ? { kind: attachment.kind, name: attachment.name, status: attachmentStatus(attachment.status) } : null,
-        }) : null,
+        }, this.labels()) : null,
       };
     });
   }
@@ -359,7 +382,7 @@ export class ViewerRepository {
             direction: num(quoted.is_own) === 1 ? 'outbound' as const : 'inbound' as const,
             preview: preview
               ? characters.length > REPLY_PREVIEW_CHARS ? `${characters.slice(0, REPLY_PREVIEW_CHARS - 1).join('')}…` : preview
-              : kindPreview(textOrNull(quoted.kind)) ?? '訊息內容',
+              : kindPreview(textOrNull(quoted.kind), this.labels()) ?? this.labels().messageContent,
           };
         })() : null,
         deleted: stored?.type === 'unsent' || sourceDeleted,

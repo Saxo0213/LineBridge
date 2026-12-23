@@ -15,7 +15,7 @@ import { INITIAL_SYNC_SNAPSHOT, reduceSyncSnapshot } from '../shared/dashboard-s
 import { ATTACHMENT_SCHEME, type DashboardSyncSnapshot, type UpdateStatus } from '../shared/ipc-contract.js';
 import { AgentEventRepository, AgentRegistrationRepository, AttachmentRepository, CallRepository, DashboardRepository, ExternalMonitorRepository, MessageQueryRepository, MetaRepository, migrate,
   openDatabase, PendingSendRepository, PermissionRepository, SendLogRepository, SETTINGS_KEYS, SettingsRepository, ViewerRepository,
-  type DatabaseSync } from './db/index.js';
+  type DatabaseSync, type PreviewLabels } from './db/index.js';
 import { AgentConfigSchema, agentWantsEvent, AgentRunner, bearerToken, checkAcpBotPaths, hashAgentToken, identifyAgent, issueAgentToken,
   LAUNCHED_AGENT_ID, MessageTrigger, parseAgentConfigText, PermissionQuestions, RegistrationRequests, testAgent } from './agent/index.js';
 import { CallStreamServer, CallWatcher, createMediaClient, pickCallChat, type CallState, type CallStatePort, type MediaClient, type MediaStream } from './call/index.js';
@@ -271,6 +271,21 @@ let tray: Tray | null = null;
 let quitting = false;
 /** 目前的介面語言（F7）。app ready 後由 resolveLocale 決定，T8.1 切換語言時更新。 */
 let currentLocale: Locale = settings.locale ?? 'zh-TW';
+
+/** F8 檢視器聊天室清單與回覆摘要的文字，跟隨介面語言（F7）。 */
+function previewLabels(locale: Locale): PreviewLabels {
+  return {
+    image: t(locale, 'viewer.image'), video: t(locale, 'viewer.video'), audio: t(locale, 'viewer.audio'), file: t(locale, 'viewer.file'),
+    sticker: t(locale, 'viewer.sticker'), queued: t(locale, 'viewer.queued'), downloading: t(locale, 'viewer.downloading'),
+    failed: t(locale, 'viewer.downloadFailed'), expired: t(locale, 'viewer.expired'), call: t(locale, 'viewer.call'), gift: t(locale, 'viewer.gift'),
+    postNotification: t(locale, 'viewer.postNotification'), chatEvent: t(locale, 'viewer.chatEvent'),
+    postNote: t(locale, 'viewer.postNoteNotification'), postAlbum: t(locale, 'viewer.postAlbumNotification'),
+    systemMessage: t(locale, 'viewer.systemMessage'), unsent: t(locale, 'viewer.unsentMessage'), deleted: t(locale, 'viewer.deletedMessage'),
+    rich: t(locale, 'viewer.richMessage'), contact: t(locale, 'viewer.lineContact'), location: t(locale, 'viewer.location'),
+    unsupported: t(locale, 'viewer.unsupportedMessage'), messageContent: t(locale, 'viewer.messageContent'),
+    withStatus: (name, status) => t(locale, 'viewer.previewWithStatus', { arg0: name, arg1: status }),
+  };
+}
 
 /**
  * T4.1：main 的單一 event bus（ARCHITECTURE〈模組依賴方向〉）。同步狀態、每輪監控、待核准送出、send_log 都從這裡發出，
@@ -1452,7 +1467,7 @@ async function startMcpServer(): Promise<void> {
     protocol.handle(ATTACHMENT_SCHEME, attachmentFiles
       ? createAttachmentProtocolHandler(attachmentFiles)
       : () => Promise.resolve(new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })));
-    registerViewerIpc(ipcMain, createViewerIpcHandlers(database ? new ViewerRepository(database) : null, {
+    registerViewerIpc(ipcMain, createViewerIpcHandlers(database ? new ViewerRepository(database, () => previewLabels(currentLocale)) : null, {
       onError: (code, cause) => logger.warn('viewer', 'failed', { code, cause }),
       ...(attachmentFiles ? { attachments: {
         resolvePath: (attachmentId: string) => resolveAttachmentPath(attachmentFiles, attachmentId),

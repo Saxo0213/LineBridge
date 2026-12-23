@@ -4,18 +4,20 @@ import { AgentSettings } from './components/AgentSettings.js';
 import { Dashboard } from './components/Dashboard.js';
 import { Permissions } from './components/Permissions.js';
 import { Records } from './components/Records.js';
+import { Settings } from './components/Settings.js';
 import { Conversations } from './components/viewer/Conversations.js';
 
-type Page = 'dashboard' | 'permissions' | 'records' | 'messages' | 'agent';
+type Page = 'dashboard' | 'permissions' | 'records' | 'messages' | 'agent' | 'settings';
 
 // 外框 class（app-shell、app-body、sidebar、nav-item、main-region）沿用 LINEJS App.tsx，讓照搬的 styles.css 版面成立。
-// 左側四頁：狀態（F6）、權限（F6 聊天室列表，F5 權限下拉選單）、紀錄（F6 送出紀錄）、訊息檢視器（F8）。
+// 左側六頁：狀態（F6）、權限（F6 聊天室列表，F5 權限下拉選單）、紀錄（F6 送出紀錄）、訊息檢視器（F8）、通訊、設定（F7 介面語言）。
 const PAGES = {
   dashboard: Dashboard,
   permissions: Permissions,
   records: Records,
   messages: Conversations,
   agent: AgentSettings,
+  settings: Settings,
 } as const;
 export function App() {
   const text = useText();
@@ -35,6 +37,7 @@ export function App() {
           {nav('records', text('nav.records'))}
           {nav('messages', text('nav.messages'))}
           {nav('agent', text('nav.agent'))}
+          {nav('settings', text('nav.settings'))}
         </nav>
       </aside>
       <main className="main-region">

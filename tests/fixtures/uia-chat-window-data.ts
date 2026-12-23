@@ -249,6 +249,12 @@ export const CONTENT_LANGUAGE_UNSUPPORTED_CASE: ContentFinderCase = {
   expectation: WINDOW_EXPECTATION,
   expected: { ok: false, code: 'chat_window_language_unsupported', cause: 'en', lineVersion: MEASURED_VERSION },
 };
+/** 同上，在打字進搜尋框之前：version 已回報不支援，find_chat 的回應沒有語言欄也一樣回失敗。 */
+export const CONTENT_LANGUAGE_PRECHECK_CASE: ContentFinderCase = {
+  table: { version: { ok: true, version: MEASURED_VERSION, language: 'th', features: [] }, find_chat: TWINS, open_chat: OPENED },
+  expectation: WINDOW_EXPECTATION,
+  expected: { ok: false, code: 'chat_window_language_unsupported', cause: 'th', lineVersion: MEASURED_VERSION },
+};
 /** 介面語言支援內容比對時照原本的流程（同 CONTENT_SINGLE_MISMATCH_CASE）。 */
 export const CONTENT_LANGUAGE_SUPPORTED_CASE: ContentFinderCase = {
   table: { find_chat: { ok: true, version: MEASURED_VERSION, candidates: [contentItem(1, 'fake bye')], language: 'zh-TW',

@@ -1,5 +1,5 @@
 // F8 檢視器讀取測試的輸入與預期結果（ViewerRepository、conversationPreview、viewer IPC）。全部是假資料。
-import type { DatabaseSync } from '../../src/main/db/index.ts';
+import { ZH_TW_PREVIEW_LABELS, type DatabaseSync, type PreviewLabels } from '../../src/main/db/index.ts';
 import type { conversationPreview } from '../../src/main/db/repositories/viewer.ts';
 import { fakeCodedError } from './errors.ts';
 import { at, ATT_QUEUED, ATT_READY, FAKE_COMMUNITY_CHAT, FAKE_DIRECT_CHAT, FAKE_FILE_BYTES, FAKE_GROUP_CHAT, FAKE_HIDDEN_CHAT,
@@ -29,6 +29,13 @@ export const FAKE_PREVIEW_CASES: Array<{ name: string; input: ConversationPrevie
   { name: 'call event', input: { ...PREVIEW_BASE, kind: 'event', text: 'Call History : 1 millisecs',
     content: { format: 1, type: 'event', nativeContentType: 6, text: null, call: null } }, expected: '通話' },
 ];
+
+/** 同一組輸入改用英文的摘要文字（F7：檢視器摘要跟隨介面語言）。 */
+export const FAKE_EN_PREVIEW_LABELS: PreviewLabels = {
+  ...ZH_TW_PREVIEW_LABELS, file: 'File', queued: 'Waiting to download', sticker: 'Sticker', location: 'Location', unsent: 'Unsent message',
+  call: 'Call', withStatus: (name, status) => `${name} (${status})`,
+};
+export const FAKE_EN_PREVIEW_EXPECTED = ['fake hi', 'fake.pdf (Waiting to download)', 'File', 'Location', 'Sticker', 'Unsent message', 'Call'];
 
 /** 群組時間軸用 cursor 分頁（每頁 3 則）：每頁由舊到新，cursor 是這一頁最舊的那一則。 */
 export const FAKE_GROUP_PAGES = [

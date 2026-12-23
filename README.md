@@ -18,7 +18,7 @@ LineBridge is a local MCP server for Windows. It lets your AI agent use the offi
 4. On first start, LineBridge imports the local LINE data. The dashboard shows the progress. After that it watches for new messages.
 5. Closing the window keeps LineBridge in the system tray. To quit, right-click the tray icon and choose Quit.
 
-The dashboard is available in English, 繁體中文, 日本語 and 한국어 (Language, on the Status page).
+The dashboard is available in English, 繁體中文, 日本語 and 한국어 (Language, on the Settings page).
 
 Data folder: `%LOCALAPPDATA%\LineBridge\` (one database per LINE account, logs without chat content, settings). Updating does not delete it.
 

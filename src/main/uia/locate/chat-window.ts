@@ -183,10 +183,8 @@ function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse
   }
   if (candidates.some((candidate) => candidate.itemName === null)) return { result: failed('chat_window_bad_response', found) };
   // F3〈介面語言〉：內容比對用的格式只收部分介面語言。LineUia 回報目前的語言不支援時，不比對、也不改用訊息搜尋開啟。
-  if (Array.isArray(found.features) && typeof found.language === 'string' && !found.features.includes('contentMatch')) {
-    const lineVersion = versionOf(found);
-    return { result: { ok: false, code: 'chat_window_language_unsupported', cause: found.language, ...(lineVersion ? { lineVersion } : {}) } };
-  }
+  const refused = languageRefusal(found);
+  if (refused) return { result: refused };
   const decision = decideByContent(candidates.map((c) => ({ index: c.index, itemName: c.itemName ?? '', isGroup: c.isGroup })), title,
     expectation, format);
   if (decision.action === 'reject') return { result: failed(decision.code, found) };
@@ -224,6 +222,13 @@ async function openByMessage(client: UiaClient, config: ChatWindowConfig, title:
     contentVerified: true, lineVersion: versionOf(opened) ?? null };
 }
 
+/** LineUia 回應（version、find_chat）帶的介面語言不支援內容比對時的失敗結果；語言讀不出來或支援時是 null。 */
+function languageRefusal(response: UiaResponse): ChatWindowResult | null {
+  if (!response.ok || !Array.isArray(response.features) || typeof response.language !== 'string' || response.features.includes('contentMatch')) return null;
+  const lineVersion = versionOf(response);
+  return { ok: false, code: 'chat_window_language_unsupported', cause: response.language, ...(lineVersion ? { lineVersion } : {}) };
+}
+
 /** 0.1.21：可以不切篩選的條件：有指定聊天室（預期值），而且 DB 沒有其他同名聊天室。 */
 export function currentFilterEligible(expectation: ChatContentExpectation | undefined): boolean {
   return expectation !== undefined && expectation.others.length === 0;
@@ -247,6 +252,11 @@ export function createChatWindowFinder(client: UiaClient, config: ChatWindowConf
           options?.onRoute?.('open');
           return { ok: true, title, window: read.window, alreadyOpen: true, titleMatch: null, chatKind: null,
             contentVerified: expectation.others.length > 0, lineVersion: versionOf(read) ?? null };
+        }
+        // DB 有同名聊天室時要靠內容分辨：介面語言不支援內容比對就在打字進搜尋框、切篩選之前回失敗（F3〈介面語言〉）。
+        if (expectation.others.length > 0) {
+          const refused = languageRefusal(await client.request('version', {}, signal));
+          if (refused) return refused;
         }
       }
       // 0.1.21 不切前景（開發電腦實測 2026-12-09）：切「全部」篩選要 SetFocus，會把 LINE 拉到前景。DB 沒有其他同名聊天室時，

@@ -36,8 +36,8 @@ import type { MessageQueryRepository } from './repositories/message-query.js';
 /** T3.3 讀取工具需要的唯讀查詢契約（只有公開方法）。 */
 export type MessageQueryStore = Pick<MessageQueryRepository, 'listConversationTargets' | 'listActiveChats' | 'queryTargetMessageRows'
   | 'getReadableMessageAttachment'>;
-export { ViewerRepository, VIEWER_PAGE_LIMIT_MAX } from './repositories/viewer.js';
-export type { ViewerMessageQuery } from './repositories/viewer.js';
+export { ViewerRepository, VIEWER_PAGE_LIMIT_MAX, ZH_TW_PREVIEW_LABELS } from './repositories/viewer.js';
+export type { PreviewLabels, ViewerMessageQuery } from './repositories/viewer.js';
 import type { ViewerRepository } from './repositories/viewer.js';
 /** F8 檢視器需要的唯讀查詢契約（只有公開方法）。 */
 export type ViewerStore = Pick<ViewerRepository, 'listConversations' | 'listMessages' | 'search'>;
