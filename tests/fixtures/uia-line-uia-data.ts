@@ -425,10 +425,15 @@ export const SEARCH_RANGE_CASE: ContractCase = {
     searchRange(['fake A, hi, 下午 3:00']),
     searchRange([]),
     searchRange(['聊天, 3, 關閉清單', 'fake A, hi, 下午 3:00']),
+    // 其他介面語言（send-path-by-language.md 實測）：區名與後綴照語言，格式同樣是「區名, 筆數, 後綴」。
+    searchRange(['Chats, 1, Close list', 'fake A, hi, 3:00 PM', 'Messages, 1, Close list', 'fake A, hi, 3:00 PM']),
+    searchRange(['Чаты, 1, Закрыть список', 'fake A, hi, 15:00', 'сообщение, 1, Закрыть список', 'fake A, hi, 15:00']),
+    searchRange(['Mensajes, 1, Cerrar lista', 'fake B, hi, 15:00']),
   ],
   expected: [
     { ok: true, range: [1, 3] }, { ok: true, range: [1, 1] }, { ok: true, range: null }, { ok: true, range: null },
     { ok: false, code: 'uia_search_incomplete', expected: 3, listed: 1 },
+    { ok: true, range: [1, 2] }, { ok: true, range: [1, 2] }, { ok: true, range: [1, 1] },
   ],
 };
 /** 0.1.44：搜尋結果（假名稱）→「訊息」區的列範圍；「聊天」區在前面也找得到，沒有「訊息」區為 [0, 0]。 */
