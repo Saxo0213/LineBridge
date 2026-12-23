@@ -14,10 +14,8 @@
 export const OFFICIAL_BUILD_MAX_ACCEPTED = 64;
 export const OFFICIAL_BUILD_MAX_PINNED = 8;
 /** Seeds shipped in code. They are always merged in and can never be removed. */
-export const OFFICIAL_BUILD_SEED_BUILD: OfficialBuildIdentity = Object.freeze({
-  version: '26.4.2.3957', bytes: 30_634_432,
-  sha256: '893d899f3b39d9cef59752067166b7e72c6f7021e1841b24b617ab079cf8f2b1',
-});
+// 〔補強〕LineBridge 不寫死 LINE 版本：不帶預先接受的 build（原文的 26.4.2.3957 已刪）。每個版本由第一次讀取成功後
+// 自己升為 accepted（promotion）；只保留簽章指紋這一個 seed。
 export const OFFICIAL_BUILD_SEED_THUMBPRINT = '3E85990B906DD895BB28206319546E2EEBA81336';
 const SEED_ACCEPTED_AT = '1970-01-01T00:00:00.000Z';
 const MAX_CLIENT_BYTES = 128 * 1024 * 1024;
@@ -90,13 +88,9 @@ export function compareOfficialVersions(left: string, right: string): number {
   return 0;
 }
 
-const seedAccepted = (): OfficialBuildAccepted => ({ ...OFFICIAL_BUILD_SEED_BUILD, acceptedAt: SEED_ACCEPTED_AT });
-const isSeedBuild = (build: OfficialBuildIdentity): boolean =>
-  build.bytes === OFFICIAL_BUILD_SEED_BUILD.bytes && build.sha256 === OFFICIAL_BUILD_SEED_BUILD.sha256;
-
 /** State with nothing persisted: seeds only. */
 export function initialOfficialBuildTrustState(): OfficialBuildTrustState {
-  return { acceptedBuilds: [seedAccepted()], pinnedThumbprints: [OFFICIAL_BUILD_SEED_THUMBPRINT], lastObserved: null };
+  return { acceptedBuilds: [], pinnedThumbprints: [OFFICIAL_BUILD_SEED_THUMBPRINT], lastObserved: null };
 }
 
 /**
@@ -109,10 +103,10 @@ export function normalizeOfficialBuildTrustState(raw: unknown): OfficialBuildTru
   const seeds = initialOfficialBuildTrustState();
   if (raw === null || typeof raw !== 'object') return seeds;
   const source = raw as Record<string, unknown>;
-  const accepted: OfficialBuildAccepted[] = [seedAccepted()];
+  const accepted: OfficialBuildAccepted[] = [];
   if (Array.isArray(source.acceptedBuilds)) {
     for (const item of source.acceptedBuilds) {
-      if (!isOfficialBuildIdentity(item) || isSeedBuild(item)) continue;
+      if (!isOfficialBuildIdentity(item)) continue;
       const acceptedAt = (item as Record<string, unknown>).acceptedAt;
       if (accepted.some((existing) => existing.bytes === item.bytes && existing.sha256 === item.sha256)) continue;
       accepted.push({ version: item.version, bytes: item.bytes, sha256: item.sha256,
@@ -135,9 +129,7 @@ export function normalizeOfficialBuildTrustState(raw: unknown): OfficialBuildTru
 function clampAccepted(builds: OfficialBuildAccepted[]): OfficialBuildAccepted[] {
   const result = [...builds];
   while (result.length > OFFICIAL_BUILD_MAX_ACCEPTED) {
-    const index = result.findIndex((build) => !isSeedBuild(build));
-    if (index < 0) break;
-    result.splice(index, 1);
+    result.splice(0, 1);
   }
   return result;
 }

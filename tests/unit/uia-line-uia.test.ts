@@ -140,15 +140,15 @@ describe('version whitelist decision', () => {
     expect(pure([CHECK_MEASURED_VERSION])).toEqual(CHECK_MEASURED_SUPPORTED);
   });
 
-  it('refuses an unknown version and returns the version information', () => {
+  it('borrows the nearest measured structure for an unlisted version and refuses a malformed one', () => {
     expectPure(UNKNOWN_VERSION_CASE);
   });
 
-  it('refuses the measured version when the whitelist does not list it', () => {
+  it('borrows the only listed structure when the whitelist does not list the version', () => {
     expect(pure([CHECK_MEASURED_VERSION], OTHER_VERSION_WHITELIST)).toEqual(OTHER_WHITELIST_EXPECTED);
   });
 
-  it('parsing and title matching also refuse an unknown version', () => {
+  it('parses with a borrowed structure and refuses a malformed version', () => {
     expectPureCodes(UNKNOWN_VERSION_PARSE_CASE);
   });
 
@@ -221,7 +221,7 @@ describe('chat kind from the title bar call button', () => {
     expectPure(CHAT_KIND_CASE);
   });
 
-  it('refuses an unknown version and a missing name', () => {
+  it('refuses a malformed version and a missing name', () => {
     expectPureCodes(CHAT_KIND_INVALID_CASE);
   });
 });

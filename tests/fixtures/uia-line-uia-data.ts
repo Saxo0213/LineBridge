@@ -37,17 +37,31 @@ export const invalidNamesWhitelistFile = (label: string): string => `invalid-nam
 // ── 版本白名單 ──
 export const CHECK_MEASURED_VERSION = { command: 'check_version', version: MEASURED_VERSION };
 export const CHECK_MEASURED_SUPPORTED = [{ ok: true, version: MEASURED_VERSION, supported: true }];
+/** 版本號格式不對（讀不到 FileVersion 時的樣子）。 */
+export const MALFORMED_VERSION = 'not-a-version';
+const OLDER_VERSION = '26.5.0.1';
+/**
+ * 版本自檢：白名單沒有的版本借用最接近的實測結構（不超過它的最新；都比它新時用最舊），回報 profileVersion。
+ * 版本號格式不對才拒絕。
+ */
 export const UNKNOWN_VERSION_CASE: ContractCase = {
-  requests: [{ command: 'check_version', version: UNKNOWN_VERSION }],
-  expected: [{ ok: false, code: 'uia_version_unsupported', version: UNKNOWN_VERSION, supportedVersions: [MEASURED_VERSION] }],
+  requests: [{ command: 'check_version', version: UNKNOWN_VERSION }, { command: 'check_version', version: OLDER_VERSION },
+    { command: 'check_version', version: MALFORMED_VERSION }],
+  expected: [
+    { ok: true, version: UNKNOWN_VERSION, supported: true, profileVersion: MEASURED_VERSION },
+    { ok: true, version: OLDER_VERSION, supported: true, profileVersion: MEASURED_VERSION },
+    { ok: false, code: 'uia_version_unsupported', version: MALFORMED_VERSION, supportedVersions: [MEASURED_VERSION] },
+  ],
 };
-export const OTHER_WHITELIST_EXPECTED = [{ ok: false, code: 'uia_version_unsupported', version: MEASURED_VERSION, supportedVersions: ['99.0.0.1'] }];
+export const OTHER_WHITELIST_EXPECTED = [{ ok: true, version: MEASURED_VERSION, supported: true, profileVersion: '99.0.0.1' }];
+/** 借用的結構照樣能解析；版本號格式不對時拒絕。 */
 export const UNKNOWN_VERSION_PARSE_CASE: ContractCase = {
   requests: [
-    { command: 'parse_chat_item', version: UNKNOWN_VERSION, title: NAME, name: NAME },
     { command: 'match_title', version: UNKNOWN_VERSION, current: NAME, expected: NAME },
+    { command: 'parse_chat_item', version: MALFORMED_VERSION, title: NAME, name: NAME },
+    { command: 'match_title', version: MALFORMED_VERSION, current: NAME, expected: NAME },
   ],
-  expected: ['uia_version_unsupported', 'uia_version_unsupported'],
+  expected: [undefined, 'uia_version_unsupported', 'uia_version_unsupported'],
 };
 export const WHITELIST_UNREADABLE_EXPECTED = [{ ok: false, code: 'uia_whitelist_unreadable' }];
 export const WHITELIST_INVALID_EXPECTED = [{ ok: false, code: 'uia_whitelist_invalid' }];
@@ -98,7 +112,7 @@ export const CHAT_KIND_CASE: ContractCase = {
   expected: CHAT_KIND_CASES.map((c) => ({ ok: true, chatKind: c.chatKind })),
 };
 export const CHAT_KIND_INVALID_CASE: ContractCase = {
-  requests: [{ command: 'chat_kind', version: UNKNOWN_VERSION, name: '撥號' }, { command: 'chat_kind', version: MEASURED_VERSION }],
+  requests: [{ command: 'chat_kind', version: MALFORMED_VERSION, name: '撥號' }, { command: 'chat_kind', version: MEASURED_VERSION }],
   expected: ['uia_version_unsupported', 'uia_argument_invalid'],
 };
 

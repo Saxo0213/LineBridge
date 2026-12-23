@@ -622,9 +622,25 @@ internal static partial class LineUia {
   // ---------------- 純函式（--pure 模式與 UIA 指令共用） ----------------
 
   /// <summary>版本白名單判斷：版本不在白名單就丟 uia_version_unsupported，並帶版本資訊。</summary>
+  // LineBridge 新增：版本自檢。白名單沒有這個版本時，借用已實測版本裡最接近的結構：不超過它的最新版本；
+  // 都比它新時用最舊的。讀畫面的指令照樣先跑結構檢查點（CheckStructure），結構不同就是 uia_structure_mismatch。
+  // 版本號讀不到或格式不對才回 uia_version_unsupported。
   internal static Profile RequireProfile(Whitelist list, string version) {
     Profile p;
     if (version != null && list.Versions.TryGetValue(version, out p)) return p;
+    Version wanted;
+    if (version != null && Version.TryParse(version, out wanted)) {
+      Profile below = null, above = null;
+      Version belowVersion = null, aboveVersion = null;
+      foreach (KeyValuePair<string, Profile> entry in list.Versions) {
+        Version known;
+        if (!Version.TryParse(entry.Key, out known)) continue;
+        if (known <= wanted && (belowVersion == null || known > belowVersion)) { below = entry.Value; belowVersion = known; }
+        if (known > wanted && (aboveVersion == null || known < aboveVersion)) { above = entry.Value; aboveVersion = known; }
+      }
+      if (below != null) return below;
+      if (above != null) return above;
+    }
     throw new UiaFailure("uia_version_unsupported").With("version", version).With("supportedVersions", new List<string>(list.Versions.Keys));
   }
 
@@ -888,10 +904,12 @@ internal static partial class LineUia {
       r["match"] = MatchTitle(TitleBarName(current), expected, p.Format);
       return r;
     }
-    RequireProfile(whitelist, version);
+    Profile checkedProfile = RequireProfile(whitelist, version);
     Dictionary<string, object> ok = Ok();
     ok["version"] = version;
     ok["supported"] = true;
+    // 借用其他版本的結構時，回報借用的是哪一版（自檢）。
+    if (checkedProfile.Version != version) ok["profileVersion"] = checkedProfile.Version;
     return ok;
   }
 
@@ -1031,6 +1049,8 @@ internal static partial class LineUia {
     if (command == "call_state" || command == "call_action") {
       try {
         Profile callProfile = RequireProfile(whitelist, line.Version);
+        // 借用其他版本的結構時，通話指令也先跑結構檢查點（自檢）。
+        if (callProfile.Version != line.Version) CheckStructure(callProfile, Observe(line, callProfile));
         return command == "call_state" ? CallState(callProfile, line) : CallAction(callProfile, line, callAction);
       } catch (UiaFailure f) {
         if (!f.Extra.ContainsKey("version")) f.Extra["version"] = line.Version;
@@ -1065,6 +1085,7 @@ internal static partial class LineUia {
         Dictionary<string, object> r = Ok();
         r["version"] = line.Version;
         r["supported"] = true;
+        if (profile.Version != line.Version) r["profileVersion"] = profile.Version;
         r["checkpoints"] = checkpoints;
         return r;
       }

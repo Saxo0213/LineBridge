@@ -97,9 +97,9 @@ internal sealed class OfficialBuildTrust {
 
   // Code seeds are always present and cannot be removed by persisted state.
   internal static OfficialBuildTrust Seeds() {
+    // 〔補強〕LineBridge 不寫死 LINE 版本：不帶預先接受的 build；版本號格式正確的 LINE.exe 都走 version_only，
+    // 讀取成功後由 TS 端升為 accepted。
     OfficialBuildTrust trust = new OfficialBuildTrust();
-    trust.Accepted.Add(new OfficialBuildIdentity { Version = OfficialSourceInventory.SupportedBuildVersion,
-      Bytes = OfficialSourceInventory.SupportedBuildBytes, Sha256 = OfficialSourceInventory.SupportedBuildSha256 });
     trust.Pinned.Add(SeedThumbprint);
     return trust;
   }
@@ -195,9 +195,6 @@ internal static class OfficialBuildPolicy {
 }
 
 internal static class OfficialSourceInventory {
-  internal const string SupportedBuildVersion = "26.4.2.3957";
-  internal const int SupportedBuildBytes = 30634432;
-  internal const string SupportedBuildSha256 = "893d899f3b39d9cef59752067166b7e72c6f7021e1841b24b617ab079cf8f2b1";
   const long MaxEdbBytes = 5L * 1024 * 1024 * 1024;
   const long MaxWalBytes = 512L * 1024 * 1024;
   const int MaxEdbCandidates = 8;
