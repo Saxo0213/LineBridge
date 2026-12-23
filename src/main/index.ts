@@ -887,7 +887,9 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
   const imagePaster = createImagePaster(mediaClient, SEND_CONFIG.imagePaste);
   const fileSender = createFileDialogSender(mediaClient, SEND_CONFIG.fileDialog);
   // 送出佇列一次只送一項，所以用一個變數記住這一項的輸入方式，給 restoreForeground 的 log 用。
-  let lastInputMode: 'background' | 'foreground' | null = null;
+  // 這一項有沒有用到會切前景的步驟（切「全部」篩選、訊息搜尋開啟、前景填字或貼圖、選檔視窗）。沒有時 LINE 沒被拉到前景，
+  // restoreForeground 的 skip_user_moved 只是前景本來就不是記下的那個視窗，log 改記 not_needed（0.1.19、0.1.88 測試電腦實測）。
+  let lineBroughtFront = false;
   // 0.1.36：這一項操作 LINE 的期間（記下前景之後到還原前景）在 LINE 視窗外圍顯示光暈。
   const glowReader = createLineWindowReader(sendClient);
   const sendGlow = createSendGlow({ readWindows: (signal) => glowReader.read(signal), pollMs: SEND_CONFIG.glowPollMs });
@@ -896,7 +898,10 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     findWindow: async (title, signal, expectation) => {
       const startedAt = Date.now();
       let route: string | null = null;
-      const found = await finder.find(title, signal, expectation, { backgroundOnly: true, onRoute: (value) => { route = value; } });
+      const found = await finder.find(title, signal, expectation, { backgroundOnly: true, onRoute: (value) => {
+        route = value;
+        if (value === 'all' || value === 'message') lineBroughtFront = true;
+      } });
       // 0.1.39：只記開啟結果、耗時（含等使用者閒置的時間）與走的路（route），不記聊天室。
       logger.info('send', 'chat_window', found.ok ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, elapsedMs: Date.now() - startedAt }
         : { ok: false, code: found.code, cause: found.cause ?? null, route, elapsedMs: Date.now() - startedAt });
@@ -910,13 +915,14 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       if (!filled.ok) sendGlow.setAlert(false);
       // 只記輸入方式（background／foreground），不記內容。
       if (filled.ok) logger.info('send', 'input_mode', { mode: filled.inputMode });
-      lastInputMode = filled.ok ? filled.inputMode : null;
+      if (filled.ok && filled.inputMode === 'foreground') lineBroughtFront = true;
       return filled;
     },
     pressEnter: async (title, text, signal, gate, chatType) => {
       try { return await sendAction.pressEnter(title, text, signal, gate, chatType); } finally { sendGlow.setAlert(false); }
     },
     captureForeground: async (signal) => {
+      lineBroughtFront = false;
       const prev = await sendAction.captureForeground(signal);
       // 讀不到前景時這一項不會呼叫 restoreForeground，所以只在有值時亮光暈，避免光暈不會熄滅。
       if (prev !== null) sendGlow.start();
@@ -926,9 +932,8 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       sendGlow.stop();
       // 只記代碼（決定、是否還原、方法），不記視窗。
       const restored = await sendAction.restoreForeground(prev, signal);
-      // 0.1.19：背景輸入時 LINE 本來就沒有被拉到前景，skip_user_moved 會被誤讀成「使用者在送出途中切走」（對聊實測），改記 not_needed。
-      const decision = lastInputMode === 'background' && restored.decision === 'skip_user_moved' ? 'not_needed' : restored.decision;
-      lastInputMode = null;
+      const decision = !lineBroughtFront && restored.decision === 'skip_user_moved' ? 'not_needed' : restored.decision;
+      lineBroughtFront = false;
       logger.info('send', 'foreground', { decision, restored: restored.restored, method: restored.method });
     },
     checkResult: (title, text, before, signal, inputText, chatType) => resultChecker.check(title, text, before, signal, inputText, chatType),
@@ -946,7 +951,7 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
       const pasted = await imagePaster.pasteImage(title, path, signal, chatType);
       if (!pasted.ok) sendGlow.setAlert(false);
       if (pasted.ok) logger.info('send', 'input_mode', { mode: pasted.inputMode, media: 'image' });
-      lastInputMode = pasted.ok ? pasted.inputMode : null;
+      if (pasted.ok && pasted.inputMode === 'foreground') lineBroughtFront = true;
       return pasted;
     },
     pressImageEnter: async (title, signal, gate, chatType) => {
@@ -954,6 +959,7 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     },
     sendFile: async (title, path, signal, chatType) => {
       sendGlow.setAlert(true);
+      lineBroughtFront = true;
       try { return await fileSender.sendFile(title, path, signal, chatType); } finally { sendGlow.setAlert(false); }
     },
     checkMedia: (title, media, before, signal, chatType) => mediaResultChecker.checkMedia(title, media, before, signal, chatType),
@@ -1359,7 +1365,12 @@ async function startMcpServer(): Promise<void> {
       } finally {
         if (prevForeground !== null) {
           const restored = await findForeground.restoreForeground(prevForeground, signal).catch(() => null);
-          if (restored) logger.info('send', 'foreground', { decision: restored.decision, restored: restored.restored, method: restored.method, action: 'find' });
+          // 沒走會切前景的路（切「全部」、訊息搜尋）時 skip_user_moved 只表示 LINE 本來就不在前景，記 not_needed（同送出）。
+          const broughtFront = route === 'all' || route === 'message';
+          if (restored) {
+            logger.info('send', 'foreground', { decision: !broughtFront && restored.decision === 'skip_user_moved' ? 'not_needed' : restored.decision,
+              restored: restored.restored, method: restored.method, action: 'find' });
+          }
         }
       }
       logger.info('send', 'chat_window', found.ok
