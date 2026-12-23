@@ -18,7 +18,14 @@ internal static partial class LineUia {
         foreach (WindowTree t in scene.ChatWindows) results.Add(Evaluate(c, t, failed));
       }
     }
-    if (failed.Count > 0) throw new UiaFailure("uia_structure_mismatch").With("failed", failed).With("checkpoints", results);
+    if (failed.Count > 0) {
+      bool languageOnly = results.TrueForAll(delegate (object o) {
+        var d = (Dictionary<string, object>)o;
+        object reason;
+        return !d.TryGetValue("reason", out reason) || (string)reason == "language";
+      });
+      throw new UiaFailure(languageOnly ? "uia_language_unsupported" : "uia_structure_mismatch").With("failed", failed).With("checkpoints", results);
+    }
     return results;
   }
 
@@ -42,6 +49,7 @@ internal static partial class LineUia {
       }
       if (reason == null && c.NameNonEmpty && LiveName(n).Length == 0) reason = "name_empty";
     }
+    if (reason == null && c.NameIn != null && !selected.Exists(delegate (Node n) { return c.NameIn.Contains(LiveName(n)); })) reason = "language";
     r["status"] = reason == null ? "pass" : "fail";
     r["matched"] = selected.Count;
     if (reason != null) {

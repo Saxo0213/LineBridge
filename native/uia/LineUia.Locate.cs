@@ -37,11 +37,15 @@ internal static partial class LineUia {
       Array.Resize(ref fields, fields.Length - kind.ListTrailingFields);
     }
     int last = fields.Length - 1;
-    // T8.2：英文介面的日期「December 8, 2026」本身含分隔字串，佔兩欄。先決定日期佔幾欄，再判斷未讀數：
-    // 最後兩欄合起來符合 SplitDateLabel，而且前面至少還有一欄 → 日期佔兩欄。
-    string splitDate = f.SplitDateLabel != null && fields.Length >= 3
-      ? fields[last - 1] + f.Separator + fields[last] : null;
-    int dateSpan = splitDate != null && f.SplitDateLabel.IsMatch(splitDate) ? 2 : 1;
+    // T8.2：日期本身可能含分隔字串：英文「December 8, 2026」佔兩欄，拉美西班牙文「10, diciembre, 2026」佔三欄。
+    // 先決定日期佔幾欄，再判斷未讀數：最後三欄（再來是兩欄）合起來符合 SplitDateLabel，而且前面至少還有一欄 → 日期佔那麼多欄。
+    string splitDate = null;
+    int dateSpan = 1;
+    for (int span = 3; span >= 2 && f.SplitDateLabel != null; span--) {
+      if (fields.Length < span + 1) continue;
+      string joined = String.Join(f.Separator, fields, fields.Length - span, span);
+      if (f.SplitDateLabel.IsMatch(joined)) { splitDate = joined; dateSpan = span; break; }
+    }
     int start = 0;
     // 未讀數欄後面至少還要有一欄預覽和日期欄
     if (fields.Length - dateSpan >= 2) {
@@ -65,7 +69,7 @@ internal static partial class LineUia {
         if (members.HasValue) { info.MemberCount = members; memberAt = i; break; }
       }
     }
-    if (dateSpan == 2) info.DateLabel = splitDate;
+    if (dateSpan > 1) info.DateLabel = splitDate;
     else if (fields.Length - start >= 2 && memberAt != last) info.DateLabel = fields[last];
     // 聊天室名稱：沒有「N人」欄，或「N人」欄緊接在 title（與未讀數）後面 → 名稱就是 title。
     // 「N人」欄前面還有其他欄位 → 那些欄位可能是未命名群組的成員（T5.1 同名實測：第一個成員和 title 同名的未命名群組），
@@ -97,10 +101,12 @@ internal static partial class LineUia {
   /// 聊天室類型：標題列通話鈕的 Name（LINE 介面文字，不是使用者取的名稱）。1:1＝「撥號」，群組＝「開始通話」
   /// （research-filter-group.md B）。其他（含沒有通話鈕）回 unknown。
   /// </summary>
+  /// 白名單 chatKind.either 的 Name（兩種西班牙文 1:1 和群組都是「Llamar」）→ either：有通話鈕，但分不出 1:1 或群組。
   internal static string ChatKindOf(string callButtonName, Profile p) {
     if (callButtonName == null) return "unknown";
     if (p.ChatKindOneToOne.Contains(callButtonName)) return "one_to_one";
     if (p.ChatKindGroup.Contains(callButtonName)) return "group";
+    if (p.ChatKindEither.Contains(callButtonName)) return "either";
     return "unknown";
   }
 
@@ -120,6 +126,7 @@ internal static partial class LineUia {
   /// 回傳成功的那一個的位置；-1 = 下一輪再讀。相符超過一個 → uia_open_title_ambiguous（無法確定是這次開啟的候選）；
   /// 有標題讀不到的 → -1（資料不完整時不宣告唯一相符）；group_suffix 但 chatKind 是 one_to_one → uia_chat_kind_mismatch
   /// （名稱本身帶「, N人」的 1:1）；group_suffix 但 chatKind 還是 unknown → -1（通話鈕還沒出現）。
+  /// group_suffix 而 chatKind 是 either（介面語言的通話鈕分不出種類）→ 當作群組。這些語言擋不住「名稱本身帶「, N人」的 1:1」（F3〈多語系〉）。
   /// </summary>
   internal static int DecideOpened(IList<string> matches, IList<string> kinds) {
     int found = -1, count = 0;
@@ -130,7 +137,7 @@ internal static partial class LineUia {
     if (count == 0 || matches.Contains("unknown")) return -1;
     if (matches[found] != "group_suffix") return found;
     if (kinds[found] == "one_to_one") throw new UiaFailure("uia_chat_kind_mismatch");
-    return kinds[found] == "group" ? found : -1;
+    return kinds[found] == "group" || kinds[found] == "either" ? found : -1;
   }
 
   static int? CountOf(Regex pattern, string field) {

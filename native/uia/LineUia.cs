@@ -91,6 +91,7 @@ internal static partial class LineUia {
     "uia_main_window_not_found",    // 找不到主視窗（例如縮到系統匣）
     "uia_main_window_ambiguous",    // 同時有多個主視窗
     "uia_structure_mismatch",       // 白名單檢查點失敗（回應帶 failed、checkpoints）
+    "uia_language_unsupported",     // 結構相符，但介面語言的字樣不在白名單（失敗的檢查點都是 nameIn；回應帶 failed、checkpoints）
     "uia_chat_tab_not_active",      // 不在「聊天」分頁（主視窗沒有 MainChatPanel）
     "uia_filter_not_found",         // 找不到聊天清單篩選「全部」鈕，或不只一個（回應帶 matched）
     "uia_filter_switch_failed",     // 送鍵前焦點不在「全部」鈕（不送鍵）；或送鍵後焦點不在「全部」、主視窗輸入框 Value 改變（帶 draftChanged）
@@ -224,6 +225,7 @@ internal static partial class LineUia {
     public string ControlType;
     public string[] Patterns = new string[0];
     public bool NameNonEmpty;
+    public HashSet<string> NameIn;  // 介面語言檢查：選到的節點至少一個的 Name 在這個白名單欄位裡（expect.nameIn 寫欄位名）；null = 不檢查
   }
 
   internal sealed class NameFormat {
@@ -266,6 +268,7 @@ internal static partial class LineUia {
     public string ChatKindClass;      // 標題列通話鈕的 ClassName
     public HashSet<string> ChatKindOneToOne;   // 1:1 的通話鈕 Name（T8.2 各語言）
     public HashSet<string> ChatKindGroup;      // 群組的通話鈕 Name（T8.2 各語言；和 1:1 不能有相同的 Name）
+    public HashSet<string> ChatKindEither;     // 1:1 和群組相同的通話鈕 Name（兩種西班牙文「Llamar」）；可省略
     public Selector MessageList;      // 聊天室的訊息清單（LcListView）
     public Selector MessageItem;      // 訊息清單的項目（Text，資訊全部在 Name）
     public NameFormat Format;
@@ -346,7 +349,8 @@ internal static partial class LineUia {
         p.ChatKindClass = Str(kind, "class");
         p.ChatKindOneToOne = Names(kind, "oneToOne");
         p.ChatKindGroup = Names(kind, "group");
-        if (p.ChatKindOneToOne.Overlaps(p.ChatKindGroup)) throw Invalid();
+        p.ChatKindEither = kind.ContainsKey("either") ? Names(kind, "either") : new HashSet<string>(StringComparer.Ordinal);
+        if (p.ChatKindOneToOne.Overlaps(p.ChatKindGroup) || p.ChatKindEither.Overlaps(p.ChatKindOneToOne) || p.ChatKindEither.Overlaps(p.ChatKindGroup)) throw Invalid();
         p.MessageList = Sel(Obj(v, "messageList"));
         p.MessageItem = Sel(Obj(v, "messageItem"));
         Dictionary<string, object> f = Obj(v, "nameFormat");
@@ -435,6 +439,10 @@ internal static partial class LineUia {
             if (!(nameNonEmpty is bool)) throw Invalid();
             cp.NameNonEmpty = (bool)nameNonEmpty;
           }
+          string nameIn = OptStr(e, "nameIn");
+          if (nameIn == "filterAllName") cp.NameIn = p.FilterAllName;
+          else if (nameIn == "sendFileName") cp.NameIn = p.SendFileName;
+          else if (nameIn != null) throw Invalid();
           p.Checkpoints.Add(cp);
         }
         list.Versions[p.Version] = p;
@@ -739,7 +747,7 @@ internal static partial class LineUia {
         object m, k;
         string ms = d != null && d.TryGetValue("match", out m) ? m as string : null;
         string ks = d != null && d.TryGetValue("chatKind", out k) ? k as string : null;
-        if ((ms != "exact" && ms != "group_suffix" && ms != "none" && ms != "unknown") || (ks != "one_to_one" && ks != "group" && ks != "unknown")) throw new UiaFailure("uia_argument_invalid").With("argument", "opened");
+        if ((ms != "exact" && ms != "group_suffix" && ms != "none" && ms != "unknown") || (ks != "one_to_one" && ks != "group" && ks != "either" && ks != "unknown")) throw new UiaFailure("uia_argument_invalid").With("argument", "opened");
         matches.Add(ms);
         kinds.Add(ks);
       }

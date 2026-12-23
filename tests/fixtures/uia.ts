@@ -39,6 +39,7 @@ export const UIA_ERROR_CODES = [
   'uia_main_window_not_found',
   'uia_main_window_ambiguous',
   'uia_structure_mismatch',
+  'uia_language_unsupported',
   'uia_chat_tab_not_active',
   'uia_filter_not_found',
   'uia_filter_switch_failed',
@@ -251,6 +252,26 @@ export const CHAT_ITEM_CASES: { label: string; title: string; name: string; expe
     name: 'Fake Group B, 3명, fake preview, 오후 3:09',
     expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, dateLabel: '오후 3:09' },
   },
+  // 26.7 其他介面語言（uia-survey/26.7.0.4043/names-by-language.md 實測格式）。
+  {
+    label: 'es-419: the date "10, diciembre, 2026" spans three fields and is one date label',
+    title: 'Fake Group B',
+    name: 'Fake Group B, 2, 3 personas, fake preview, 10, diciembre, 2026',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, unreadCount: 2,
+      dateLabel: '10, diciembre, 2026' },
+  },
+  {
+    label: 'th: named group with " คน" and a one-field date',
+    title: 'Fake Group B',
+    name: 'Fake Group B, 3 คน, fake preview, 10 ธันวาคม 2026',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, dateLabel: '10 ธันวาคม 2026' },
+  },
+  {
+    label: 'ru: named group with " чел."',
+    title: 'Fake Group B',
+    name: 'Fake Group B, 3 чел., fake preview, 10 декабря 2026 г.',
+    expected: { candidate: true, ...NO_INFO, chatName: 'Fake Group B', isGroup: true, memberCount: 3, dateLabel: '10 декабря 2026 г.' },
+  },
   {
     label: 'longer name with the same prefix is not a candidate',
     title: 'Fake Person A',
@@ -458,9 +479,10 @@ export const OWN_MESSAGE_SUFFIXES: readonly string[] = [
   '3:09 PM', '11:23 AM, Read',
   '午後 3:09', '午前 7:26, 既読',
   '오후 3:09', '오전 7:26, 읽음',
+  '下午 5:18, 已读', '15:09', '17:18, Okundu 2', '8:55, Прочтено', '8.55 น., อ่านแล้ว', '8:55 AM, Baca', '8:55, Leído',
 ];
 /** 不是時間欄或已讀欄的結尾：送出結果判斷不能當成自己的訊息。 */
-export const NOT_OWN_MESSAGE_SUFFIXES: readonly string[] = ['PM 3:09', '3:09PM', '15:09', '오후 3:09, Readed', '3:09 PM, 既読済'];
+export const NOT_OWN_MESSAGE_SUFFIXES: readonly string[] = ['PM 3:09', '3:09PM', '15:09:30', '15.09', '오후 3:09, Readed', '3:09 PM, 既読済'];
 /** OWN／NOT_OWN_MESSAGE_SUFFIXES 各自的預期回應（順序對應）。 */
 export const EXPECTED_OWN_SUFFIX_RESPONSES = OWN_MESSAGE_SUFFIXES.map(() => ({ ok: true, result: 'sent' }));
 export const EXPECTED_NOT_OWN_SUFFIX_RESPONSES = NOT_OWN_MESSAGE_SUFFIXES.map(() => ({ ok: true, result: 'unknown' }));

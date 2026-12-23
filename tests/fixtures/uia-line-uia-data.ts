@@ -138,8 +138,11 @@ export const OPENED_ACCEPT_CASE: ContractCase = {
     decide([{ match: 'exact', chatKind: 'one_to_one' }]),
     decide([{ match: 'exact', chatKind: 'unknown' }]),
     decide([{ match: 'group_suffix', chatKind: 'group' }]),
+    // 兩種西班牙文的通話鈕 1:1 和群組都是「Llamar」（either）：group_suffix 當作群組，exact 照樣接受。
+    decide([{ match: 'group_suffix', chatKind: 'either' }]),
+    decide([{ match: 'exact', chatKind: 'either' }]),
   ],
-  expected: repeat(3, { ok: true, chosen: 0 }),
+  expected: repeat(5, { ok: true, chosen: 0 }),
 };
 export const OPENED_WAIT_CASE: ContractCase = {
   requests: [decide([]), decide([{ match: 'group_suffix', chatKind: 'unknown' }])],
@@ -222,7 +225,8 @@ export const SEND_KEEP_POLLING_CASE: ContractCase = {
   expected: repeat(4, { ok: true, result: null }),
 };
 /** 跨日後第一則：LINE 先插入日期分隔項目（zh-TW／ja「2026年12月9日」、ko、en）再插入訊息，項目數多兩項（M5 §4.A 實測）。 */
-const DATE_SEPARATORS = ['2026年12月9日', '2026년 12월 9일', 'December 9, 2026'];
+const DATE_SEPARATORS = ['2026年12月9日', '2026년 12월 9일', 'December 9, 2026', '10 ธันวาคม 2026', '10 декабря 2026 г.',
+  '10, diciembre, 2026', '10 10e diciembre 10e 2026'];
 const DATE_SEPARATOR_LABEL = DATE_SEPARATORS[0];
 export const SEND_DATE_SEPARATOR_CASE: ContractCase = {
   requests: [
@@ -238,7 +242,7 @@ export const SEND_DATE_SEPARATOR_CASE: ContractCase = {
     poll({ value: '', afterCount: 6, afterPrev2: SEND_BASE.beforeLast, afterPrev: DATE_SEPARATOR_LABEL, afterLast: `${TEXT}, 上午 9:01`,
       timedOut: true }),
   ],
-  expected: [...repeat(4, SENT), ...repeat(3, UNKNOWN)],
+  expected: [...repeat(DATE_SEPARATORS.length + 1, SENT), ...repeat(3, UNKNOWN)],
 };
 export const SEND_FAILED_CASE: ContractCase = {
   requests: [poll({ value: TEXT, afterCount: 3, afterLast: SEND_BASE.beforeLast, timedOut: true })],
