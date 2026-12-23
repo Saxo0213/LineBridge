@@ -1345,13 +1345,23 @@ async function startMcpServer(): Promise<void> {
     };
   };
   const chatWindowFinder = createChatWindowFinder(uiaClient, UIA_CONFIG.chatWindow);
+  const findForeground = createSendAction(uiaClient, SEND_CONFIG.sendAction);
   const findTool = createFindChatWindowTool({ expectations, finder: {
     // 記開啟結果、耗時與走的路（route），不記聊天室。
     find: async (title, signal, expectation) => {
       const startedAt = Date.now();
       let route: string | null = null;
-      const found = await chatWindowFinder.find(title, signal, expectation,
-        { backgroundOnly: true, onRoute: (value) => { route = value; } });
+      // 切「全部」篩選（F3〈聊天清單搜尋〉）會把 LINE 拉到前景：和送出一樣先記下前景，找完還原。
+      const prevForeground = await findForeground.captureForeground(signal).catch(() => null);
+      let found: Awaited<ReturnType<typeof chatWindowFinder.find>>;
+      try {
+        found = await chatWindowFinder.find(title, signal, expectation, { backgroundOnly: true, onRoute: (value) => { route = value; } });
+      } finally {
+        if (prevForeground !== null) {
+          const restored = await findForeground.restoreForeground(prevForeground, signal).catch(() => null);
+          if (restored) logger.info('send', 'foreground', { decision: restored.decision, restored: restored.restored, method: restored.method, action: 'find' });
+        }
+      }
       logger.info('send', 'chat_window', found.ok
         ? { ok: true, window: found.window, alreadyOpen: found.alreadyOpen, route, elapsedMs: Date.now() - startedAt, action: 'find' }
         : { ok: false, code: found.code, cause: found.cause ?? null, route, elapsedMs: Date.now() - startedAt, action: 'find' });
