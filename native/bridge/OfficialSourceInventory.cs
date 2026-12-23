@@ -55,6 +55,11 @@ internal sealed class OfficialBuildIdentity {
 
 // Optional capability of an inventory environment. Environments that do not
 // provide it can only ever accept an exact, already-trusted build identity.
+// 〔補強〕LineBridge：列出 bin 底下的子資料夾（找 bin\<版本>\LINE.exe 用）。沒有實作的環境只看 bin\current。
+internal interface IOfficialExecutableLocator {
+  string[] EnumerateVersionDirectories(string binDirectory);
+}
+
 internal interface IOfficialExecutableInspector {
   // The executable's file version ("a.b.c.d"), or null when unreadable.
   string ReadFileVersion(string path);
@@ -199,6 +204,7 @@ internal static class OfficialSourceInventory {
   const long MaxWalBytes = 512L * 1024 * 1024;
   const int MaxEdbCandidates = 8;
   const int MaxLineProcesses = 16;
+  const int MaxExecutableCandidates = 16;
 
   // Legacy fixed-build gate: exactly one accepted identity, never a candidate.
   internal static OfficialSourceInventoryResult Inspect(string root, string buildVersion, int buildBytes, string buildSha256,
@@ -211,7 +217,7 @@ internal static class OfficialSourceInventory {
       IOfficialSourceInventoryEnvironment environment, bool requireWalShm = false) {
     if (environment == null || trust == null) throw new InvalidDataException();
     string fullRoot = Path.GetFullPath(root);
-    string executable = Path.Combine(fullRoot, "bin", "current", "LINE.exe");
+    string executable = SelectExecutable(fullRoot, environment);
     string databaseDirectory = Path.Combine(fullRoot, "Data", "db");
     RequireNoReparseAncestors(fullRoot, environment, true);
     RequireNoReparseAncestors(executable, environment, false);
@@ -289,6 +295,39 @@ internal static class OfficialSourceInventory {
     };
     RequireSameSource(inspected, environment);
     return inspected;
+  }
+
+  // 〔補強〕LineBridge：LINE 執行檔的位置不寫死。LINE 26.7 從 bin\<版本>\LINE.exe 啟動，bin\current 留著舊版
+  // （開發電腦實測：current 是 26.6.0.4004、執行中的是 26.7.0.4043），只看 bin\current 會回 process_missing。
+  // 候選是 bin\current\LINE.exe 和 bin\<版本號>\LINE.exe；用正在執行的 LINE 程序決定是哪一個。
+  // 剛好一個候選有執行中的程序就用它；不只一個回 process_ambiguous；都沒有時用 bin\current（之後照常回 process_missing）。
+  internal static string SelectExecutable(string fullRoot, IOfficialSourceInventoryEnvironment environment) {
+    string binDirectory = Path.Combine(fullRoot, "bin");
+    string current = Path.Combine(binDirectory, "current", "LINE.exe");
+    IOfficialExecutableLocator locator = environment as IOfficialExecutableLocator;
+    if (locator == null) return current;
+    List<string> candidates = new List<string> { current };
+    foreach (string directory in locator.EnumerateVersionDirectories(binDirectory)) {
+      string name = Path.GetFileName(directory);
+      if (!OfficialBuildTrust.IsValidVersion(name)) continue;
+      candidates.Add(Path.Combine(binDirectory, name, "LINE.exe"));
+      if (candidates.Count > MaxExecutableCandidates) throw new InvalidDataException("candidate_limit");
+    }
+    int[] processIds = environment.GetCandidateProcessIds();
+    if (processIds == null || processIds.Length == 0) return current;
+    if (processIds.Length > MaxLineProcesses) throw new InvalidDataException("process_limit");
+    string running = null;
+    foreach (string candidate in candidates) {
+      if (environment.InspectFile(candidate, true) == null) continue;
+      bool matched = false;
+      foreach (int processId in processIds) {
+        if (processId > 0 && environment.GetMatchingLineProcessCreationTime(processId, candidate) > 0) { matched = true; break; }
+      }
+      if (!matched) continue;
+      if (running != null) throw new InvalidDataException("process_ambiguous");
+      running = candidate;
+    }
+    return running ?? current;
   }
 
   // Stat-only inspection of one candidate database and its sidecars. Strict mode (the database that will be
@@ -419,7 +458,19 @@ internal static class OfficialSourceInventory {
   }
 }
 
-internal sealed class WindowsOfficialSourceInventoryEnvironment : IOfficialSourceInventoryEnvironment, IOfficialExecutableInspector {
+internal sealed class WindowsOfficialSourceInventoryEnvironment : IOfficialSourceInventoryEnvironment, IOfficialExecutableInspector, IOfficialExecutableLocator {
+  // 〔補強〕只列一層子資料夾；跳過 reparse point（junction、symlink），不跟進去。
+  public string[] EnumerateVersionDirectories(string binDirectory) {
+    List<string> directories = new List<string>();
+    if (!Directory.Exists(binDirectory)) return directories.ToArray();
+    foreach (string path in Directory.EnumerateDirectories(binDirectory, "*", SearchOption.TopDirectoryOnly)) {
+      if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+      directories.Add(path);
+      if (directories.Count > 64) break;
+    }
+    return directories.ToArray();
+  }
+
   [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct ProcessEntry32 {
     internal uint Size;
     internal uint Usage;
