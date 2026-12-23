@@ -3,7 +3,7 @@ export { NO_CALL, type CallPhase, type CallState } from './call-types.js';
 
 /** 錯誤代碼清單（ARCHITECTURE〈錯誤代碼〉）。 */
 export const CALL_ERROR_CODES = [
-  'call_not_found', 'call_not_ringing', 'call_not_active', 'call_action_failed', 'call_action_unavailable', 'call_watch_unavailable',
+  'call_not_found', 'call_not_ringing', 'call_not_active', 'call_action_failed', 'call_action_unavailable', 'call_watch_unavailable', 'call_language_unsupported',
   'stream_hello_invalid', 'stream_hello_timeout', 'stream_token_invalid', 'stream_unavailable',
   'media_device_unavailable', 'media_unavailable', 'media_frame_invalid', 'media_failed', 'media_device_not_set',
 ] as const;

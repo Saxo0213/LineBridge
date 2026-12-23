@@ -26,6 +26,8 @@ import {
   CONTENT_PREEXISTING_CASES,
   CONTENT_SHARED_MESSAGE_CASE,
   CONTENT_SINGLE_MISMATCH_CASE,
+  CONTENT_LANGUAGE_SUPPORTED_CASE,
+  CONTENT_LANGUAGE_UNSUPPORTED_CASE,
   CONTENT_SWAPPED_CASE,
   CONTENT_UNVERIFIABLE_CASE,
   CONTENT_VERIFY_FAILED_CASES,
@@ -228,6 +230,11 @@ describe('createChatWindowFinder with message content (F3 同名聊天室)', () 
 
   it('checks content even for a single listed candidate when the DB has other same-name chats', async () => {
     expect(await findWithContent(CONTENT_SINGLE_MISMATCH_CASE)).toEqual(CONTENT_SINGLE_MISMATCH_CASE.expected);
+  });
+
+  it('refuses same-name chats when the LINE interface language does not support content matching', async () => {
+    expect(await findWithContent(CONTENT_LANGUAGE_UNSUPPORTED_CASE)).toEqual(CONTENT_LANGUAGE_UNSUPPORTED_CASE.expected);
+    expect(await findWithContent(CONTENT_LANGUAGE_SUPPORTED_CASE)).toEqual(CONTENT_LANGUAGE_SUPPORTED_CASE.expected);
   });
 
   it('refuses when the target is not plain text, and never returns item names', async () => {

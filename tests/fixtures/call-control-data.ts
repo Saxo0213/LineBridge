@@ -22,6 +22,7 @@ export const CALL_ACTION_CODE_CASES = [
   { code: 'uia_call_not_active', expected: 'call_not_active' },
   { code: 'uia_call_action_unavailable', expected: 'call_action_unavailable' },
   { code: 'uia_call_unsupported', expected: 'call_watch_unavailable' },
+  { code: 'uia_language_unsupported', expected: 'call_language_unsupported' },
   { code: 'uia_call_answer_timeout', expected: 'call_action_failed' },
   { code: 'uia_client_timeout', expected: 'call_action_failed' },
 ] as const;

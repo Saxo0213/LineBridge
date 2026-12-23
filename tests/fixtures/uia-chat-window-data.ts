@@ -243,6 +243,19 @@ export const CONTENT_SINGLE_MISMATCH_CASE: ContentFinderCase = {
   expectation: WINDOW_EXPECTATION,
   expected: { ok: false, code: 'chat_window_content_mismatch', lineVersion: MEASURED_VERSION },
 };
+/** F3〈介面語言〉：LineUia 回報目前的介面語言不支援內容比對 → 不比對、不改用訊息搜尋開啟（open_chat_by_message 會開到錯的聊天室）。 */
+export const CONTENT_LANGUAGE_UNSUPPORTED_CASE: ContentFinderCase = {
+  table: { find_chat: { ...TWINS, language: 'en', features: ['delete', 'call'] }, open_chat_by_message: OPENED, open_chat: OPENED },
+  expectation: WINDOW_EXPECTATION,
+  expected: { ok: false, code: 'chat_window_language_unsupported', cause: 'en', lineVersion: MEASURED_VERSION },
+};
+/** 介面語言支援內容比對時照原本的流程（同 CONTENT_SINGLE_MISMATCH_CASE）。 */
+export const CONTENT_LANGUAGE_SUPPORTED_CASE: ContentFinderCase = {
+  table: { find_chat: { ok: true, version: MEASURED_VERSION, candidates: [contentItem(1, 'fake bye')], language: 'zh-TW',
+    features: ['delete', 'call', 'contentMatch'] }, open_chat_by_message: MESSAGE_NOT_FOUND },
+  expectation: WINDOW_EXPECTATION,
+  expected: { ok: false, code: 'chat_window_content_mismatch', lineVersion: MEASURED_VERSION },
+};
 export const CONTENT_UNVERIFIABLE_CASE: ContentFinderCase = {
   table: { find_chat: TWINS, open_chat_by_message: MESSAGE_NOT_FOUND },
   expectation: { ...WINDOW_EXPECTATION, target: { kind: 'unknown' } },

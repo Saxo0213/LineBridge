@@ -91,7 +91,8 @@ internal static partial class LineUia {
     "uia_main_window_not_found",    // 找不到主視窗（例如縮到系統匣）
     "uia_main_window_ambiguous",    // 同時有多個主視窗
     "uia_structure_mismatch",       // 白名單檢查點失敗（回應帶 failed、checkpoints）
-    "uia_language_unsupported",     // 結構相符，但介面語言的字樣不在白名單（失敗的檢查點都是 nameIn；回應帶 failed、checkpoints）
+    "uia_language_unsupported",     // 結構相符，但介面語言的字樣不在白名單（失敗的檢查點都是 nameIn；回應帶 failed、checkpoints），
+                                    // 或這個功能不支援目前的介面語言（回應帶 language、feature；碰 LINE 之前就回）
     "uia_chat_tab_not_active",      // 不在「聊天」分頁（主視窗沒有 MainChatPanel）
     "uia_filter_not_found",         // 找不到聊天清單篩選「全部」鈕，或不只一個（回應帶 matched）
     "uia_filter_switch_failed",     // 送鍵前焦點不在「全部」鈕（不送鍵）；或送鍵後焦點不在「全部」、主視窗輸入框 Value 改變（帶 draftChanged）
@@ -280,6 +281,8 @@ internal static partial class LineUia {
     public InputMenuSpec InputMenu;   // 0.1.48：輸入框右鍵選單（背景貼上）；白名單沒有時為 null，只用 Ctrl+V
     public CallSpec Call;             // T11.6：通話視窗（F9〈LINE 通話視窗〉）；白名單沒有時為 null，call_state／call_action 回 uia_call_unsupported
     public FileDialogSpec FileDialog; // T6.3：選檔視窗（Win32）
+    public Dictionary<string, string> LanguageBySearchBox = new Dictionary<string, string>(StringComparer.Ordinal);  // 搜尋框 Name → 介面語言代碼
+    public Dictionary<string, HashSet<string>> FeatureLanguages = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);  // 功能 → 可用語言
     public ChatSearchSpec ChatSearch; // 0.1.40：聊天清單搜尋框（白名單沒有時為 null，find_chat/open_chat 的 search 回 uia_search_unsupported）
     public DeleteSpec MessageDelete;  // F3〈刪除訊息〉：社群從所有成員端刪除；白名單沒有時為 null，delete_message 回 uia_delete_unsupported
     public MentionSpec Mention;       // F3〈標註〉：輸入框上方的標註名單；白名單沒有時為 null，set_text 的 mentions 回 uia_mention_unavailable
@@ -395,6 +398,26 @@ internal static partial class LineUia {
           p.ChatSearch.ChatsSection = Names(cs, "chatsSection");
           if (cs.ContainsKey("messagesSection")) p.ChatSearch.MessagesSection = Names(cs, "messagesSection");
           p.ChatSearch.SectionSuffix = Names(cs, "sectionSuffix");
+        }
+        if (v.ContainsKey("uiLanguages")) {
+          // 介面語言：語言代碼 → 聊天清單搜尋框的 Name（各語言不同，簡繁中文「全部」相同所以不用篩選鈕）。
+          if (p.ChatSearch == null) throw Invalid();
+          Dictionary<string, object> langs = Obj(v, "uiLanguages");
+          foreach (KeyValuePair<string, object> e in langs) {
+            if (String.IsNullOrEmpty(e.Key)) throw Invalid();
+            foreach (string name in Names(langs, e.Key)) {
+              if (p.LanguageBySearchBox.ContainsKey(name)) throw Invalid();
+              p.LanguageBySearchBox[name] = e.Key;
+            }
+          }
+          // 功能 → 可用的介面語言（delete、call、contentMatch）。沒列的功能不限語言。
+          Dictionary<string, object> features = Obj(v, "languageFeatures");
+          foreach (KeyValuePair<string, object> e in features) {
+            if (e.Key != "delete" && e.Key != "call" && e.Key != "contentMatch") throw Invalid();
+            HashSet<string> codes = Names(features, e.Key);
+            foreach (string code in codes) if (!langs.ContainsKey(code)) throw Invalid();
+            p.FeatureLanguages[e.Key] = codes;
+          }
         }
         if (v.ContainsKey("call")) p.Call = ParseCallSpec(Obj(v, "call"));
         if (v.ContainsKey("messageDelete")) p.MessageDelete = ParseDeleteSpec(Obj(v, "messageDelete"));
@@ -1057,8 +1080,13 @@ internal static partial class LineUia {
     if (command == "call_state" || command == "call_action") {
       try {
         Profile callProfile = RequireProfile(whitelist, line.Version);
-        // 借用其他版本的結構時，通話指令也先跑結構檢查點（自檢）。
-        if (callProfile.Version != line.Version) CheckStructure(callProfile, Observe(line, callProfile));
+        // 借用其他版本的結構時，通話指令也先跑結構檢查點（自檢）。通話的字樣只收部分介面語言：不支援時不碰通話視窗。
+        bool borrowed = callProfile.Version != line.Version;
+        if (borrowed || callProfile.FeatureLanguages.ContainsKey("call")) {
+          Scene callScene = Observe(line, callProfile);
+          if (borrowed) CheckStructure(callProfile, callScene);
+          RequireFeature(callProfile, callScene, "call");
+        }
         return command == "call_state" ? CallState(callProfile, line) : CallAction(callProfile, line, callAction);
       } catch (UiaFailure f) {
         if (!f.Extra.ContainsKey("version")) f.Extra["version"] = line.Version;
@@ -1095,13 +1123,16 @@ internal static partial class LineUia {
         r["supported"] = true;
         if (profile.Version != line.Version) r["profileVersion"] = profile.Version;
         r["checkpoints"] = checkpoints;
-        return r;
+        return WithLanguage(r, profile, scene);
       }
+      // 字樣只收部分介面語言的功能：不支援目前的語言時，在碰 LINE 之前回 uia_language_unsupported。
+      if (command == "delete_message") RequireFeature(profile, scene, "delete");
+      if (command == "open_chat_by_message") RequireFeature(profile, scene, "contentMatch");
       // find_chat、open_chat 都先把篩選切回「全部」，兩次列舉的清單才一致，也不會漏掉同名候選。
       // 0.1.21：currentFilter 時沿用目前的篩選（不碰焦點）。
-      if (command == "find_chat" && search) return FindChatBySearch(profile, scene, line, title, chatKind, pollMs);
+      if (command == "find_chat" && search) return WithLanguage(FindChatBySearch(profile, scene, line, title, chatKind, pollMs), profile, scene);
       if (command == "find_chat") {
-        return FindChat(profile, currentFilter ? scene : EnsureAllFilter(profile, scene, line, pollMs), title, chatKind, line.Version);
+        return WithLanguage(FindChat(profile, currentFilter ? scene : EnsureAllFilter(profile, scene, line, pollMs), title, chatKind, line.Version), profile, scene);
       }
       if (command == "open_chat") {
         return OpenChat(profile, currentFilter || search ? scene : EnsureAllFilter(profile, scene, line, pollMs), line, index, title, itemName, chatKind,

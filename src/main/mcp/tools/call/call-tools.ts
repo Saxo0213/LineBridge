@@ -57,7 +57,8 @@ const callIdProperty = { type: 'string', minLength: 1, maxLength: 100, descripti
 const REGISTERED_NOTE = 'Needs an agent token, sent as `Authorization: Bearer lbt_…`; get one with request_agent_registration '
   + '(the user confirms on the LineBridge dashboard) or from the user ("Comms" page, "Agent registration"). '
   + 'A token works only for the LINE account it was registered for (the `aN` part of the token); after the user switches the LINE account, '
-  + 'register again for that account.';
+  + 'register again for that account. Calls work only when the LINE app is set to Traditional Chinese; in other LINE interface languages '
+  + 'the call tools report `call_language_unsupported` and do not touch the call window.';
 
 export const CALL_TOOL_DEFINITIONS = {
   get_call_state: {

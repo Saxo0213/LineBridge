@@ -46,6 +46,8 @@
       "mention": { "list": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/UserMentionSuggester/LcListView$" }, "item": { "chain": "^(AllInOneWindow|ChatWindow)/.*/ChatMessagePanel/.*/ChatMessageView/UserMentionSuggester/LcListView/_$", "controlType": "Button" } },
       "fileDialog": { "class": "#32770", "title": "開啟", "openId": 1, "cancelId": 2, "fileNameId": 1148, "openText": "開啟(&O)", "cancelText": "取消" },
       "chatSearch": { "box": { "chain": "^AllInOneWindow/.*/MainChatPanel/LcWidget/LcTextField$", "controlType": "Edit" }, "chatsSection": ["聊天", "Chats", "トーク", "대화", "แชท", "Sohbet", "Чаты", "Obrolan", "Chat"], "messagesSection": ["訊息", "Messages", "メッセージ", "메시지", "信息", "ข้อความ", "Mesaj", "сообщение", "Pesan", "Mensajes"], "sectionSuffix": [", 關閉清單", ", Close list", ", リストを閉じる", ", 목록 닫기", ", 关闭列表", ", ปิดรายการ", ", Listeyi kapat", ", Закрыть список", ", Tutup Daftar", ", Cerrar lista"] },
+      "uiLanguages": { "zh-TW": "搜尋聊天和訊息", "en": "Search for chats and messages", "ja": "トークルームとメッセージ検索", "ko": "대화방 또는 메시지 검색", "zh-CN": "搜索聊天和信息", "th": "ค้นหาข้อความและห้องแชท", "tr": "Sohbet ve Mesajları Arama", "ru": "Поиск чатов и сообщений", "id": "Cari Obrolan dan Pesan", "es-419": "Buscar en chats y mensajes", "es-ES": "Buscar chats y mensajes" },
+      "languageFeatures": { "delete": ["zh-TW"], "call": ["zh-TW"], "contentMatch": ["zh-TW"] },
       "checkpoints": [
         {
           "id": "CH-01", "window": "main", "appliesIf": null,

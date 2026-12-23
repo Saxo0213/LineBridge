@@ -27,7 +27,9 @@ export type { DeleteAction, DeleteActionConfig, DeleteActionErrorCode, DeleteAct
 export { callActionCode, createCallControl, parseCallState } from './act/call-control.js';
 export type { CallControl, CallControlAction, CallControlErrorCode, ObservedCallState } from './act/call-control.js';
 export type { FileDialogConfig, FileDialogErrorCode, FileDialogSender, SendFileResult } from './act/file-dialog.js';
-// 檢查層：狀態檢查、結果檢查（T5.3），由系統組合。
+// 檢查層：狀態檢查、結果檢查（T5.3），由系統組合。介面語言檢查（F3〈介面語言〉）。
+export { createLanguageCheck, languageAllows } from './check/language-check.js';
+export type { LanguageCheck, LanguageCheckResult, LanguageFeature } from './check/language-check.js';
 export { createStateChecker, STATE_CHECK_ERROR_CODES, stateCheckCode } from './check/state-check.js';
 export type { StateChecker, StateCheckErrorCode, StateCheckResult } from './check/state-check.js';
 export { createResultChecker, RESULT_CHECK_ERROR_CODES, SEND_RESULTS } from './check/result-check.js';

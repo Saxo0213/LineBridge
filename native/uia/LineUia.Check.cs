@@ -29,6 +29,43 @@ internal static partial class LineUia {
     return results;
   }
 
+  /// 介面語言：主視窗聊天清單搜尋框的 Name 對到白名單 uiLanguages 的代碼。搜尋框不在（不在「聊天」分頁）或對不上 → null。
+  static string DetectLanguage(Profile profile, Scene scene) {
+    if (profile.ChatSearch == null || profile.LanguageBySearchBox.Count == 0) return null;
+    foreach (Node n in scene.Main.Nodes) {
+      if (!Matches(profile.ChatSearch.Box, n)) continue;
+      string code;
+      if (profile.LanguageBySearchBox.TryGetValue(LiveName(n), out code)) return code;
+    }
+    return null;
+  }
+
+  /// 這個功能能不能用在目前的介面語言：白名單沒限制、或語言讀不出來（照原本的流程，字樣對不上時各指令自己失敗）→ true。
+  internal static bool FeatureAllowed(Profile profile, string language, string feature) {
+    HashSet<string> codes;
+    return language == null || !profile.FeatureLanguages.TryGetValue(feature, out codes) || codes.Contains(language);
+  }
+
+  /// 功能不支援目前的介面語言時，在碰 LINE 之前回 uia_language_unsupported。
+  static void RequireFeature(Profile profile, Scene scene, string feature) {
+    string language = DetectLanguage(profile, scene);
+    if (!FeatureAllowed(profile, language, feature)) {
+      throw new UiaFailure("uia_language_unsupported").With("language", language).With("feature", feature);
+    }
+  }
+
+  /// version、find_chat 的回應：介面語言與可用的功能（語言讀不出來時 language 是 null，features 列出全部）。
+  static Dictionary<string, object> WithLanguage(Dictionary<string, object> r, Profile profile, Scene scene) {
+    string language = DetectLanguage(profile, scene);
+    var features = new List<object>();
+    foreach (string feature in new string[] { "delete", "call", "contentMatch" }) {
+      if (FeatureAllowed(profile, language, feature)) features.Add(feature);
+    }
+    r["language"] = language;
+    r["features"] = features;
+    return r;
+  }
+
   static Dictionary<string, object> Evaluate(Checkpoint c, WindowTree tree, List<string> failed) {
     var r = new Dictionary<string, object>();
     r["id"] = c.Id;

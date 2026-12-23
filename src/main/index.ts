@@ -39,7 +39,7 @@ import { callVisible, createApprovalBroker, createPermissionGuard, createSendRec
   type ApprovalBroker,
   type PermissionGuardConfig, type PermissionStore, type PermissionToolCall, type ResolvedTargets } from './permissions/index.js';
 import { collectPlainTexts, createCallControl, createChatWindowFinder, createDeleteAction, deleteNeighborNames, listedMessageNames,
-  createFileDialogSender, createImagePaster, createResultChecker, createSendAction,
+  createFileDialogSender, createImagePaster, createLanguageCheck, createResultChecker, createSendAction,
   createLineWindowReader, createStateChecker, createUiaClient,
   previewExpectation, recentTextMessages, type ChatContentExpectation, type ExpectedMessage, type ListedMessage, type StoredMessage } from './uia/index.js';
 import type { McpMessageRecord } from '../shared/mcp-schemas.js';
@@ -951,9 +951,20 @@ function createSendWiring(db: DatabaseSync, binDir: string, permissionStore: Per
     whitelistPath: join(binDir, UIA_CONFIG.whitelistName),
     timeoutMs: SEND_CONFIG.deleteRequestTimeoutMs,
   }), SEND_CONFIG.deleteAction);
+  // F3〈介面語言〉：刪除用的字樣只收部分介面語言；不支援時在找聊天室（打字進搜尋框）之前就回失敗。
+  const languageCheck = createLanguageCheck(createUiaClient({
+    exePath: join(binDir, UIA_CONFIG.exeName),
+    whitelistPath: join(binDir, UIA_CONFIG.whitelistName),
+    timeoutMs: UIA_CONFIG.requestTimeoutMs,
+  }));
   const deleteTool = createDeleteMessageTool<ChatContentExpectation>({
     lookup,
     findWindow: async (title, signal, expectation) => {
+      const language = await languageCheck.supports('delete', signal);
+      if (!language.ok) {
+        logger.info('send', 'chat_window', { ok: false, code: language.code, cause: language.cause, action: 'delete' });
+        return language;
+      }
       const startedAt = Date.now();
       let route: string | null = null;
       let searchCode: string | null = null;

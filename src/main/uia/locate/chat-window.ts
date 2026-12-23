@@ -28,13 +28,15 @@ import { uiaCauseOf, type UiaClient, type UiaResponse } from '../uia-client.js';
  * - `chat_window_verify_failed`：開啟後訊息清單沒有任何一則和目標聊天室的訊息相符；聊天室已開啟，但不能當成目標聊天室（cause：read_messages 失敗時的代碼）。
  * - `chat_window_same_name_open`：要用訊息內容確認，open_chat 因已有標題相符的聊天室開著而沒有點開候選，而開著的那個比對失敗：
  *   它是另一個同名聊天室（cause：uia_open_title_preexisting）。使用者先在 LINE 切到別的聊天室再試。
+ * - `chat_window_language_unsupported`：要用訊息內容確認（DB 有同名聊天室），但 LINE 目前的介面語言不支援內容比對
+ *   （find_chat 回應的 features 沒有 contentMatch；cause 是語言代碼）。不點開任何候選。
  * - `chat_window_find_failed`：find_chat 失敗（cause：例如 uia_version_unsupported、uia_filter_switch_failed、uia_client_timeout）。
  * - `chat_window_open_failed`：open_chat 失敗（cause：例如 uia_candidate_changed、uia_open_title_mismatch、uia_chat_kind_mismatch）。
  * - `chat_window_bad_response`：LineUia 的成功回應缺少必要欄位。
  */
 export const CHAT_WINDOW_ERROR_CODES = ['chat_window_not_found', 'chat_window_ambiguous', 'chat_window_name_uncertain',
   'chat_window_content_unverifiable', 'chat_window_content_mismatch', 'chat_window_verify_failed', 'chat_window_same_name_open',
-  'chat_window_find_failed', 'chat_window_open_failed', 'chat_window_bad_response'] as const;
+  'chat_window_language_unsupported', 'chat_window_find_failed', 'chat_window_open_failed', 'chat_window_bad_response'] as const;
 export type ChatWindowErrorCode = typeof CHAT_WINDOW_ERROR_CODES[number];
 
 /** find_chat 的一個候選（回傳給呼叫者的欄位；不含清單項目原始 Name）。 */
@@ -180,6 +182,11 @@ function choose(candidates: ParsedCandidate[], title: string, found: UiaResponse
     return decision.action === 'open' ? { index: decision.index } : { result: failed(decision.code, found, listed) };
   }
   if (candidates.some((candidate) => candidate.itemName === null)) return { result: failed('chat_window_bad_response', found) };
+  // F3〈介面語言〉：內容比對用的格式只收部分介面語言。LineUia 回報目前的語言不支援時，不比對、也不改用訊息搜尋開啟。
+  if (Array.isArray(found.features) && typeof found.language === 'string' && !found.features.includes('contentMatch')) {
+    const lineVersion = versionOf(found);
+    return { result: { ok: false, code: 'chat_window_language_unsupported', cause: found.language, ...(lineVersion ? { lineVersion } : {}) } };
+  }
   const decision = decideByContent(candidates.map((c) => ({ index: c.index, itemName: c.itemName ?? '', isGroup: c.isGroup })), title,
     expectation, format);
   if (decision.action === 'reject') return { result: failed(decision.code, found) };

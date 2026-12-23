@@ -14,9 +14,11 @@ export type CallControlAction = 'answer' | 'decline' | 'hang_up' | 'set_camera';
  * - `call_watch_unavailable`：讀不到通話狀態（LINE 沒開、白名單沒有 call、回應形狀不對）。
  * - `call_not_ringing`、`call_not_active`：LINE 上沒有對應的來電或通話。
  * - `call_action_unavailable`：這個動作沒有背景方式（例如視訊通話的鏡頭）。
+ * - `call_language_unsupported`：LINE 目前的介面語言不支援通話（F3〈介面語言〉），LineUia 沒有碰通話視窗。
  * - `call_action_failed`：其他失敗。
  */
-export type CallControlErrorCode = 'call_watch_unavailable' | 'call_not_ringing' | 'call_not_active' | 'call_action_unavailable' | 'call_action_failed';
+export type CallControlErrorCode = 'call_watch_unavailable' | 'call_not_ringing' | 'call_not_active' | 'call_action_unavailable'
+  | 'call_language_unsupported' | 'call_action_failed';
 
 /** 純函式：call_state 的回應 → 通話狀態；形狀不對回 null。 */
 export function parseCallState(response: Record<string, unknown>): ObservedCallState | null {
@@ -37,6 +39,7 @@ export function callActionCode(code: string): CallControlErrorCode {
   if (code === 'uia_call_not_active') return 'call_not_active';
   if (code === 'uia_call_action_unavailable') return 'call_action_unavailable';
   if (code === 'uia_call_unsupported') return 'call_watch_unavailable';
+  if (code === 'uia_language_unsupported') return 'call_language_unsupported';
   return 'call_action_failed';
 }
 
@@ -49,7 +52,10 @@ export function createCallControl(client: UiaClient): CallControl {
   return {
     async read(signal) {
       const response: UiaResponse = await client.request('call_state', {}, signal);
-      if (!response.ok) return { ok: false, code: 'call_watch_unavailable', cause: uiaCauseOf(response) };
+      if (!response.ok) {
+        return { ok: false, code: response.code === 'uia_language_unsupported' ? 'call_language_unsupported' : 'call_watch_unavailable',
+          cause: uiaCauseOf(response) };
+      }
       const call = parseCallState(response);
       return call ? { ok: true, call } : { ok: false, code: 'call_watch_unavailable', cause: 'call_state_bad_response' };
     },
