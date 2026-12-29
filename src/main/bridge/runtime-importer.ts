@@ -65,6 +65,11 @@ const execFileAsync = promisify(execFile);
 const PROCESS_IDENTITY_TIMEOUT_MS = 5_000;
 const MAIN_PROCESS_IDENTITY_TIMEOUT_MS = 20_000;
 const REQUEST_STARTUP_TIMEOUT_MS = 45_000;
+/**
+ * 〔補強〕verify／identity／thumb key 的整段期限。這三種都要掃 LINE 程式的記憶體找金鑰；LINE 開久了記憶體變大，
+ * 掃描會超過 45 秒。啟動交握仍由 owner-ready session 限制在 45 秒，掃描本身由 controller 依 DB 大小算出的 workSeconds 限制。
+ */
+const MEMORY_SCAN_SESSION_MS = 600_000;
 
 export function mapOfficialIdentityRead(identity: Readonly<{ mid: string; displayName: string | null; picturePath?: string | null }>, candidateCount: number) {
   return { status: 'supported' as const, mid: identity.mid, displayName: identity.displayName,
@@ -108,7 +113,7 @@ export async function createJsOfficialSnapshotImporter(input: Readonly<{
         requestRoot,
         requestId,
         expectedMid: request.expectedMid,
-        deadlineUnixMs: Date.now() + REQUEST_STARTUP_TIMEOUT_MS,
+        deadlineUnixMs: Date.now() + MEMORY_SCAN_SESSION_MS,
         mainIdentity,
         markerStore,
         inspectProcess,
@@ -126,7 +131,7 @@ export async function createJsOfficialSnapshotImporter(input: Readonly<{
         bridgePath: resources.bridgePath,
         requestRoot,
         requestId,
-        deadlineUnixMs: Date.now() + REQUEST_STARTUP_TIMEOUT_MS,
+        deadlineUnixMs: Date.now() + MEMORY_SCAN_SESSION_MS,
         mainIdentity,
         markerStore,
         inspectProcess,
@@ -147,7 +152,7 @@ export async function createJsOfficialSnapshotImporter(input: Readonly<{
         bridgePath: resources.bridgePath,
         requestRoot,
         requestId,
-        deadlineUnixMs: Date.now() + REQUEST_STARTUP_TIMEOUT_MS,
+        deadlineUnixMs: Date.now() + MEMORY_SCAN_SESSION_MS,
         mainIdentity,
         markerStore,
         inspectProcess,

@@ -47,8 +47,8 @@ import type { ChatType } from '../shared/contracts/account.js';
 
 /** F1 同步的設定值（ARCHITECTURE〈模組化介面〉：數字由組裝點提供，元件不寫死）。 */
 const SYNC_CONFIG = {
-  /** 讀取官方 LINE 目前登入帳號的期限。 */
-  identityTimeoutMs: 60_000,
+  /** 讀取官方 LINE 目前登入帳號的期限。要掃 LINE 程式的記憶體找金鑰，LINE 開久了會超過 1 分鐘（〔補強〕）。 */
+  identityTimeoutMs: 600_000,
   /** 自動重試：第一次等 30 秒，每次加倍，最長 10 分鐘（LINEJS MONITOR_RETRY_INITIAL_MS／MONITOR_RETRY_MAX_MS）。 */
   retryInitialMs: 30_000,
   retryMaxMs: 600_000,
