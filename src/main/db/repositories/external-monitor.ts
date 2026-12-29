@@ -585,6 +585,25 @@ export class ExternalMonitorRepository {
     });
   }
 
+  /**
+   * 〔補強〕初次匯入直接讀 LINE 的資料庫：第一輪讀到最後一頁就標記完成。不核對筆數與快照；
+   * checkpoint 的 cursor 必須還是呼叫端讀到的那一個。已完成時不動，回傳 false。
+   */
+  completeDirectInitialImport(input: { sourceId: string; generation: number; expectedCheckpoint: Record<string, unknown>;
+    signal?: AbortSignal }): boolean {
+    input.signal?.throwIfAborted();
+    return transaction(this.db, () => {
+      const current = readCheckpoint(this.db, input.sourceId);
+      if (!current || current.generation !== input.generation || stableJson(current.cursor) !== stableJson(input.expectedCheckpoint)) {
+        throw new Error('External initial import checkpoint is stale');
+      }
+      if (current.initial_import_complete) return false;
+      runSql(this.db, `UPDATE external_source_checkpoints SET initial_import_complete=1,updated_at=${NOW_MS}
+        WHERE source_id=? AND generation=? AND initial_import_complete=0`, input.sourceId, input.generation);
+      return true;
+    });
+  }
+
   completeInitialImport(input: { sourceId: string; generation: number; expectedCheckpoint: Record<string, unknown>;
     finalCursor: Record<string, unknown> | null; highWater: Record<string, unknown> | null; signal?: AbortSignal }): void {
     input.signal?.throwIfAborted();
@@ -997,10 +1016,11 @@ export class ExternalMonitorRepository {
           markProjected(db, input.sourceId, input.generation, observation.observationId);
           projected++;
         }
+        // 〔補強〕committed_count 加上這一頁寫入的筆數（初次匯入直接讀時當作進度）。
         runSql(db, `INSERT INTO external_source_checkpoints(source_id,generation,cursor,committed_count,updated_at)
-          VALUES (?,?,?,0,${NOW_MS}) ON CONFLICT(source_id) DO UPDATE SET generation=excluded.generation,
-            cursor=excluded.cursor,updated_at=${NOW_MS}`,
-        input.sourceId, input.generation, stableJson(input.cursor));
+          VALUES (?,?,?,?,${NOW_MS}) ON CONFLICT(source_id) DO UPDATE SET generation=excluded.generation,
+            cursor=excluded.cursor,committed_count=external_source_checkpoints.committed_count+excluded.committed_count,updated_at=${NOW_MS}`,
+        input.sourceId, input.generation, stableJson(input.cursor), projected);
       }
 
       for (const incomingObservation of tail) {

@@ -711,11 +711,14 @@ export class JsExternalReaderController {
   }
 
   async readOfficialMonitor(input: {
-    bridgePath: string; requestRoot: string; requestId: string; expectedMid: string; sourceIdentityDigest: string;
+    bridgePath: string; requestRoot: string; requestId: string; expectedMid: string;
+    /** 〔補強〕null：初次匯入直接讀，來源識別值取自 inventory，交給 onSourceIdentity 綁定並決定起點 cursor。 */
+    sourceIdentityDigest: string | null;
     cursor: ImportCursor | null; deadlineUnixMs: number; mainIdentity: OwnerProcessIdentity;
     markerStore: OwnerReadyMarkerStore; inspectProcess(pid: number): Promise<OwnerProcessIdentity | null>;
     buildTrust?: OfficialBuildTrustPort;
     beforeCreate?(context: { signal: AbortSignal; deadlineUnixMs: number; trackSettlement(settlement: Promise<unknown>): void }): Promise<void> | void;
+    onSourceIdentity?(sourceIdentityDigest: string, signal?: AbortSignal): Promise<ImportCursor | null> | ImportCursor | null;
     onProgress(progress: ImportProgress, signal?: AbortSignal): Promise<void> | void;
     onDirectoryPage?(page: ImportDirectoryPage, signal?: AbortSignal): Promise<void> | void;
     onPage(page: DirectMonitorPage, signal?: AbortSignal): Promise<ImportCursor | null> | ImportCursor | null;
@@ -727,7 +730,8 @@ export class JsExternalReaderController {
   }): Promise<void> {
     input.onPhase?.('reader_resource_verification');
     if (this.#active) throw new Error('reader_already_active');
-    if (!/^[a-f0-9]{32}$/.test(input.requestId) || !/^[0-9a-f]{64}$/.test(input.sourceIdentityDigest) ||
+    if (!/^[a-f0-9]{32}$/.test(input.requestId) ||
+        (input.sourceIdentityDigest === null ? typeof input.onSourceIdentity !== 'function' : !/^[0-9a-f]{64}$/.test(input.sourceIdentityDigest)) ||
         !input.expectedMid || !Number.isSafeInteger(input.deadlineUnixMs) || input.deadlineUnixMs <= Date.now() ||
         typeof input.onPage !== 'function' || (input.pollIntervalMs !== undefined &&
           (!Number.isSafeInteger(input.pollIntervalMs) || input.pollIntervalMs < 1000 || input.pollIntervalMs > 60_000))) {
@@ -826,10 +830,18 @@ export class JsExternalReaderController {
           input.onPhase?.('protocol_source_ready');
           // The reader selects the active (newest) database. A different digest means official LINE is on another account
           // than the stored source (or its database was replaced): fail closed, never retarget or move the source.
-          if (inventory.sourceIdentityDigest !== input.sourceIdentityDigest) throw new Error('reader_source_identity_changed');
+          if (input.sourceIdentityDigest !== null && inventory.sourceIdentityDigest !== input.sourceIdentityDigest) throw new Error('reader_source_identity_changed');
+          const sourceIdentityDigest = inventory.sourceIdentityDigest;
+          if (!/^[0-9a-f]{64}$/.test(sourceIdentityDigest)) throw new Error('reader_inventory_shape_invalid');
           await trustSession.inventory(inventory);
+          // 〔補強〕初次匯入：綁定來源後才知道起點 cursor（已讀到的位置）。
+          if (input.sourceIdentityDigest === null) {
+            const start = await invokeConsumer((callbackSignal) => input.onSourceIdentity!(sourceIdentityDigest, callbackSignal), signal, trackSettlement, 120_000);
+            if (start !== null && (!start || typeof start.createdTime !== 'string' || typeof start.id !== 'string')) throw new Error('reader_cursor_invalid');
+            cursor = start;
+          }
           await writeFrame(child!, { version: 1, requestId: input.requestId, sequence: ++inSeq, type: 'verify',
-            workDeadlineUnixMs: keyScanDeadline, sourceIdentityDigest: input.sourceIdentityDigest, cursor });
+            workDeadlineUnixMs: keyScanDeadline, sourceIdentityDigest, cursor });
           const ready = await nextValid(keyScanDeadline);
           if (validateFrameEnvelope(ready, { requestId: input.requestId, expectedSequence: outSeq,
                 allowedKeys: ['verdict', 'buildCode', 'mappingCode', 'errorCode', ...FAILURE_BUILD_KEYS] }) &&
@@ -841,7 +853,7 @@ export class JsExternalReaderController {
           }
           if (!validateFrameEnvelope(ready, { requestId: input.requestId, expectedSequence: outSeq++,
               allowedKeys: ['sourceArchiveFormat', 'sourceIdentityDigest', 'schemaVersion'] }) || ready.type !== 'ready' ||
-              ready.sourceArchiveFormat !== 1 || ready.sourceIdentityDigest !== input.sourceIdentityDigest || ready.schemaVersion !== 'line-profile-mid-v1') {
+              ready.sourceArchiveFormat !== 1 || ready.sourceIdentityDigest !== sourceIdentityDigest || ready.schemaVersion !== 'line-profile-mid-v1') {
             throw new Error('reader_monitor_ready_invalid');
           }
           await trustSession.validated();

@@ -8,7 +8,7 @@ import { FAKE_SOURCE_ID } from '../fixtures/external-monitor.ts';
 import {
   IMPORT_CURSOR_1, IMPORT_CURSOR_2, IMPORT_CURSOR_3, IMPORT_ELIGIBLE_COUNT, IMPORT_ERRORS, IMPORT_GENERATION, IMPORT_HIGH_WATER,
   IMPORT_SCHEMA_VERSION, IMPORT_SNAPSHOT, IMPORT_START_CHECKPOINT, IMPORT_INITIAL_IMPORT_FLAG, IMPORT_NO_ELIGIBLE_COUNT, IMPORT_NO_HIGH_WATER,
-  catalogCase, directoryCase, directoryStaleGenerationCase, importBadPageCase, importNoCheckpointCase, importPageObservation,
+  catalogCase, directImportBegin, directImportCase, directImportEmptyCase, directoryCase, directoryStaleGenerationCase, importBadPageCase, importNoCheckpointCase, importPageObservation,
   importPagesCase, importResetCase, upsertContactsCase,
 } from '../fixtures/external-monitor-import-data.ts';
 
@@ -86,6 +86,42 @@ describe('初次匯入', () => {
       count(db, 'messages')]).toEqual(c.counts);
     expect(repo.getInitialImportState(source)).toMatchObject(c.stateAfterReset);
     expect(page(repo, c.page.batchId, IMPORT_START_CHECKPOINT, IMPORT_CURSOR_1, c.page.pages)).toMatchObject(c.replayAfterReset);
+  });
+});
+
+describe('初次匯入直接讀', () => {
+  const beginDirect = (repo: ExternalMonitorRepository) => repo.beginInitialImport({ ...source, ...directImportBegin });
+  const poll = (repo: ExternalMonitorRepository, batchId: string, expected: Record<string, unknown>, next: Record<string, unknown>, ns: number[]) =>
+    repo.commitDirectPoll({ ...source, expectedCheckpoint: expected, batchId, cursor: next,
+      forwardObservations: ns.map(importPageObservation), tailObservations: [] });
+
+  it('中斷後從 checkpoint 接著讀，replay 不重複計數，讀到最後一頁標記完成', () => {
+    const { db, repo } = setup();
+    const c = directImportCase;
+    beginDirect(repo);
+    poll(repo, c.page1.batchId, IMPORT_START_CHECKPOINT, c.page1.next, c.page1.pages);
+    // 中斷後重新開始：beginInitialImport 不動既有 checkpoint。
+    beginDirect(repo);
+    expect(repo.getInitialImportState(source)).toMatchObject(c.stateAfterPage1);
+    poll(repo, c.page1.batchId, IMPORT_START_CHECKPOINT, c.page1.next, c.page1.pages);
+    expect(repo.getInitialImportState(source)).toMatchObject(c.stateAfterReplay);
+    expect(() => repo.completeDirectInitialImport({ ...source, expectedCheckpoint: IMPORT_START_CHECKPOINT })).toThrow(IMPORT_ERRORS.checkpointStale);
+
+    poll(repo, c.page2.batchId, c.page1.next, c.page2.next, c.page2.pages);
+    expect(repo.getInitialImportState(source)).toMatchObject(c.stateAfterPage2);
+    expect(repo.completeDirectInitialImport({ ...source, expectedCheckpoint: c.page2.next })).toBe(c.completedFirst);
+    expect(repo.completeDirectInitialImport({ ...source, expectedCheckpoint: c.page2.next })).toBe(c.completedAgain);
+    expect(repo.getInitialImportState(source)).toMatchObject(c.completedState);
+    expect(count(db, 'messages')).toBe(c.messageCount);
+  });
+
+  it('空的資料庫：第一頁就是最後一頁，直接標記完成', () => {
+    const { repo } = setup();
+    const c = directImportEmptyCase;
+    beginDirect(repo);
+    poll(repo, c.page.batchId, IMPORT_START_CHECKPOINT, c.page.next, c.page.pages);
+    expect(repo.completeDirectInitialImport({ ...source, expectedCheckpoint: c.page.next })).toBe(c.completed);
+    expect(repo.getInitialImportState(source)).toMatchObject(c.completedState);
   });
 });
 

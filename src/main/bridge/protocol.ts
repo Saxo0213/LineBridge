@@ -160,13 +160,16 @@ export interface OfficialDirectMonitorReader {
     requestRoot: string;
     requestId: string;
     expectedMid: string;
-    sourceIdentityDigest: string;
+    /** null：初次匯入，來源由 onSourceIdentity 決定（LineBridge 新增）。 */
+    sourceIdentityDigest: string | null;
     cursor: ImportCursor | null;
     deadlineUnixMs: number;
     mainIdentity: Readonly<{ pid: number; startedAt: string; imagePath: string; imageSha256: string }>;
     markerStore: import('./owner-ready-session.js').OwnerReadyMarkerStore;
     inspectProcess(pid: number): Promise<import('./owner-ready-session.js').OwnerProcessIdentity | null>;
     beforeCreate?(context: { signal: AbortSignal; deadlineUnixMs: number; trackSettlement(settlement: Promise<unknown>): void }): Promise<void> | void;
+    /** sourceIdentityDigest 是 null 時必填：收到 reader 回報的來源識別值，回傳要開始讀的 cursor。 */
+    onSourceIdentity?(sourceIdentityDigest: string, signal?: AbortSignal): Promise<ImportCursor | null> | ImportCursor | null;
     onProgress(progress: ImportProgress, signal?: AbortSignal): Promise<void> | void;
     onDirectoryPage?(page: ImportDirectoryPage, signal?: AbortSignal): Promise<void> | void;
     onPage(page: DirectMonitorPage, signal?: AbortSignal): Promise<ImportCursor | null> | ImportCursor | null;

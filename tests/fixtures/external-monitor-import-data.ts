@@ -73,6 +73,32 @@ export const importResetCase = {
   replayAfterReset: { projected: 1, replayed: false },
 };
 
+// ── 初次匯入直接讀（commitDirectPoll + completeDirectInitialImport）──
+
+/** 直接讀沒有快照：snapshot_digest 欄存來源識別值，沒有 high water 與總筆數。 */
+export const directImportBegin = { snapshotDigest: 'c'.repeat(64), schemaVersion: IMPORT_SCHEMA_VERSION, highWater: null, eligibleCount: null };
+export const directImportCase = {
+  page1: { batchId: 'direct-1', pages: [1, 2], next: IMPORT_CURSOR_2 },
+  page2: { batchId: 'direct-2', pages: [3], next: IMPORT_CURSOR_3 },
+  /** 第 1 頁之後中斷，重新開始：checkpoint 不變，從第 1 頁的 cursor 接著讀。 */
+  stateAfterPage1: { initialImportComplete: false, committedCount: '2', cursor: IMPORT_CURSOR_2, snapshotDigest: 'c'.repeat(64),
+    highWater: null, eligibleCount: null },
+  /** 同一頁重送（replay）不重複計數。 */
+  stateAfterReplay: { committedCount: '2', cursor: IMPORT_CURSOR_2 },
+  stateAfterPage2: { initialImportComplete: false, committedCount: '3', cursor: IMPORT_CURSOR_3 },
+  completedFirst: true,
+  completedAgain: false,
+  completedState: { initialImportComplete: true, committedCount: '3', cursor: IMPORT_CURSOR_3 },
+  messageCount: 3,
+};
+
+/** 空的 LINE 資料庫：第一頁就是最後一頁，cursor 仍是起點。 */
+export const directImportEmptyCase = {
+  page: { batchId: 'direct-empty', pages: [] as number[], next: {} },
+  completed: true,
+  completedState: { initialImportComplete: true, committedCount: '0', cursor: {} },
+};
+
 // ── storeNativeCatalogPage ──
 
 /** table 與 tableName 不符的 catalog 列（envelope table 是 _message）。 */

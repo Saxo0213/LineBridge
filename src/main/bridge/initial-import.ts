@@ -6,12 +6,12 @@
 //   改成 hook：clearMonitorRetry／scheduleMonitorRetry（T2.5，runtime.options.retry）、publishSnapshot（runtime.options.onProgress）；
 //   LineBridge：externalMonitor.bindVerifiedExternalSource 拆成呼叫端的 bindVerifiedExternalSource（決定 sourceId／generation）
 //   加上 externalMonitor.beginInitialImport（建立 checkpoint），見「LineBridge：」註解）
-/* eslint-disable @typescript-eslint/no-non-null-assertion -- 照搬 LINEJS 原文，保留其非空斷言 */
+// 〔補強〕初次匯入不拷貝快照（readOfficialSnapshot、snapshotDigest、總筆數核對都不用）：直接讀 LINE 的資料庫，
+//   走 runDirectMonitor 的 initialImport，從 checkpoint 的 cursor 接著讀，第一輪讀到最後一頁就標記完成。
 import type { ExternalInitialImportState, ExternalMonitorStore } from '../db/index.js';
 import { ExternalMonitorDiagnosticFailure, externalMonitorDatabaseFailure, externalMonitorFailureDetail,
   externalMonitorProgressMessage } from './external-monitor-diagnostics.js';
-import type { ExternalImportProgress, ExternalMonitorRuntime, ExternalSourceSelection } from './monitor.js';
-import { importCursor, sameJsonValue, toExternalObservation } from './normalize.js';
+import type { DirectImportBinding, ExternalImportProgress, ExternalMonitorRuntime, ExternalSourceSelection } from './monitor.js';
 
 /** LineBridge：取代 IpcResult。code 與 LINEJS failure(...) 的 code 相同。 */
 export type ExternalImportStart =
@@ -25,12 +25,15 @@ export type ExternalImportStart =
 export type BindVerifiedExternalSource = (input: { ownMid: string; sourceIdentityDigest: string }) =>
   Promise<{ sourceId: string; generation: number }> | { sourceId: string; generation: number };
 
+/** 直接讀沒有快照：checkpoint 的 import_schema_version 記 reader 的 schema。 */
+const DIRECT_SCHEMA_VERSION = 'line-profile-mid-v1';
+
 const failure = (code: Extract<ExternalImportStart, { ok: false }>['code'], message: string, retryable = false): ExternalImportStart =>
   ({ ok: false, code, message, retryable });
 
 /**
- * 初次匯入：init → … → closed（controller.readOfficialSnapshot），完成時驗證列數與 snapshotDigest（completeInitialImport），
- * 之後直接進入監控（runDirectMonitor）。已完成初次匯入的來源直接進入監控。
+ * 初次匯入與進入監控：已完成初次匯入的來源直接監控；否則直接讀 LINE 的資料庫，從 checkpoint 的 cursor 接著讀，
+ * 第一輪讀到最後一頁時標記完成，接著就是平常的監控（runDirectMonitor）。
  * 立即回傳；匯入與監控在背景執行，進度透過 runtime.options.onProgress 回報。
  */
 export async function beginExternalImport(runtime: ExternalMonitorRuntime, input: {
@@ -53,12 +56,10 @@ export async function beginExternalImport(runtime: ExternalMonitorRuntime, input
       previousState = externalMonitor.getInitialImportState({ ...expectedSource });
     }
     if (runtime.state.closing) return failure('SERVICE_CLOSING', 'Service is closing.');
-    const officialImporter = runtime.officialImporter();
     const abort = new AbortController();
     const owner: { abort: AbortController; task?: Promise<unknown> } = { abort };
     runtime.state.externalImportOwner = owner;
     options.retry?.clear();
-    let lastSnapshotCopyProgress: { copiedBytes: string | null; totalBytes: string | null } | null = null;
     const setProgress = (progress: ExternalImportProgress) => {
       runtime.setExternalImportProgress(progress);
     };
@@ -66,15 +67,6 @@ export async function beginExternalImport(runtime: ExternalMonitorRuntime, input
       eligibleRows: previousState?.eligibleCount ?? null, message: null });
     const task = (async () => {
       try {
-        let bound: { sourceId: string; generation: number } | null = null;
-        let checkpoint: Record<string, unknown> | null = previousState?.cursor ?? null;
-        let state = previousState;
-        let startingCommittedCount = previousState?.committedCount ?? '0';
-        let readyCursor: { createdTime: string; id: string } | null = null;
-        let activeSnapshotDigest: string | null = null;
-        let activeSourceIdentityDigest: string | null = null;
-        // LineBridge：checkpoint 沒有 sourceIdentityDigest；綁定時的值記在這裡，取代 LINEJS state.sourceIdentityDigest。
-        let boundSourceIdentityDigest: string | null = null;
         if (previousState?.initialImportComplete && expectedSource && input.selectedSource) {
           let fence: ReturnType<ExternalMonitorStore['readBatchFence']>;
           try {
@@ -89,145 +81,28 @@ export async function beginExternalImport(runtime: ExternalMonitorRuntime, input
             signal: abort.signal, setProgress });
           return;
         }
-        const completion = await officialImporter!.readOfficialSnapshot({
-          expectedMid: ownMid, signal: abort.signal,
-          onProgress(progress) {
-            if (progress.phase === 'snapshot_copy') {
-              lastSnapshotCopyProgress = { copiedBytes: progress.bytesCopied, totalBytes: progress.totalBytes };
-            }
-            const byteProgress = ['snapshot_hash', 'snapshot_reread'].includes(progress.phase)
-              ? lastSnapshotCopyProgress ?? { copiedBytes: null, totalBytes: null }
-              : { copiedBytes: progress.bytesCopied, totalBytes: progress.totalBytes };
-            const stage = ['snapshot_copy', 'snapshot_hash', 'snapshot_reread'].includes(progress.phase) ? 'copying_snapshot'
-              : progress.phase === 'close_line_window' ? 'closing_line_window'
-              : progress.phase === 'count' ? 'counting_rows'
-                : progress.phase === 'page_read' ? 'importing_history' : 'checking_source';
-            setProgress({ stage, ...byteProgress,
-              committedRows: runtime.state.externalImportProgress?.committedRows ?? state?.committedCount ?? '0',
-              eligibleRows: progress.eligibleCount ?? state?.eligibleCount ?? null, message: null });
-          },
-          async onReady(metadata) {
-            if (abort.signal.aborted) throw new Error('External import cancelled.');
-            activeSnapshotDigest = metadata.snapshotDigest;
-            activeSourceIdentityDigest = metadata.sourceIdentityDigest;
+        await runtime.runDirectMonitor({ ownMid, signal: abort.signal, setProgress, initialImport: {
+          async bind(sourceIdentityDigest, signal): Promise<DirectImportBinding> {
+            if (signal.aborted || abort.signal.aborted) throw new Error('External import cancelled.');
             // LineBridge：LINEJS bindVerifiedExternalSource = 選定來源 + 建立 checkpoint，拆成以下兩步。
-            bound = await input.bindVerifiedExternalSource({ ownMid, sourceIdentityDigest: metadata.sourceIdentityDigest });
-            externalMonitor.beginInitialImport({ sourceId: bound.sourceId, generation: bound.generation,
-              snapshotDigest: metadata.snapshotDigest, schemaVersion: metadata.schemaVersion, highWater: metadata.highWatermark,
-              eligibleCount: metadata.eligibleCount, signal: abort.signal });
-            boundSourceIdentityDigest = metadata.sourceIdentityDigest;
-            state = externalMonitor.getInitialImportState({ sourceId: bound.sourceId, generation: bound.generation, signal: abort.signal });
-            if (!state || boundSourceIdentityDigest !== metadata.sourceIdentityDigest) throw new Error('Imported LINE source checkpoint could not be verified.');
+            const bound = await input.bindVerifiedExternalSource({ ownMid, sourceIdentityDigest });
             if (expectedSource && (expectedSource.sourceId !== bound.sourceId || expectedSource.generation !== bound.generation)) {
               throw new Error('LINE source identity changed. Start the import again to use its new checkpoint.');
             }
-            if (state.initialImportComplete) throw new Error('Initial history import is already complete.');
-            let restartFromBeginning = false;
-            if (state.snapshotDigest !== metadata.snapshotDigest || state.schemaVersion !== metadata.schemaVersion
-              || !sameJsonValue(state.highWater, metadata.highWatermark)
-              || state.eligibleCount !== metadata.eligibleCount) {
-              externalMonitor.resetUnfinishedInitialImport({ sourceId: bound.sourceId, generation: bound.generation,
-                expectedCheckpoint: state.cursor,
-                snapshotDigest: metadata.snapshotDigest, schemaVersion: metadata.schemaVersion, highWater: metadata.highWatermark,
-                eligibleCount: metadata.eligibleCount, signal: abort.signal });
-              checkpoint = {};
-              restartFromBeginning = true;
-              state = externalMonitor.getInitialImportState({ sourceId: bound.sourceId, generation: bound.generation, signal: abort.signal });
-              if (state?.committedCount !== '0') throw new Error('The saved snapshot changed; its unfinished rows were cleared. Start again to import the new snapshot.');
-            } else checkpoint = state.cursor;
-            const fence = externalMonitor.readBatchFence({ sourceId: bound.sourceId, generation: bound.generation, signal: abort.signal });
-            checkpoint = fence.expectedCheckpoint;
-            if (!sameJsonValue(checkpoint, state.cursor)) throw new Error('External import checkpoint changed before reading.');
-            startingCommittedCount = state.committedCount;
-            readyCursor = restartFromBeginning ? null : importCursor(checkpoint ?? {});
-            if (abort.signal.aborted) throw new Error('External import cancelled.');
-            setProgress({ stage: 'importing_history', copiedBytes: runtime.state.externalImportProgress?.copiedBytes ?? null,
-              totalBytes: runtime.state.externalImportProgress?.totalBytes ?? null, committedRows: state.committedCount,
-              eligibleRows: state.eligibleCount, message: null });
-            return readyCursor;
+            // 已有 checkpoint（上次讀到一半）時不動，接著讀；snapshot_digest 欄沒有快照可記，存來源識別值。
+            externalMonitor.beginInitialImport({ sourceId: bound.sourceId, generation: bound.generation,
+              snapshotDigest: sourceIdentityDigest, schemaVersion: DIRECT_SCHEMA_VERSION, highWater: null,
+              eligibleCount: null, signal });
+            const state = externalMonitor.getInitialImportState({ sourceId: bound.sourceId, generation: bound.generation, signal });
+            if (!state) throw new Error('Imported LINE source checkpoint could not be verified.');
+            const fence = externalMonitor.readBatchFence({ sourceId: bound.sourceId, generation: bound.generation, signal });
+            return { sourceId: bound.sourceId, generation: bound.generation, checkpoint: fence.expectedCheckpoint ?? {},
+              committedCount: state.committedCount, complete: state.initialImportComplete };
           },
-          async onCatalogPage(page, callbackSignal) {
-            if (abort.signal.aborted || callbackSignal?.aborted) throw new Error('External import cancelled.');
-            if (!bound || !state || !checkpoint || !activeSnapshotDigest || !Number.isSafeInteger(page.pageNumber) || page.pageNumber < 1 ||
-              !/^[0-9a-f]{64}$/.test(page.batchDigest) || page.rows.length > 1000 || (page.rows.length === 0 && page.hasMore)) {
-              throw new Error('External import catalog page is malformed or arrived before source verification.');
-            }
-            const fence = externalMonitor.readBatchFence({ sourceId: bound.sourceId,
-              generation: bound.generation, signal: callbackSignal ?? abort.signal });
-            if (!sameJsonValue(fence.expectedCheckpoint, checkpoint)) throw new Error('External import checkpoint changed during catalog commit.');
-            if (boundSourceIdentityDigest !== activeSourceIdentityDigest ||
-              state.snapshotDigest !== activeSnapshotDigest) {
-              throw new Error('External import account authority changed.');
-            }
-            externalMonitor.storeNativeCatalogPage({ sourceId: bound.sourceId, generation: bound.generation,
-              expectedCheckpoint: checkpoint ?? {}, snapshotDigest: activeSnapshotDigest,
-              batchId: `catalog:${page.requestId}:${page.pageNumber}:${page.batchDigest}`, records: page.rows,
-              signal: callbackSignal ?? abort.signal });
-          },
-          async onDirectoryPage(page, callbackSignal) {
-            if (abort.signal.aborted || callbackSignal?.aborted) throw new Error('External import cancelled.');
-            if (!bound || !state || !activeSnapshotDigest) throw new Error('External import directory page arrived before source verification.');
-            externalMonitor.readBatchFence({ sourceId: bound.sourceId,
-              generation: bound.generation, signal: callbackSignal ?? abort.signal });
-            if (boundSourceIdentityDigest !== activeSourceIdentityDigest) {
-              throw new Error('External import account authority changed.');
-            }
-            externalMonitor.storeNativeDirectoryPage({ sourceId: bound.sourceId, generation: bound.generation,
-              rows: page.rows, signal: callbackSignal ?? abort.signal });
-          },
-          async onPage(page) {
-            if (abort.signal.aborted) throw new Error('External import cancelled.');
-            if (!bound || !state || !checkpoint) throw new Error('External import page arrived before source verification.');
-            if (page.rows.length > 2000 || (page.rows.length > 0 && page.lastCursor === null) || (page.rows.length === 0 && page.hasMore)) {
-              throw new Error('External import page is malformed.');
-            }
-            if (page.rows.length === 0 && page.lastCursor === null && !page.hasMore) {
-              // The native reader emits this terminal page when the durable
-              // resume cursor already reaches the snapshot high water mark.
-              // It carries no new checkpoint; keep the committed cursor and
-              // count intact (which is `{}` only for a genuinely empty import).
-              return;
-            }
-            const fence = externalMonitor.readBatchFence({ sourceId: bound.sourceId, generation: bound.generation, signal: abort.signal });
-            if (!sameJsonValue(fence.expectedCheckpoint, checkpoint)) throw new Error('External import checkpoint changed during page commit.');
-            if (abort.signal.aborted) throw new Error('External import cancelled.');
-            const observations = page.rows.map(toExternalObservation);
-            externalMonitor.stageAndProjectBatch({ sourceId: bound.sourceId, generation: bound.generation,
-              expectedCheckpoint: checkpoint, batchId: `initial-${page.pageNumber}-${page.batchDigest}`,
-              cursor: page.lastCursor ?? {}, initialImport: true, signal: abort.signal, observations });
-            if (abort.signal.aborted) throw new Error('External import cancelled.');
-            checkpoint = page.lastCursor ?? {};
-            state = externalMonitor.getInitialImportState({ sourceId: bound.sourceId, generation: bound.generation, signal: abort.signal });
-            if (!state) throw new Error('External import checkpoint disappeared after commit.');
-            setProgress({ stage: 'importing_history', copiedBytes: runtime.state.externalImportProgress?.copiedBytes ?? null,
-              totalBytes: runtime.state.externalImportProgress?.totalBytes ?? null, committedRows: state.committedCount,
-              eligibleRows: state.eligibleCount, message: null });
-          },
-        });
-        if (abort.signal.aborted) throw new Error('External import cancelled.');
-        const suffixCountIsValid = Number.isSafeInteger(completion.rowCount) && completion.rowCount >= 0;
-        const durableTotal = suffixCountIsValid
-          ? (BigInt(startingCommittedCount) + BigInt(completion.rowCount)).toString() : null;
-        if (!bound || !state || completion.sourceIdentityDigest !== boundSourceIdentityDigest
-          || completion.snapshotDigest !== state.snapshotDigest || durableTotal !== state.committedCount
-          || (state.eligibleCount !== null && state.committedCount !== state.eligibleCount)) {
-          throw new Error('External import completion did not match its verified source and row count.');
-        }
-        const completedBinding = bound as { sourceId: string; generation: number };
-        const finalCursor = completion.highWatermark ?? {};
-        const fence = externalMonitor.readBatchFence({ sourceId: completedBinding.sourceId, generation: completedBinding.generation, signal: abort.signal });
-        if (!sameJsonValue(fence.expectedCheckpoint, finalCursor)) throw new Error('External import did not reach the verified high water mark.');
-        if (abort.signal.aborted) throw new Error('External import cancelled.');
-        externalMonitor.completeInitialImport({ sourceId: completedBinding.sourceId, generation: completedBinding.generation,
-          expectedCheckpoint: fence.expectedCheckpoint!, finalCursor,
-          highWater: completion.highWatermark, signal: abort.signal });
-        await runtime.runDirectMonitor({ ownMid, sourceId: completedBinding.sourceId,
-          generation: completedBinding.generation,
-          sourceIdentityDigest: boundSourceIdentityDigest!, checkpoint: finalCursor, signal: abort.signal, setProgress });
+        } });
       } catch (error) {
         if (abort.signal.aborted) {
-          setProgress({ stage: 'complete', copiedBytes: runtime.state.externalImportProgress?.copiedBytes ?? null,
-            totalBytes: runtime.state.externalImportProgress?.totalBytes ?? null,
+          setProgress({ stage: 'complete', copiedBytes: null, totalBytes: null,
             committedRows: runtime.state.externalImportProgress?.committedRows ?? previousState?.committedCount ?? '0',
             eligibleRows: runtime.state.externalImportProgress?.eligibleRows ?? previousState?.eligibleCount ?? null,
             message: 'External monitoring paused.' });
@@ -238,8 +113,7 @@ export async function beginExternalImport(runtime: ExternalMonitorRuntime, input
             monitorFailure.detail, monitorFailure.phase, 'manual_start');
           // Every ExternalMonitorDiagnosticFailure comes from the monitor phase or from a database call. Only transient codes retry.
           options.retry?.schedule(safeCode);
-          setProgress({ stage: 'failed', copiedBytes: runtime.state.externalImportProgress?.copiedBytes ?? null,
-            totalBytes: runtime.state.externalImportProgress?.totalBytes ?? null,
+          setProgress({ stage: 'failed', copiedBytes: null, totalBytes: null,
             committedRows: runtime.state.externalImportProgress?.committedRows ?? previousState?.committedCount ?? '0',
             eligibleRows: runtime.state.externalImportProgress?.eligibleRows ?? previousState?.eligibleCount ?? null,
             message: monitorFailure ? externalMonitorProgressMessage(monitorFailure.code, monitorFailure.detail)

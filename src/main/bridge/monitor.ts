@@ -40,6 +40,22 @@ export type ExternalSourceSelection = {
   sourceIdentityDigest: string;
 };
 
+/**
+ * 〔補強〕初次匯入直接讀 LINE 的資料庫（不拷貝快照）。reader 回報來源識別值時呼叫 bind：
+ * 綁定來源、建立或讀回 checkpoint，回傳要接著讀的 cursor 與已寫入筆數。
+ */
+export type DirectInitialImport = {
+  bind(sourceIdentityDigest: string, signal: AbortSignal): Promise<DirectImportBinding> | DirectImportBinding;
+};
+export type DirectImportBinding = {
+  sourceId: string;
+  generation: number;
+  checkpoint: Record<string, unknown>;
+  committedCount: string;
+  /** 初次匯入已完成：照平常的同步執行。 */
+  complete: boolean;
+};
+
 /** T2.5：LINEJS facade 的 clearMonitorRetry、monitorRetryDelayMs 重設、scheduleMonitorRetry 呼叫點。 */
 export interface ExternalMonitorRetryHooks {
   clear(): void;
@@ -134,11 +150,20 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
   }
 
   async function runDirectMonitor(input: {
-    ownMid: string; sourceId: string; generation: number;
-    sourceIdentityDigest: string; checkpoint: Record<string, unknown>; signal: AbortSignal;
+    ownMid: string; signal: AbortSignal;
     setProgress(progress: ExternalImportProgress): void;
-  }): Promise<void> {
+  } & ({ sourceId: string; generation: number; sourceIdentityDigest: string; checkpoint: Record<string, unknown> }
+    | { initialImport: DirectInitialImport })): Promise<void> {
     const importer = (await ensureOfficialSnapshotImporter())?.readOfficialMonitor;
+    // 〔補強〕初次匯入直接讀：來源在 reader 回報識別值時才綁定；第一輪讀到最後一頁就標記初次匯入完成。
+    const initialImport = 'initialImport' in input ? input.initialImport : null;
+    let source: { sourceId: string; generation: number; sourceIdentityDigest: string } | null = 'initialImport' in input ? null
+      : { sourceId: input.sourceId, generation: input.generation, sourceIdentityDigest: input.sourceIdentityDigest };
+    let importing = initialImport !== null;
+    let committedRows = '0';
+    let eligibleRows: string | null = null;
+    const progress = (): ExternalImportProgress => ({ stage: importing ? 'importing_history' : 'monitoring', copiedBytes: null, totalBytes: null,
+      committedRows, eligibleRows, message: null });
     let readerReady = false;
     let diagnosticPhase: ExternalMonitorFailurePhase = 'facade_checkpoint_fence';
     let readinessDiagnosticClear: Promise<void> | undefined;
@@ -151,26 +176,44 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
     if (!importer) throw new ExternalMonitorDiagnosticFailure('external_monitor_reader_startup_failed', 'startup',
       officialImporterFailure, 'reader_resource_verification');
     const committer: Pick<ExternalMonitorStore, 'commitDirectPoll'> = externalMonitor;
-    let checkpoint = input.checkpoint;
+    let checkpoint: Record<string, unknown> = 'initialImport' in input ? {} : input.checkpoint;
     // The first complete native polling round establishes the monitor high-water mark.
     // Pages within that round remain archive-only, even when the reader paginates.
     let firstMonitorRoundComplete = false;
-    const initialState = await repository(() => externalMonitor.getInitialImportState({ sourceId: input.sourceId,
-      generation: input.generation, signal: input.signal }));
-    // LineBridge：checkpoint 沒有 sourceIdentityDigest；來源身分由呼叫端保存的 input.sourceIdentityDigest 交給 reader 驗證。
-    if (!initialState?.initialImportComplete) {
-      throw new ExternalMonitorDiagnosticFailure('external_monitor_checkpoint_changed', 'startup', undefined, 'facade_checkpoint_fence');
+    if (source) {
+      const known = source;
+      const initialState = await repository(() => externalMonitor.getInitialImportState({ sourceId: known.sourceId,
+        generation: known.generation, signal: input.signal }));
+      // LineBridge：checkpoint 沒有 sourceIdentityDigest；來源身分由呼叫端保存的 input.sourceIdentityDigest 交給 reader 驗證。
+      if (!initialState?.initialImportComplete) {
+        throw new ExternalMonitorDiagnosticFailure('external_monitor_checkpoint_changed', 'startup', undefined, 'facade_checkpoint_fence');
+      }
+      committedRows = initialState.committedCount;
+      eligibleRows = initialState.eligibleCount;
     }
-    input.setProgress({ stage: 'monitoring', copiedBytes: null, totalBytes: null,
-      committedRows: initialState.committedCount, eligibleRows: initialState.eligibleCount, message: null });
-    if (!state.pendingMonitorRefresh
-      || state.pendingMonitorRefresh.sourceId !== input.sourceId || state.pendingMonitorRefresh.generation !== input.generation) {
-      state.pendingMonitorRefresh = { sourceId: input.sourceId, generation: input.generation, pending: false };
-    }
-    const pendingMonitorRefresh = state.pendingMonitorRefresh;
+    input.setProgress(progress());
+    const selectMonitorRefresh = (selected: { sourceId: string; generation: number }) => {
+      if (!state.pendingMonitorRefresh
+        || state.pendingMonitorRefresh.sourceId !== selected.sourceId || state.pendingMonitorRefresh.generation !== selected.generation) {
+        state.pendingMonitorRefresh = { sourceId: selected.sourceId, generation: selected.generation, pending: false };
+      }
+      return state.pendingMonitorRefresh;
+    };
+    // 〔補強〕初次匯入時來源綁定後才選（見 onSourceIdentity）。
+    let pendingMonitorRefresh = source ? selectMonitorRefresh(source) : { sourceId: '', generation: 0, pending: false };
     try { await importer({
-      expectedMid: input.ownMid, sourceIdentityDigest: input.sourceIdentityDigest,
+      expectedMid: input.ownMid, sourceIdentityDigest: source?.sourceIdentityDigest ?? null,
       cursor: importCursor(checkpoint) as ImportCursor | null, signal: input.signal,
+      ...(initialImport ? { onSourceIdentity: async (sourceIdentityDigest: string, callbackSignal?: AbortSignal) => {
+        const bound = await initialImport.bind(sourceIdentityDigest, callbackSignal ?? input.signal);
+        source = { sourceId: bound.sourceId, generation: bound.generation, sourceIdentityDigest };
+        pendingMonitorRefresh = selectMonitorRefresh(source);
+        checkpoint = bound.checkpoint;
+        committedRows = bound.committedCount;
+        importing = !bound.complete;
+        input.setProgress(progress());
+        return importCursor(checkpoint) as ImportCursor | null;
+      } } : {}),
       onPhase: (phase) => { diagnosticPhase = phase; },
       onReady: () => {
         if (input.signal.aborted) return;
@@ -178,15 +221,16 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
         readinessDiagnosticClear = clearExternalMonitorDiagnostic(options.externalMonitorDiagnosticPath);
       },
       onProgress: () => {
-        input.setProgress({ stage: 'monitoring', copiedBytes: null, totalBytes: null,
-          committedRows: initialState.committedCount, eligibleRows: initialState.eligibleCount, message: null });
+        input.setProgress(progress());
       },
       onDirectoryPage: async (page, callbackSignal) => {
         diagnosticPhase = 'directory_callback_ack';
         const signal = callbackSignal ?? input.signal;
         if (signal.aborted) throw new Error('Direct LINE monitoring cancelled.');
-        const stored = await repository(() => externalMonitor.storeNativeDirectoryPage({ sourceId: input.sourceId,
-          generation: input.generation, rows: page.rows, signal }));
+        if (!source) throw new Error('Direct LINE source page arrived before source binding.');
+        const bound = source;
+        const stored = await repository(() => externalMonitor.storeNativeDirectoryPage({ sourceId: bound.sourceId,
+          generation: bound.generation, rows: page.rows, signal }));
         // A changed name must reach the open window even when no message arrives.
         if (stored.contactsChanged > 0 || stored.conversationsChanged > 0) pendingMonitorRefresh.pending = true;
       },
@@ -197,8 +241,10 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
         if (page.rows.length > 100 || page.tailRows.length > 100 || (page.rows.length > 0 && !page.lastCursor)) {
           throw new Error('Direct LINE source page is malformed.');
         }
-        const fence = await repository(() => externalMonitor.readBatchFence({ sourceId: input.sourceId,
-          generation: input.generation, signal }));
+        if (!source) throw new Error('Direct LINE source page arrived before source binding.');
+        const bound = source;
+        const fence = await repository(() => externalMonitor.readBatchFence({ sourceId: bound.sourceId,
+          generation: bound.generation, signal }));
         if (!sameJsonValue(fence.expectedCheckpoint, checkpoint)) {
           throw new Error('Direct LINE source checkpoint or authority changed.');
         }
@@ -208,7 +254,7 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
         if (page.fingerprintStatus !== undefined && page.fingerprintStatus !== 'ok') {
           options.logger?.warn('native-reader', 'fingerprint unsupported', { detail: `fingerprint_${page.fingerprintStatus}` });
         }
-        const poll = directPollInput({ sourceId: input.sourceId, generation: input.generation,
+        const poll = directPollInput({ sourceId: bound.sourceId, generation: bound.generation,
           expectedCheckpoint: fence.expectedCheckpoint, checkpoint, batchId: `direct-${randomUUID()}`, page, signal });
         const dispatchEligible = firstMonitorRoundComplete;
         const committed: ExternalDirectPollResult = await repository(() => committer.commitDirectPoll(poll));
@@ -220,6 +266,16 @@ export function createExternalMonitorRuntime(options: ExternalMonitorRuntimeOpti
         // The repository commits this cursor atomically with the page. Advance
         // the local predecessor only after that transaction resolves.
         checkpoint = poll.cursor;
+        if (!committed.replayed) committedRows = (BigInt(committedRows) + BigInt(committed.projected)).toString();
+        if (importing) {
+          // 〔補強〕初次匯入的第一輪讀到最後一頁：標記完成，之後是平常的同步。
+          if (!page.hasMore) {
+            await repository(() => externalMonitor.completeDirectInitialImport({ sourceId: bound.sourceId,
+              generation: bound.generation, expectedCheckpoint: checkpoint, signal }));
+            importing = false;
+          }
+          input.setProgress(progress());
+        }
         if (!page.hasMore) {
           // One time for each monitor run: the backlog of the first round gets its verification now.
           if (!firstMonitorRoundComplete && options.attachments) void options.attachments.sweepRecoveredExternalAttachments(input.signal).catch(() => undefined);

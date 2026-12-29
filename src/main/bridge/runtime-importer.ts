@@ -48,9 +48,11 @@ export type OfficialSnapshotImporter = {
     highWatermark: { createdTime: string; id: string } | null }>;
   readOfficialMonitor?(input: {
     expectedMid: string;
-    sourceIdentityDigest: string;
+    /** 〔補強〕null：初次匯入直接讀，來源與起點 cursor 由 onSourceIdentity 決定。 */
+    sourceIdentityDigest: string | null;
     cursor: ImportCursor | null;
     signal: AbortSignal;
+    onSourceIdentity?(sourceIdentityDigest: string, signal?: AbortSignal): Promise<ImportCursor | null> | ImportCursor | null;
     onPhase?(phase: ExternalMonitorFailurePhase): void;
     onProgress(progress: ImportProgress): void;
     onReady?(signal?: AbortSignal): Promise<void> | void;
@@ -209,6 +211,7 @@ export async function createJsOfficialSnapshotImporter(input: Readonly<{
         },
         signal: request.signal,
         ...(request.onReady ? { onReady: request.onReady } : {}),
+        ...(request.onSourceIdentity ? { onSourceIdentity: request.onSourceIdentity } : {}),
         ...(request.onDirectoryPage ? { onDirectoryPage: request.onDirectoryPage } : {}),
         onProgress: request.onProgress,
         ...(request.onPhase ? { onPhase: request.onPhase } : {}),
