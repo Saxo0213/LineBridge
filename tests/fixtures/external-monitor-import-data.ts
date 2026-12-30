@@ -77,6 +77,20 @@ export const importResetCase = {
 
 /** 直接讀沒有快照：snapshot_digest 欄存來源識別值，沒有 high water 與總筆數。 */
 export const directImportBegin = { snapshotDigest: 'c'.repeat(64), schemaVersion: IMPORT_SCHEMA_VERSION, highWater: null, eligibleCount: null };
+/** 〔補強〕觀察列不重複存原始資料：寫入兩列後，兩列都只留 nativePayloadRef；同一頁換 batch 重送結果不變。 */
+export const compactionCase = {
+  page: { batchId: 'compact-1', pages: [1, 2], next: IMPORT_CURSOR_2 },
+  replay: { batchId: 'compact-2' },
+  storedShape: [{ full: null, ref: 'object' }, { full: null, ref: 'object' }],
+  replayResult: { projected: 2, conflicts: 0, replayed: false },
+  /** 模擬 migration 006 之前的資料：觀察列存完整 nativePayload。 */
+  oldShape: [{ full: 'object', ref: null }, { full: 'object', ref: null }],
+  backgroundPages: [{ done: false, compacted: 1 }, { done: false, compacted: 1 }, { done: true, compacted: 0 }],
+  progressAfterDone: [],
+  /** compactObservationPayload：不是 PROJECTED、訊息的 native 不同、沒有 nativePayload 時都不拿掉。 */
+  notCompacted: null,
+} as const;
+
 export const directImportCase = {
   page1: { batchId: 'direct-1', pages: [1, 2], next: IMPORT_CURSOR_2 },
   page2: { batchId: 'direct-2', pages: [3], next: IMPORT_CURSOR_3 },

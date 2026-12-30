@@ -3,12 +3,12 @@ import { openDatabase } from '../../src/main/db/connection.ts';
 import { migrate } from '../../src/main/db/migrate.ts';
 import type { DatabaseSync } from '../../src/main/db/sqlite.ts';
 import { upsertLineContacts } from '../../src/main/db/repositories/contacts.ts';
-import { ExternalMonitorRepository } from '../../src/main/db/repositories/external-monitor.ts';
+import { ExternalMonitorRepository, compactObservationPayload } from '../../src/main/db/repositories/external-monitor.ts';
 import { FAKE_SOURCE_ID } from '../fixtures/external-monitor.ts';
 import {
   IMPORT_CURSOR_1, IMPORT_CURSOR_2, IMPORT_CURSOR_3, IMPORT_ELIGIBLE_COUNT, IMPORT_ERRORS, IMPORT_GENERATION, IMPORT_HIGH_WATER,
   IMPORT_SCHEMA_VERSION, IMPORT_SNAPSHOT, IMPORT_START_CHECKPOINT, IMPORT_INITIAL_IMPORT_FLAG, IMPORT_NO_ELIGIBLE_COUNT, IMPORT_NO_HIGH_WATER,
-  catalogCase, directImportBegin, directImportCase, directImportEmptyCase, directoryCase, directoryStaleGenerationCase, importBadPageCase, importNoCheckpointCase, importPageObservation,
+  catalogCase, compactionCase, directImportBegin, directImportCase, directImportEmptyCase, directoryCase, directoryStaleGenerationCase, importBadPageCase, importNoCheckpointCase, importPageObservation,
   importPagesCase, importResetCase, upsertContactsCase,
 } from '../fixtures/external-monitor-import-data.ts';
 
@@ -122,6 +122,53 @@ describe('初次匯入直接讀', () => {
     poll(repo, c.page.batchId, IMPORT_START_CHECKPOINT, c.page.next, c.page.pages);
     expect(repo.completeDirectInitialImport({ ...source, expectedCheckpoint: c.page.next })).toBe(c.completed);
     expect(repo.getInitialImportState(source)).toMatchObject(c.completedState);
+  });
+});
+
+describe('〔補強〕觀察列不重複存原始資料', () => {
+  const shape = (db: DatabaseSync) => db.prepare(`SELECT json_type(normalized_payload,'$.nativePayload') AS full,
+    json_type(normalized_payload,'$.nativePayloadRef') AS ref FROM external_source_observations ORDER BY observation_id`).all();
+  const messages = (db: DatabaseSync) => db.prepare('SELECT message_id,text_content,content,raw FROM messages ORDER BY message_id').all();
+  const write = (repo: ExternalMonitorRepository) => {
+    repo.beginInitialImport({ ...source, ...directImportBegin });
+    const c = compactionCase;
+    repo.commitDirectPoll({ ...source, expectedCheckpoint: IMPORT_START_CHECKPOINT, batchId: c.page.batchId, cursor: c.page.next,
+      forwardObservations: c.page.pages.map(importPageObservation), tailObservations: [] });
+  };
+
+  it('寫入後只留 ref；同一頁換 batch 重送，結果與訊息都不變', () => {
+    const { db, repo } = setup();
+    const c = compactionCase;
+    write(repo);
+    expect(shape(db)).toEqual(c.storedShape);
+    const before = messages(db);
+    expect(repo.commitDirectPoll({ ...source, expectedCheckpoint: c.page.next, batchId: c.replay.batchId, cursor: c.page.next,
+      forwardObservations: c.page.pages.map(importPageObservation), tailObservations: [] })).toMatchObject(c.replayResult);
+    expect(messages(db)).toEqual(before);
+    expect(shape(db)).toEqual(c.storedShape);
+  });
+
+  it('舊資料由背景分批整理，整理完刪除進度', () => {
+    const { db, repo } = setup();
+    const c = compactionCase;
+    write(repo);
+    db.exec(`UPDATE external_source_observations SET normalized_payload = json_set(json_remove(normalized_payload,'$.nativePayloadRef'),
+      '$.nativePayload', (SELECT json_extract(m.raw,'$.native') FROM messages m WHERE m.message_id = canonical_message_id))`);
+    db.exec(`INSERT INTO meta(key,value) VALUES ('observation_payload_compaction','{"afterRowId":0}')
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value`);
+    expect(shape(db)).toEqual(c.oldShape);
+    expect(c.backgroundPages.map(() => repo.compactNextObservationPage({ limit: 1 }))).toEqual(c.backgroundPages);
+    expect(shape(db)).toEqual(c.storedShape);
+    expect(db.prepare(`SELECT value FROM meta WHERE key='observation_payload_compaction'`).all()).toEqual(c.progressAfterDone);
+  });
+
+  it('不是 PROJECTED、訊息的 native 不同、沒有 nativePayload 時不拿掉', () => {
+    const c = compactionCase;
+    const native = { sourceDigest: 'a'.repeat(64), encoding: 'plain' };
+    const payload = JSON.stringify({ nativePayload: native });
+    expect(compactObservationPayload(payload, 'STAGED', JSON.stringify({ native }))).toBe(c.notCompacted);
+    expect(compactObservationPayload(payload, 'PROJECTED', JSON.stringify({ native: { ...native, encoding: 'dpapi' } }))).toBe(c.notCompacted);
+    expect(compactObservationPayload(JSON.stringify({}), 'PROJECTED', JSON.stringify({ native }))).toBe(c.notCompacted);
   });
 });
 

@@ -15,6 +15,8 @@ import type { ExternalMonitorRepository } from './repositories/external-monitor.
 export type ExternalMonitorStore = Pick<ExternalMonitorRepository, 'commitDirectPoll' | 'beginInitialImport' | 'completeInitialImport' | 'completeDirectInitialImport'
   | 'getInitialImportState' | 'readBatchFence' | 'resetUnfinishedInitialImport' | 'stageAndProjectBatch' | 'storeNativeCatalogPage'
   | 'storeNativeDirectoryPage'>;
+/** 〔補強〕背景整理舊觀察列的契約。 */
+export type ObservationCompactionStore = Pick<ExternalMonitorRepository, 'compactNextObservationPage'>;
 export { MetaRepository } from './repositories/meta.js';
 export type { ExternalSourceRecord } from './repositories/meta.js';
 export { PermissionRepository, PERMISSION_LEVELS, isPermissionLevel } from './repositories/permissions.js';

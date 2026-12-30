@@ -68,8 +68,17 @@ export type { LocalCacheResultCode };
 /** Collection of External Monitor files from the local official LINE data. No network is used. */
 export interface OfficialCacheCollection {
   readonly collector: OfficialCacheCollector;
-  /** LINEJS 的稽核紀錄改為只收結果代碼與 source kind。It never throws. */
+  /** LINEJS 的稽核紀錄改為只收結果代碼與 source kind。只記 priority lane 的每一筆。It never throws. */
   readonly recordExtract?: (record: { code: LocalCacheResultCode; sourceKind: 'saved' | 'original' | 'original_preview' | 'thumbnail' | null }) => void;
+  /** 〔補強〕一輪 sweep 結束時記一筆：查了幾筆、各結果代碼幾筆（null 是沒有執行或沒有複製成功）。It never throws. */
+  readonly recordSweep?: (summary: SweepSummary) => void;
+}
+
+/** 〔補強〕一輪 sweep 的結果統計。`stopped` 為 true 表示因關閉程式而中途停止。 */
+export interface SweepSummary {
+  checked: number;
+  results: Partial<Record<LocalCacheResultCode | 'none', number>>;
+  stopped: boolean;
 }
 
 export interface AttachmentCollectorOptions {
@@ -91,6 +100,11 @@ interface CacheJob {
   sweepIndex: SweepIndex | undefined;
   readonly promise: Promise<LocalCacheResultCode | null>;
   readonly resolve: (value: LocalCacheResultCode | null) => void;
+}
+
+/** 〔補強〕讓出主程式一次：等目前排著的 I/O 先處理完。 */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => { setImmediate(resolve); });
 }
 
 /** 下層錯誤的代碼：只取短的代碼字串（例如 AttachmentStoreError.code、SQLite 的 ERR_SQLITE_ERROR），不取 message。 */
@@ -197,7 +211,7 @@ export class AttachmentCollector {
       }
       job.state = 'running';
       let result: LocalCacheResultCode | null = null;
-      try { result = await this.runOfficialCacheCollect(job.attachmentId, job.sweepIndex); } catch { result = null; }
+      try { result = await this.runOfficialCacheCollect(job.attachmentId, job.sweepIndex, job.lane); } catch { result = null; }
       this.cacheJobs.delete(job.attachmentId);
       job.resolve(result);
     }
@@ -255,7 +269,8 @@ export class AttachmentCollector {
     return false;
   }
 
-  private async runOfficialCacheCollect(attachmentId: string, sweepIndex: SweepIndex | undefined): Promise<LocalCacheResultCode | null> {
+  private async runOfficialCacheCollect(attachmentId: string, sweepIndex: SweepIndex | undefined,
+    lane: CacheJob['lane']): Promise<LocalCacheResultCode | null> {
     const cache = this.officialCache;
     if (!cache || this.closed) return null;
     try {
@@ -320,9 +335,12 @@ export class AttachmentCollector {
             ...(source?.sourceStatus === 'thumb_ready' && !holdsPreview && outcome.stored === null ? { clearPreview: true } : {}) });
         } catch (error) { this.reportFailure('persist', error); }
       }
-      try {
-        cache.recordExtract?.({ code: outcome.code, sourceKind: outcome.sourceKind });
-      } catch { /* An audit record must not change attachment handling. */ }
+      // 〔補強〕sweep lane 不逐筆記錄，結果併入該輪的 recordSweep。
+      if (lane === 'priority') {
+        try {
+          cache.recordExtract?.({ code: outcome.code, sourceKind: outcome.sourceKind });
+        } catch { /* An audit record must not change attachment handling. */ }
+      }
       if (outcome.stored || outcome.preview) this.notifyChanged(attachmentId);
       return outcome.code;
     } catch (error) {
@@ -356,15 +374,28 @@ export class AttachmentCollector {
   private async runOfficialCacheSweep(cache: OfficialCacheCollection): Promise<void> {
     // The sweep lane holds one row at a time. Only its runs use this folder index. The index is dropped at the end.
     const sweepIndex = cache.collector.createSweepIndex();
+    const summary: SweepSummary = { checked: 0, results: {}, stopped: false };
     let after: string | null = null;
-    while (!this.closed) {
-      const ids = this.messages.listExternalCacheSweepCandidates(after, SWEEP_PAGE_SIZE);
-      if (ids.length === 0) return;
-      for (const id of ids) {
-        if (this.closed) return;
-        await this.enqueueCacheJob(id, 'sweep', sweepIndex);
+    try {
+      while (!this.closed) {
+        const ids = this.messages.listExternalCacheSweepCandidates(after, SWEEP_PAGE_SIZE);
+        if (ids.length === 0) return;
+        for (const id of ids) {
+          if (this.closed) return;
+          const code = await this.enqueueCacheJob(id, 'sweep', sweepIndex);
+          summary.checked++;
+          const key = code ?? 'none';
+          summary.results[key] = (summary.results[key] ?? 0) + 1;
+          // 〔補強〕每查一筆讓主程式先處理其他工作（讀取程式的請求、畫面），再查下一筆。
+          await yieldToEventLoop();
+        }
+        after = ids[ids.length - 1]!;
       }
-      after = ids[ids.length - 1]!;
+    } finally {
+      summary.stopped = this.closed;
+      if (summary.checked > 0) {
+        try { cache.recordSweep?.(summary); } catch { /* A summary record must not change attachment handling. */ }
+      }
     }
   }
 

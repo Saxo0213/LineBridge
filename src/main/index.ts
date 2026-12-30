@@ -28,7 +28,8 @@ import { createEventBus, type EventBus } from './events/index.js';
 import { beginExternalImport, createExternalMonitorRuntime, createJsOfficialSnapshotImporter, externalMonitorBootstrapReason,
   mainExternalSourceProbeAdmission, OfficialBuildTrustService, startOfficialLineSync, type ExternalMonitorRuntime,
   type OfficialSnapshotImporter, AttachmentCollector, createBridgeAttachmentStore, createWindowsAttachmentBroker, defaultOfficialCacheRoot,
-  DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor } from './bridge/index.js';
+  DpapiUserSecretBackend, OfficialCacheCollector, OfficialThumbKeyProbe, OfficialThumbKeyService, SyncSupervisor,
+  runObservationCompaction } from './bridge/index.js';
 import { homedir } from 'node:os';
 import { createCallTools, createDeleteApprovalGate, createDeleteMessageTool, createFindChatWindowTool, createRegistrationTool, createReadTools,
   createSendApprovalGate, createSendToTargetTool, createToolRegistry, DELETE_MESSAGE_DEFINITION, McpDispatcher,
@@ -49,6 +50,9 @@ import type { ChatType } from '../shared/contracts/account.js';
 const SYNC_CONFIG = {
   /** 讀取官方 LINE 目前登入帳號的期限。要掃 LINE 程式的記憶體找金鑰，LINE 開久了會超過 1 分鐘（〔補強〕）。 */
   identityTimeoutMs: 600_000,
+  /** 〔補強〕背景整理舊觀察列：一頁 200 列，每頁之間暫停 50 毫秒。 */
+  compactionPageSize: 200,
+  compactionPauseMs: 50,
   /** 自動重試：第一次等 30 秒，每次加倍，最長 10 分鐘（LINEJS MONITOR_RETRY_INITIAL_MS／MONITOR_RETRY_MAX_MS）。 */
   retryInitialMs: 30_000,
   retryMaxMs: 600_000,
@@ -228,6 +232,9 @@ const syncStartAbort = new AbortController();
 let attachments: AttachmentCollector | null = null;
 const thumbProbeAbort = new AbortController();
 let stopThumbProbe: (() => void) | null = null;
+/** 〔補強〕背景整理舊觀察列；結束時在 DB 關閉前停止並等它結束。 */
+const compactionAbort = new AbortController();
+let compaction: Promise<void> | null = null;
 /** T3.1 MCP HTTP server；結束時在 DB 關閉前停止。 */
 let mcpServer: McpHttpServer | null = null;
 /** F9 agent 觸發器（DB 開啟後建立）。 */
@@ -615,6 +622,12 @@ async function startOfficialSync(db: DatabaseSync): Promise<void> {
   attachments = createAttachmentCollector(db, meta, thumbKeys);
   // LINEJS facade 啟動時：一次背景 sweep，重試 queued／failed／expired 的外部附件（T2.4 驗收 2）。
   attachments.startOfficialCacheSweep();
+  // 〔補強〕背景整理舊觀察列（migration 006 之前寫入的資料）。
+  compaction = runObservationCompaction({ store: new ExternalMonitorRepository(db), signal: compactionAbort.signal,
+    pageSize: SYNC_CONFIG.compactionPageSize, pauseMs: SYNC_CONFIG.compactionPauseMs,
+    onFinished: (summary) => logger.info('db', 'observation compaction', summary),
+    onError: (error) => logger.warn('db', 'observation compaction failed', {
+      cause: typeof (error as { code?: unknown } | null)?.code === 'string' ? (error as { code: string }).code : null }) });
   let lastStage: string | null = null;
   let lastProgressEvent: { stage: string; at: number } | null = null;
   // 〔補強〕0.1.34：狀態相同時 onStatus 不通知，重試會完全沒有 log；每次嘗試記一筆（只記次數），診斷「一直停在重試中」用。
@@ -737,6 +750,7 @@ function createAttachmentCollector(db: DatabaseSync, meta: MetaRepository, thumb
         // A new 16-byte copy for each call. The collector clears it.
         thumbKeyProvider: (accountId: string) => thumbKeys.getKey(accountId) }),
       recordExtract: (record) => logger.info('attachments', 'extract', { code: record.code, sourceKind: record.sourceKind }),
+      recordSweep: (summary) => logger.info('attachments', 'sweep', { checked: summary.checked, stopped: summary.stopped, ...summary.results }),
     } } : {}),
     onError: (failure) => logger.warn('attachments', 'failed', { code: failure.code, cause: failure.cause }),
   });
@@ -1460,7 +1474,9 @@ async function startMcpServer(): Promise<void> {
       .catch(() => undefined);
     thumbProbeAbort.abort();
     stopThumbProbe?.();
+    compactionAbort.abort();
     void syncStartStopped.then(() => officialSync?.shutdown()).catch(() => undefined)
+      .then(() => compaction).catch(() => undefined)
       // T2.4：附件收集在 DB 關閉前停止（LINEJS stopAttachmentService；最多等 30 秒）。
       .then(() => attachments?.shutdown()).catch(() => undefined).then(() => mcpStopped).finally(() => {
       mcpServer = null;

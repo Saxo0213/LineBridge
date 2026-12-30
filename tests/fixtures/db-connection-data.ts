@@ -77,9 +77,9 @@ export const EXPECTED_DB_ERRORS = {
 /** migrate：重跑不重做、資料保留。 */
 export const MIGRATE_RERUN_CASE = {
   setting: { key: 'k', value: 'v' },
-  expectedFirstRun: { from: 0, to: 5, applied: [1, 2, 3, 4, 5] },
-  expectedSecondRun: { from: 5, to: 5, applied: [] },
-  expectedSchemaVersion: { value: '5' },
+  expectedFirstRun: { from: 0, to: 6, applied: [1, 2, 3, 4, 5, 6] },
+  expectedSecondRun: { from: 6, to: 6, applied: [] },
+  expectedSchemaVersion: { value: '6' },
   expectedSettingValue: { value: 'v' },
 } as const;
 

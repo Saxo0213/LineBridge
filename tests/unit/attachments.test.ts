@@ -130,6 +130,16 @@ describe('AttachmentRepository：選取查詢', () => {
       .toEqual(expected.slice(FAKE_SWEEP_PAGE_SIZE));
   });
 
+  it('listExternalCacheSweepCandidates：已查過、本機沒有快取（not_cached）的列不再列入', () => {
+    const now = Date.now();
+    const { db, repo } = setup(FAKE_SWEEP_MESSAGE_NUMBERS.map((n) => fakeImageObservation({ n, contentInfo: FAKE_NO_CONTENT_INFO, occurredAt: now })));
+    const ids = FAKE_SWEEP_MESSAGE_NUMBERS.map((n) => attachmentId(db, n));
+    const [notCached] = ids as [string];
+    repo.upsertExternalAttachmentSource({ attachmentId: notCached, ...FAKE_SOURCE_NOT_CACHED });
+    expect(repo.listExternalCacheSweepCandidates(FAKE_FIRST_PAGE_CURSOR, FAKE_SWEEP_PAGE_SIZE_ALL))
+      .toEqual(ids.filter((id) => id !== notCached).sort());
+  });
+
   it('getAttachment：超過 7 天的外部附件讀成 expired，表內仍是 queued', () => {
     const { db, repo } = setup([fakeQueuedImage(Date.now() - FAKE_EXPIRED_AGE_MS)]);
     const id = attachmentId(db, FAKE_MESSAGE_NUMBER);

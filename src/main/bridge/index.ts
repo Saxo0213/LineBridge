@@ -16,6 +16,7 @@ export type { OfficialBuildTrustStore } from './official-build-trust.js';
 export { externalMonitorBootstrapReason } from './external-monitor-diagnostics.js';
 // T2.4 附件立即複製
 export { AttachmentCollector, ATTACHMENT_COLLECTOR_ERROR_CODES, EXTERNAL_BRIDGE_AUTO_MAX_AGE_MS } from './attachment-collector.js';
+export { runObservationCompaction, type ObservationCompactionOptions } from './observation-compaction.js';
 export type { AttachmentCollectorErrorCode, AttachmentCollectorFailure, AttachmentCollectorOptions, LocalCacheResultCode,
   OfficialCacheCollection } from './attachment-collector.js';
 export { OfficialCacheCollector, defaultOfficialCacheRoot } from './local-cache/official-cache-collector.js';

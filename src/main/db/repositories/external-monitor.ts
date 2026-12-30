@@ -408,9 +408,62 @@ interface StoredObservation {
 }
 function toStoredObservation(row: DbRow): StoredObservation {
   const raw = parseJsonOrNull<unknown>(row.message_raw);
+  const rawNative = isPlainRecord(raw) ? raw.native : undefined;
   return { observation_id: asText(row.observation_id), normalized_digest: asText(row.normalized_digest), status: asText(row.status),
-    canonical_message_id: asTextOrNull(row.canonical_message_id), normalized_payload: parseJson<ExternalObservation>(row.normalized_payload),
-    raw_native_payload: isPlainRecord(raw) ? raw.native : undefined };
+    canonical_message_id: asTextOrNull(row.canonical_message_id),
+    normalized_payload: restoreNativePayload(parseJson<Record<string, unknown>>(row.normalized_payload), rawNative),
+    raw_native_payload: rawNative };
+}
+
+// ── 〔補強〕觀察列不重複存原始資料 ─────────────────────────────
+// PROJECTED 的觀察列，nativePayload 與訊息 raw.native 完全相同時，觀察列只留 nativePayloadRef（sourceDigest、encoding）。
+// 讀取時從訊息補回；訊息的 raw.native 已經不是同一份（digest 或 encoding 不同）時不補，視為觀察列沒有存。
+
+const NATIVE_PAYLOAD_REF = 'nativePayloadRef';
+/** 背景整理舊資料的進度（migration 006 建立 `{"afterRowId":0}`，整理完刪除）。 */
+const OBSERVATION_COMPACTION_META_KEY = 'observation_payload_compaction';
+
+/** 讀取時補回 nativePayload；沒有 ref 的列原樣回傳。 */
+function restoreNativePayload(payload: Record<string, unknown>, rawNative: unknown): ExternalObservation {
+  const ref = payload[NATIVE_PAYLOAD_REF];
+  if (ref === undefined) return payload as unknown as ExternalObservation;
+  const { [NATIVE_PAYLOAD_REF]: _ref, ...rest } = payload;
+  void _ref;
+  const matches = isPlainRecord(ref) && isPlainRecord(rawNative)
+    && rawNative.sourceDigest === ref.sourceDigest && rawNative.encoding === ref.encoding;
+  return (matches ? { ...rest, nativePayload: rawNative } : rest) as unknown as ExternalObservation;
+}
+
+/** nativePayload 與訊息 raw.native 相同時，回傳拿掉 nativePayload 的 JSON；不能拿掉時回傳 null。 */
+export function compactObservationPayload(payloadJson: string, status: string, messageRaw: unknown): string | null {
+  if (status !== 'PROJECTED') return null;
+  const payload = parseJsonOrNull<unknown>(payloadJson);
+  if (!isPlainRecord(payload) || !isPlainRecord(payload.nativePayload)) return null;
+  const raw = typeof messageRaw === 'string' ? parseJsonOrNull<unknown>(messageRaw) : null;
+  if (!isPlainRecord(raw) || !isPlainRecord(raw.native) || stableJson(raw.native) !== stableJson(payload.nativePayload)) return null;
+  const { nativePayload, ...rest } = payload;
+  return stableJson({ ...rest, [NATIVE_PAYLOAD_REF]: { sourceDigest: nativePayload.sourceDigest, encoding: nativePayload.encoding } });
+}
+
+const COMPACTION_SELECT_SQL = `SELECT o.rowid AS row_id,o.status,o.normalized_payload,m.raw AS message_raw
+  FROM external_source_observations o LEFT JOIN messages m ON m.message_id=o.canonical_message_id`;
+
+function writeCompactedRows(db: DatabaseSync, rows: DbRow[]): number {
+  let compacted = 0;
+  for (const row of rows) {
+    const next = compactObservationPayload(asText(row.normalized_payload), asText(row.status), row.message_raw);
+    if (next === null) continue;
+    compacted += runSql(db, 'UPDATE external_source_observations SET normalized_payload=? WHERE rowid=?', next, asNumber(row.row_id));
+  }
+  return compacted;
+}
+
+/** 這次交易寫過的觀察列（訊息已投影之後）拿掉重複的 nativePayload。 */
+function compactWrittenObservations(db: DatabaseSync, sourceId: string, generation: number, observationIds: readonly string[]): void {
+  if (observationIds.length === 0) return;
+  writeCompactedRows(db, allRows(db, `${COMPACTION_SELECT_SQL}
+    WHERE o.source_id=? AND o.generation=? AND o.observation_id IN (SELECT value FROM json_each(?))`,
+  sourceId, generation, jsonIds([...observationIds])));
 }
 const STORED_OBSERVATION_SQL = `SELECT o.observation_id,o.normalized_digest,o.status,o.normalized_payload,o.canonical_message_id,m.raw AS message_raw
   FROM external_source_observations o LEFT JOIN messages m ON m.message_id=o.canonical_message_id`;
@@ -771,7 +824,8 @@ export class ExternalMonitorRepository {
         addUniqueChangedMessages(changedMessages, updateExternalMentionRanges(db, nameCandidates));
       }
       if (input.initialImport && conflicts > 0) throw new Error('External initial import page contains a conflict');
-      const result: ExternalBatchResult = { staged: observations.length, projected, conflicts, replayed: false, changedMessages };
+      compactWrittenObservations(db, input.sourceId, input.generation, observations.map((row) => row.observationId));
+      const result: ExternalBatchResult ={ staged: observations.length, projected, conflicts, replayed: false, changedMessages };
       runSql(db, `INSERT INTO external_source_checkpoints(source_id,generation,cursor,committed_count,updated_at)
         VALUES (?,?,?,?,${NOW_MS}) ON CONFLICT(source_id) DO UPDATE SET generation=excluded.generation,
           cursor=excluded.cursor,committed_count=external_source_checkpoints.committed_count+excluded.committed_count,updated_at=${NOW_MS}`,
@@ -1113,11 +1167,36 @@ export class ExternalMonitorRepository {
         if (readCountChanged > 0) ensureBatchReceipt();
       }
 
+      compactWrittenObservations(db, input.sourceId, input.generation, [...forward, ...tail].map((row) => row.observationId));
       const result: ExternalDirectPollResult = { staged: forward.length, projected, conflicts, replayed: false,
         changedMessages: [...changed.values()], tailRepaired, unreadChanged, readCountChanged,
         ...(presenceGuardedMissing > 0 ? { presenceGuardedMissing } : {}) };
       if (receiptWritten) storeBatchResult(db, input.sourceId, input.generation, input.batchId, result);
       return result;
+    });
+  }
+
+  /**
+   * 〔補強〕舊資料的背景整理：從 meta 記錄的 rowid 往後讀 limit 列觀察列，拿掉與訊息 raw.native 相同的 nativePayload，
+   * 再把進度寫回 meta，三件事在同一個交易。meta 沒有進度（沒有要整理的資料）或已讀到結尾時回傳 done。
+   */
+  compactNextObservationPage(input: { limit: number }): { done: boolean; compacted: number } {
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 1000) throw new Error('Invalid compaction page limit');
+    const db = this.db;
+    return transaction(db, () => {
+      const progressRow = getRow(db, 'SELECT value FROM meta WHERE key=?', OBSERVATION_COMPACTION_META_KEY);
+      const progress = progressRow ? parseJsonOrNull<unknown>(progressRow.value) : null;
+      if (!isPlainRecord(progress) || !Number.isSafeInteger(progress.afterRowId)) return { done: true, compacted: 0 };
+      const rows = allRows(db, `${COMPACTION_SELECT_SQL} WHERE o.rowid > ? ORDER BY o.rowid LIMIT ?`,
+        progress.afterRowId as number, input.limit);
+      if (rows.length === 0) {
+        runSql(db, 'DELETE FROM meta WHERE key=?', OBSERVATION_COMPACTION_META_KEY);
+        return { done: true, compacted: 0 };
+      }
+      const compacted = writeCompactedRows(db, rows);
+      runSql(db, 'UPDATE meta SET value=? WHERE key=?',
+        JSON.stringify({ afterRowId: asNumber(rows[rows.length - 1]!.row_id) }), OBSERVATION_COMPACTION_META_KEY);
+      return { done: false, compacted };
     });
   }
 

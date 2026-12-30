@@ -173,6 +173,8 @@ export class AttachmentRepository {
    * One page of External Monitor attachments that the local cache sweep can try: status queued, failed or expired.
    * The page is ordered by attachment id. Pass the last id of the previous page as `after`.
    * LineBridge：attachment_id 是應用層 randomUUID()（小寫），文字比較與 LINEJS 的 uuid 比較順序相同。
+   * 〔補強〕已查過、本機沒有快取（source_status not_cached）的列不再列入；點擊與新訊息仍會再查。
+   * 歷史附件多時，每次啟動重查全部會讓主程式忙到沒有回應。
    */
   listExternalCacheSweepCandidates(after: string | null, limit: number): string[] {
     return this.all(
@@ -180,6 +182,8 @@ export class AttachmentRepository {
         WHERE a.status IN ('queued', 'failed', 'expired') AND a.kind IN ('image', 'video', 'audio', 'file')
           AND (? IS NULL OR a.attachment_id > ?)
           AND ${EXTERNAL_PROVENANCE}
+          AND NOT EXISTS (SELECT 1 FROM external_attachment_sources s
+            WHERE s.attachment_id = a.attachment_id AND s.source_status = 'not_cached')
         ORDER BY a.attachment_id LIMIT ?`,
       after, after, pageLimit(limit)).map((row) => text(row.attachment_id));
   }
